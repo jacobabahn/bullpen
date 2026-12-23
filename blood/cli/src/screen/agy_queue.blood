@@ -8,5 +8,109 @@
 namespace cmd.screen.agy_queue
 
 pub const FOOTER: str = "Press up to edit queued messages"
+priv const MARK: str = "▸ "
+priv const SENDING: str = "⎿  Sending to agent..."
+priv const CUT: str = "..."
 
-pub fn queue_in(screen: str) -> Option<cmd.screen.queue.Queue> { bp.todo("screen.agy_queue.queue_in") }
+priv fn text(l: [(str, cmd.news.Style)]) -> str {
+    let out = ""
+    for (t, _) in l { out.push(t) }
+    out
+}
+
+priv fn colour(l: [(str, cmd.news.Style)]) -> Option<Option<cmd.news.Colour>> {
+    for (t, s) in l {
+        let raw: view str = t[..]
+        let stripped = bp.text.strip(raw)
+        if !stripped.is_empty() { return .Some(s.colour) }
+    }
+    .None
+}
+
+pub fn queue_in(screen: str) -> Option<cmd.screen.queue.Queue> {
+    let style: cmd.news.Style = cmd.news.Style {}
+    let lines: Vec<Vec<(str, cmd.news.Style)>> = []
+    for l in bp.text.splitlines(screen) {
+        lines.push(cmd.news.styled_line(l, mut style))
+    }
+    let plain: Vec<str> = []
+    for l in lines { plain.push(text(l)) }
+    let (first, bottom) = cmd.screen.agy.input_box(plain)?
+    let footer_seen = false
+    let i = bottom + 1
+    while i < plain.len() {
+        let stripped = bp.text.strip(plain[i])
+        if stripped.starts_with(FOOTER) {
+            footer_seen = true
+            break
+        }
+        i += 1
+    }
+    if !footer_seen { return .None }
+    if first == 0 { return .None }
+    let end = first - 1
+    let sending = if end > 0 {
+        let prev = bp.text.strip(plain[end - 1])
+        prev == SENDING
+    } else {
+        false
+    }
+    let end = if sending { end - 1 } else { end }
+    if end == 0 { return .None }
+    let last = end - 1
+    if !plain[last].starts_with(MARK) { return .None }
+    let (shown_text, keys): (str, Option<Vec<str>>) = if sending {
+        (plain[last].clone(), .None)
+    } else {
+        hinted(plain[last])
+    }
+    let shown: Vec<str> = [shown_text]
+    let top = last
+    while top > 0 && plain[top - 1].starts_with(MARK) && colour(lines[top - 1]) == colour(lines[last]) {
+        top -= 1
+        shown.push(plain[top].clone())
+    }
+    let messages: Vec<cmd.screen.queue.Message> = []
+    let i = shown.len()
+    while i > 0 {
+        i -= 1
+        messages.push(message(shown[i]))
+    }
+    let draft = match cmd.screen.agy.typed_in(screen) {
+        .Some(t) => !t.is_empty(),
+        .None => true,
+    }
+    .Some(cmd.screen.queue.Queue {
+        messages,
+        keys,
+        unsure: top == 0,
+        draft,
+        sending,
+    })
+}
+
+priv fn hinted(line: str) -> (str, Option<Vec<str>>) {
+    let trimmed: view str = bp.rs.trim_end(line)
+    let at = std.text.rfind(trimmed, " (") ?? { return (trimmed.to_owned(), .None) }
+    let shown: view str = trimmed[..at]
+    let hint: view str = trimmed[at + " (".len()..]
+    if hint.ends_with(" to send immediately)") {
+        let key: view str = hint[..hint.len() - " to send immediately)".len()]
+        (shown.to_owned(), cmd.screen.queue.keys_of(key))
+    } else {
+        (trimmed.to_owned(), .None)
+    }
+}
+
+priv fn message(line: str) -> cmd.screen.queue.Message {
+    let rest: view str = if line.starts_with(MARK) { line[MARK.len()..] } else { line[..] }
+    let stripped: view str = bp.text.strip(rest)
+    let clipped = stripped.ends_with(CUT)
+    let words: view str = if clipped { stripped[..stripped.len() - CUT.len()] } else { stripped }
+    cmd.screen.queue.Message {
+        words: cmd.screen.queue.squeezed(words),
+        prefix: "❯",
+        clipped,
+        headless: false,
+    }
+}

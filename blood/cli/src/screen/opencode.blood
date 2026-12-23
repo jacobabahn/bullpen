@@ -10,18 +10,475 @@
 /// of an agent whose record says it runs OpenCode (docs/opencode.md, Reading its screen).
 namespace cmd.screen.opencode
 
-pub fn typed_in(screen: str) -> Option<str> { bp.todo("screen.opencode.typed_in") }
+priv const RULE: str = "╹"
+priv const BAR: str = "┃"
+priv const ASKING: str = "Questions"
+priv const PERMISSION: str = "△ Permission required"
+priv const SUBMIT: str = "enter submit"
+priv const TOGGLE: str = "enter toggle"
+priv const CONFIRM: str = "enter confirm"
+priv const PLACEHOLDER: str = "Ask anything…"
+priv const OWN_ANSWER: str = "Type your own answer"
+priv const ARMED: str = "esc again to interrupt"
 
-pub fn has_draft(screen: str) -> bool { bp.todo("screen.opencode.has_draft") }
+priv fn plain(screen: str) -> str {
+    cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+}
 
-pub fn shows_menu(screen: str) -> bool { bp.todo("screen.opencode.shows_menu") }
+priv fn in_bar(line: str) -> Option<view str> from { line } {
+    let start: u64 = 0
+    while start < line.len() {
+        let d = std.text.decode_char(line, start)
+        if !std.text.is_whitespace(d.c) { break }
+        start += d.len
+    }
+    if !line[start..].starts_with(BAR) { return .None }
+    .Some(line[start + BAR.len()..])
+}
 
-pub fn state(text: str) -> Option<str> { bp.todo("screen.opencode.state") }
+priv fn is_rule(line: str) -> bool {
+    let l: view str = bp.rs.trim(line)
+    if !l.starts_with(RULE) { return false }
+    let n: u64 = 0
+    let all_bar = true
+    for c in l.chars() {
+        if n > 0 && c != 0x2580 { all_bar = false }
+        n += 1
+    }
+    all_bar && n > 10
+}
 
-pub fn interrupt_armed(text: str) -> bool { bp.todo("screen.opencode.interrupt_armed") }
+priv fn input_box(lines: [view str]) -> Option<(u64, u64, u64)> {
+    let filled: Vec<u64> = []
+    for i in 0..lines.len() {
+        if !bp.text.strip(lines[i]).is_empty() { filled.push(i) }
+    }
+    let rule_opt: Option<u64> = .None
+    let k = filled.len()
+    let checked: u64 = 0
+    while k > 0 && checked < 3 {
+        k -= 1
+        checked += 1
+        let i = filled[k]
+        if is_rule(lines[i]) {
+            rule_opt = .Some(i)
+            break
+        }
+    }
+    let rule = rule_opt?
+    if rule == 0 { return .None }
+    let last = rule - 1
+    if in_bar(lines[last]) is .None { return .None }
+    let first = last
+    while first > 0 && in_bar(lines[first - 1]) is .Some(_) { first -= 1 }
+    .Some((first, last, rule))
+}
 
-pub fn shell_running(text: str) -> bool { bp.todo("screen.opencode.shell_running") }
+priv fn footer(lines: [view str]) -> Option<str> {
+    let (_, _, rule) = input_box(lines)?
+    let out = ""
+    let i = rule + 1
+    while i < lines.len() {
+        if i > rule + 1 { out.push(" ") }
+        let t: view str = bp.rs.trim(lines[i])
+        out.push(t)
+        i += 1
+    }
+    .Some(out)
+}
 
-pub fn on_screen(screen: str) -> bool { bp.todo("screen.opencode.on_screen") }
+pub fn typed_in(screen: str) -> Option<str> {
+    let text = plain(screen)
+    let lines = bp.text.splitlines(text)
+    let (first, last, _) = input_box(lines)?
+    let joined = ""
+    let rows: u64 = 0
+    let i = first
+    while i < last {
+        if in_bar(lines[i]) is .Some(rest) {
+            if rows > 0 { joined.push("\n") }
+            let stripped: view str = bp.text.strip(rest)
+            joined.push(stripped)
+            rows += 1
+        }
+        i += 1
+    }
+    let typed: str = bp.text.strip(joined).to_owned()
+    if typed.starts_with(PLACEHOLDER) {
+        .Some("")
+    } else {
+        .Some(typed)
+    }
+}
 
-pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> { bp.todo("screen.opencode.read_menu") }
+pub fn has_draft(screen: str) -> bool {
+    match typed_in(screen) {
+        .Some(t) => !t.is_empty(),
+        .None => false,
+    }
+}
+
+pub fn shows_menu(screen: str) -> bool {
+    menu_lines(plain(screen)).is_some()
+}
+
+pub fn state(text: str) -> Option<str> {
+    let flat = plain(text)
+    if menu_lines(flat).is_some() { return .Some("blocked") }
+    let lines = bp.text.splitlines(flat)
+    let foot = footer(lines)?
+    if foot.contains("esc interrupt") || foot.contains(ARMED) {
+        .Some("working")
+    } else {
+        .Some("idle")
+    }
+}
+
+pub fn interrupt_armed(text: str) -> bool {
+    let flat = plain(text)
+    let lines = bp.text.splitlines(flat)
+    match footer(lines) {
+        .Some(f) => f.contains(ARMED),
+        .None => false,
+    }
+}
+
+pub fn shell_running(text: str) -> bool {
+    let flat = plain(text)
+    let lines = bp.text.splitlines(flat)
+    let foot = match footer(lines) {
+        .Some(f) => f,
+        .None => return false,
+    }
+    let words = bp.rs.words(foot)
+    if words.len() >= 3 {
+        let i: u64 = 0
+        while i + 3 <= words.len() {
+            let digits = true
+            for c in words[i + 1].chars() {
+                if !(c >= '0' && c <= '9') { digits = false }
+            }
+            if words[i] == "↓" && digits && (words[i + 2] == "shell" || words[i + 2] == "shells") {
+                return true
+            }
+            i += 1
+        }
+    }
+    false
+}
+
+pub fn on_screen(screen: str) -> bool {
+    let flat = plain(screen)
+    let lines = bp.text.splitlines(flat)
+    match input_box(lines) {
+        .Some((first, _, _)) => first >= 2,
+        .None => menu_lines(flat).is_some(),
+    }
+}
+
+priv fn menu_lines(text: str) -> Option<Vec<str>> {
+    let lines = bp.text.splitlines(text)
+    let end_opt: Option<u64> = .None
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if !bp.text.strip(lines[i]).is_empty() {
+            end_opt = .Some(i)
+            break
+        }
+    }
+    let end = end_opt?
+    if in_bar(lines[end]) is .None { return .None }
+    let start = end
+    while start > 0 && in_bar(lines[start - 1]) is .Some(_) { start -= 1 }
+    let rows: Vec<str> = []
+    let k = start
+    while k <= end {
+        if in_bar(lines[k]) is .Some(rest) { rows.push(rest.to_owned()) }
+        k += 1
+    }
+    let heading_opt: Option<u64> = .None
+    let h = 0
+    while h < rows.len() {
+        let s: view str = bp.text.strip(rows[h])
+        if s == ASKING || s == PERMISSION {
+            heading_opt = .Some(h)
+            break
+        }
+        h += 1
+    }
+    let heading = heading_opt?
+    let hint = false
+    for r in rows {
+        if r.contains(SUBMIT) || r.contains(TOGGLE) || r.contains(CONFIRM) { hint = true }
+    }
+    if !hint { return .None }
+    let out: Vec<str> = []
+    let q = heading
+    while q < rows.len() {
+        out.push(rows[q].clone())
+        q += 1
+    }
+    .Some(out)
+}
+
+pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> {
+    let flat = plain(screen)
+    let rows = menu_lines(flat)?
+    let first: view str = bp.text.strip(rows[0])
+    if first == PERMISSION {
+        permission(rows, screen)
+    } else {
+        question(rows)
+    }
+}
+
+priv fn question(rows: [str]) -> Option<cmd.screen.prompt.Prompt> {
+    let several = false
+    for r in rows {
+        if r.contains(TOGGLE) { several = true }
+    }
+    let first_opt: Option<u64> = .None
+    let i = 0
+    while i < rows.len() {
+        if cmd.screen.prompt.option(rows[i]) is .Some(_) {
+            first_opt = .Some(i)
+            break
+        }
+        i += 1
+    }
+    let first = first_opt?
+    let asked_at: Option<u64> = .None
+    let i = 1
+    while i < first {
+        let s: view str = bp.text.strip(rows[i])
+        if !s.is_empty() { asked_at = .Some(i) }
+        i += 1
+    }
+    let asked_at = asked_at?
+    let asked: view str = bp.text.strip(rows[asked_at])
+    let options: Vec<(str, str)> = []
+    let checked: Vec<str> = []
+    let i = first
+    while i < rows.len() {
+        let parsed = cmd.screen.prompt.option(rows[i])
+        if parsed is .Some(v) {
+            let (_, _, number, label) = v
+            let on = false
+            let label_word: view str = ""
+            if several {
+                let cb = checkbox(label) ?? { return .None }
+                on = cb.0
+                label_word = cb.1
+            } else {
+                label_word = label[..]
+            }
+            if !label_word.starts_with(OWN_ANSWER) {
+                if on { checked.push(number.clone()) }
+                let stripped: view str = bp.text.strip(label_word)
+                options.push((number, stripped.to_owned()))
+            }
+        }
+        i += 1
+    }
+    let in_order = true
+    let j = 0
+    while j < options.len() {
+        let expected = "${j + 1}"
+        if options[j].0 != expected { in_order = false }
+        j += 1
+    }
+    if options.len() < 2 || !in_order { return .None }
+    let unmarked: Vec<str> = []
+    let r = 0
+    while r < rows.len() {
+        let row: view str = rows[r][..]
+        let hit = row.find("[✓]") ?? {
+            unmarked.push(row.to_owned())
+            r += 1
+            continue
+        }
+        let before: view str = row[..hit]
+        let after: view str = row[hit + "[✓]".len()..]
+        unmarked.push("${before}[ ]${after}")
+        r += 1
+    }
+    .Some(cmd.screen.prompt.Prompt {
+        question: asked.to_owned(),
+        options,
+        id: cmd.screen.prompt.prompt_id(unmarked),
+        chosen: .None,
+        checked: if several { .Some(checked) } else { .None },
+    })
+}
+
+priv fn checkbox(label: str) -> Option<(bool, view str)> from { label } {
+    if label.starts_with("[ ] ") {
+        let rest: view str = label["[ ] ".len()..]
+        return .Some((false, rest))
+    }
+    if label.starts_with("[✓] ") {
+        let rest: view str = label["[✓] ".len()..]
+        return .Some((true, rest))
+    }
+    .None
+}
+
+priv fn permission(rows: [str], screen: str) -> Option<cmd.screen.prompt.Prompt> {
+    let row_at: Option<u64> = .None
+    let i = 0
+    while i < rows.len() {
+        if rows[i].contains(CONFIRM) {
+            row_at = .Some(i)
+            break
+        }
+        i += 1
+    }
+    let row_at = row_at?
+    let trimmed: str = bp.rs.trim(rows[row_at]).to_owned()
+    let labels: Vec<str> = []
+    let parts = std.text.split(trimmed, "   ")
+    for part in parts {
+        let l: view str = bp.rs.trim(part)
+        if l.is_empty() || l.contains("select") || l.contains("fullscreen") { break }
+        labels.push(l.to_owned())
+    }
+    if labels.len() < 2 { return .None }
+    let asked_at: Option<u64> = .None
+    let i = 1
+    while i < rows.len() {
+        let s: view str = bp.text.strip(rows[i])
+        if !s.is_empty() {
+            asked_at = .Some(i)
+            break
+        }
+        i += 1
+    }
+    let asked_line: view str = match asked_at {
+        .Some(at) => bp.text.strip(rows[at]),
+        .None => "",
+    }
+    let offset: u64 = 0
+    while offset < asked_line.len() {
+        if asked_line.byte(offset) == ' ' {
+            offset += 1
+        } else if asked_line[offset..].starts_with("→") {
+            offset += "→".len()
+        } else {
+            break
+        }
+    }
+    let asked: view str = asked_line[offset..]
+    let screen_lines = bp.text.splitlines(screen)
+    let raw_at: Option<u64> = .None
+    let k = screen_lines.len()
+    while k > 0 {
+        k -= 1
+        let p = plain(screen_lines[k])
+        if p.contains(CONFIRM) {
+            raw_at = .Some(k)
+            break
+        }
+    }
+    let raw_at = raw_at?
+    let raw: view str = screen_lines[raw_at]
+    let backs: Vec<str> = []
+    for l in labels {
+        let b = background_at(raw, l[..]) ?? ""
+        backs.push(b)
+    }
+    let odd_pos: Option<u64> = .None
+    let j = 0
+    while j < backs.len() {
+        let b: view str = backs[j][..]
+        let count: u64 = 0
+        for o in backs {
+            let ov: view str = o[..]
+            if ov == b { count += 1 }
+        }
+        if count == 1 {
+            odd_pos = .Some(j)
+            break
+        }
+        j += 1
+    }
+    let chosen: Option<u64> = match odd_pos {
+        .Some(pos) => if backs.len() > 2 || backs[0] != backs[1] { .Some(pos) } else { .None },
+        .None => .None,
+    }
+    let pairs: Vec<(str, str)> = []
+    let n = 0
+    while n < labels.len() {
+        pairs.push(("${n + 1}", labels[n].clone()))
+        n += 1
+    }
+    .Some(cmd.screen.prompt.Prompt {
+        question: "Permission required: $asked",
+        options: pairs,
+        id: cmd.screen.prompt.prompt_id(rows),
+        chosen,
+        checked: .None,
+    })
+}
+
+priv fn background_at(raw: str, text: str) -> Option<str> {
+    let back = ""
+    let chars_buf = ""
+    let backs: Vec<str> = []
+    let pos: u64 = 0
+    while pos < raw.len() {
+        if raw[pos..].starts_with("\x1b[") {
+            let after_start = pos + 2
+            let e = after_start
+            while e < raw.len() && !std.text.is_ascii_alpha(raw.byte(e)) { e += 1 }
+            if e >= raw.len() { return .None }
+            if raw.byte(e) == 'm' {
+                let params: view str = raw[after_start..e]
+                back = background(params, move back)
+            }
+            pos = e + 1
+            continue
+        }
+        let d = std.text.decode_char(raw, pos)
+        chars_buf.push_char(d.c)
+        backs.push(back.clone())
+        pos += d.len
+    }
+    let at = chars_buf.find(text) ?? { return .None }
+    let count = std.text.char_count(chars_buf[0..at])
+    if count < backs.len() {
+        .Some(backs[count].clone())
+    } else {
+        .None
+    }
+}
+
+priv fn background(params: str, move back: str) -> str {
+    let ps = std.text.split(params, ";")
+    let i: u64 = 0
+    while i < ps.len() {
+        let wide: u64 = if i + 1 < ps.len() && ps[i + 1] == "2" { 5 } else { 3 }
+        let cur: view str = ps[i][..]
+        if cur == "" || cur == "0" || cur == "49" {
+            back.clear()
+        } else if cur == "48" {
+            let end = std.num.min(i + wide, ps.len())
+            let joined = ""
+            let k = i
+            while k < end {
+                if k > i { joined.push(";") }
+                joined.push(ps[k])
+                k += 1
+            }
+            back = joined
+        } else if (cur.len() == 2 && cur.starts_with("4")) || (cur.len() == 3 && cur.starts_with("10")) {
+            back = cur.to_owned()
+        }
+        if cur == "38" || cur == "48" {
+            i += wide
+        } else {
+            i += 1
+        }
+    }
+    back
+}

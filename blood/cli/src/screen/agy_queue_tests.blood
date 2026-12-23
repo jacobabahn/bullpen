@@ -1,0 +1,115 @@
+/// Queues as Antigravity 1.5.27 draws them, captured from a real `agy` in a scratch folder.
+namespace cmd.screen.agy_queue
+
+priv fn input(name: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text("../cli/src/screen/tests/input/$name")?
+    } catch {
+        std.sys.IoError { .. } => {
+            assert false
+            return ""
+        },
+        std.Malformed { .. } => {
+            assert false
+            return ""
+        },
+    }
+}
+
+priv fn must(move o: Option<cmd.screen.queue.Queue>) -> cmd.screen.queue.Queue fails { NotFound } {
+    o ?? { fail NotFound {} }
+}
+
+test "one queued names its key" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(input("agy_queued.vt")))?
+        assert q.has("Also say the word BANANA in your reply.")
+        assert !q.has("Also say the word BANANA")
+        assert q.messages.len() == 1
+        assert q.keys == .Some(["alt+m"])
+        assert !q.draft && !q.unsure && !q.sending
+    }
+}
+
+test "a long one is known by its start and a draft is seen" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(input("agy_queued_draft.vt")))?
+        assert q.messages.len() == 2
+        assert q.has("First queued: say KIWI.")
+        let a = "Second queued, a long one that goes on and on and on so that it wraps past the width of the pane, "
+        let b = "which is one hundred and twenty columns wide, so it needs to be quite long indeed to wrap at all."
+        let long = "$a$b"
+        assert q.has(long)
+        assert q.draft
+        assert q.keys == .Some(["alt+m"])
+    }
+}
+
+test "one of several lines shows its first" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(input("agy_queued_lines.vt")))?
+        assert q.has("Line one of a pasted message.\nLine two of it.\nLine three.")
+        assert !q.has("Line two of it.")
+    }
+}
+
+test "once pressed they are sending" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(input("agy_sending.vt")))?
+        assert q.sending
+        assert q.messages.len() == 1
+        assert q.has("Line one of a pasted message.\nLine two of it.\nLine three.")
+        assert q.keys == .None
+    }
+}
+
+test "none is queued once taken in or with its usual footer" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert queue_in(input("agy_taken.vt")) == .None
+        assert queue_in(input("agy_working.txt")) == .None
+        let thought = "▸ Thought for 4s, 232 tokens\n"
+        thought.push(std.text.repeat("─", 40))
+        thought.push("\n>\n")
+        thought.push(std.text.repeat("─", 40))
+        let screen = "${thought}\nesc to cancel      Gemini 4 Neon\n"
+        assert queue_in(screen) == .None
+    }
+}
+
+test "a hint without a safe key names none" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let screen = input("agy_queued.vt").replace("alt+m to send", "enter to send")
+        let q = must(queue_in(screen))?
+        assert q.keys == .None
+        assert q.has("Also say the word BANANA in your reply.")
+    }
+}
+
+test "a queue from the top of the screen may have more" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let screen = input("agy_queued.vt")
+        let from = match (try screen.find("\x1b[90m▸")) {
+            .Ok(v) => v,
+            .Err(_) => {
+                assert false
+                0u64
+            },
+        }
+        let part: view str = screen[from..]
+        assert must(queue_in(part))?.unsure
+    }
+}
