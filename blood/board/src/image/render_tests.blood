@@ -1,0 +1,548 @@
+/// Tests of render.blood: the list's rows laid out and drawn as an image.
+namespace board.image.render
+
+priv const SIZES: [board.model.TextSize; 3] = [.Small, .Medium, .Large]
+
+priv const PLAIN: [u8; 4] = [0, 0, 0, 0]
+
+priv fn grid(cols: u64) -> Grid { Grid { cols, cell_w: 10, cell_h: 20 } }
+
+priv fn canvas(size: board.model.TextSize) -> Canvas { Canvas.new(grid(40), size, draw.theme.Theme.dark()) }
+
+/// A canvas of cells at a 2x screen's size.
+priv fn wide(cols: u64, size: board.model.TextSize) -> Canvas {
+    Canvas.new(Grid { cols, cell_w: 16, cell_h: 34 }, size, draw.theme.Theme.dark())
+}
+
+priv fn task(id: str, status: str) -> board.ui.rows.TaskRow {
+    board.ui.rows.TaskRow { id: "$id", title: "Task $id", mark: .Still { status: "$status" }, age: "3m" }
+}
+
+priv fn line(text: str) -> board.ui.rows.DetailRow { board.ui.rows.DetailRow { text: "$text", lines: 1 } }
+
+priv fn detail(text: str, selected: bool) -> board.ui.rows.Row { .Detail(board.ui.rows.DetailRow { selected, ..line(text) }) }
+
+priv fn rows(move rows: Vec<board.ui.rows.Row>) -> board.ui.rows.Rows { board.ui.rows.Rows { rows, idw: 5 } }
+
+priv fn fonts() -> draw.font.Fonts needs { bp.Sys } { draw.font.Fonts.builtin() }
+
+/// All the rows, in an image as tall as they are.
+priv fn draw_on(r: board.ui.rows.Rows, c: Canvas) -> (Laid, Sheet) needs { bp.Sys } fails { bp.Fail } {
+    let f = fonts()
+    let laid = lay(r, c, f)
+    let n = r.rows.len()
+    let sheet = render(r, laid, Cut.rows(0, n, laid.tall(0, n)), c, mut f)?
+    (laid, sheet)
+}
+
+priv fn draw_in(r: board.ui.rows.Rows, size: board.model.TextSize) -> (Laid, Sheet) needs { bp.Sys } fails { bp.Fail } {
+    draw_on(r, canvas(size))?
+}
+
+/// Small type.
+priv fn drawn(move r: Vec<board.ui.rows.Row>) -> Sheet needs { bp.Sys } fails { bp.Fail } { draw_in(rows(move r), .Small)?.1 }
+
+/// The pixels of row i (straight RGBA), where the sheet placed it.
+priv fn row_px(s: Sheet, i: u64) -> Vec<[u8; 4]> {
+    let out: Vec<[u8; 4]> = []
+    for y in s.places[i].y..s.places[i].y + s.places[i].h { for x in 0..s.pixmap.w { out.push(s.pixmap.straight(x, y)) } }
+    out
+}
+
+priv fn has(px: Vec<[u8; 4]>, c: draw.theme.Rgb) -> bool { px.contains(draw.theme.solid(c)) }
+
+/// The pixels of row 0 in the columns the ID is in.
+priv fn id_px(s: Sheet) -> Vec<[u8; 4]> {
+    let px = row_px(s, 0)
+    [px[i] for i in 0..px.len() if i % 400 >= 30 && i % 400 < 52]
+}
+
+/// Do two images differ in columns [x0, x1) of rows [y0, y1)?
+priv fn differ(a: Sheet, b: Sheet, x0: u32, x1: u32, y0: u32, y1: u32) -> bool {
+    for y in y0..y1 { for x in x0..x1 { if a.pixmap.pixel(x, y) != b.pixmap.pixel(x, y) { return true } } }
+    false
+}
+
+/// The box around what's drawn in an image: its first and last columns and rows.
+priv fn drawn_box(s: Sheet) -> (u32, u32, u32, u32) {
+    let (x0, x1, y0, y1) = (s.pixmap.w, 0u32, s.pixmap.h, 0u32)
+    for y in 0..s.pixmap.h {
+        for x in 0..s.pixmap.w {
+            if s.pixmap.pixel(x, y)[3] == 0 { continue }
+            x0 = std.num.min(x0, x)
+            x1 = std.num.max(x1, x)
+            y0 = std.num.min(y0, y)
+            y1 = std.num.max(y1, y)
+        }
+    }
+    (x0, x1, y0, y1)
+}
+
+/// A faint pixel is the colour asked for: its alpha exactly, its colour within what
+/// storing it premultiplied rounds off.
+priv fn faintly(px: [u8; 4], c: [u8; 4]) -> bool {
+    for k in 0..3 { if (px[k].to_i32() - c[k].to_i32()).abs() > 8 { return false } }
+    px[3] == c[3]
+}
+
+test "the image is the lists columns wide and as tall as its rows" {
+    provide { bp.Sys } {
+        let (laid, s) = draw_in(rows([.Head { name: "Ready", count: 1 }, .Task(task("BP-1", "ready")), .Gap]), .Small)?
+        assert s.pixmap.w == 400 && s.pixmap.h == laid.tall(0, 3)
+    }
+}
+
+test "each row sits under the last and a task row says its id" {
+    provide { bp.Sys } {
+        let r = rows([
+            .Head { name: "Ready", count: 2 }, .Task(task("BP-1", "ready")), detail("x", false), .Task(task("BP-2", "ready")),
+        ])
+        let (laid, s) = draw_in(r, .Small)?
+        let ids: [Option<str>; 4] = [.None, .Some("BP-1"), .None, .Some("BP-2")]
+        assert s.places.len() == 4
+        for i in 0..4 { assert s.places[i] == Place { row: i, y: laid.tall(0, i), h: laid.heights[i], id: ids[i].clone() } }
+    }
+}
+
+test "a selected row differs from the same row unselected" {
+    provide { bp.Sys } {
+        let on = board.ui.rows.TaskRow { selected: true, ..task("BP-1", "todo") }
+        assert row_px(drawn([.Task(task("BP-1", "todo"))])?, 0) != row_px(drawn([.Task(on.clone())])?, 0)
+        // and its block: the detail under it sits on the tint too
+        let a = drawn([.Task(task("BP-1", "todo")), detail("what it does", false)])?
+        let b = drawn([.Task(on), detail("what it does", true)])?
+        assert row_px(a, 1) != row_px(b, 1)
+    }
+}
+
+priv fn risky(level: str) -> Sheet needs { bp.Sys } fails { bp.Fail } {
+    let t = board.ui.rows.TaskRow { risk: .Some("$level"), ..task("BP-1", "todo") }
+    drawn([.Task(t), .Detail(board.ui.rows.DetailRow { risk: .Some("$level"), ..line("2 files") })])?
+}
+
+test "a risk is drawn in its colour and a status in its own" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        // (the test's board is under 44 columns: the chip is at the right of the task's last line)
+        let high = risky("high")?
+        assert has(row_px(high, 1), theme.red) && !has(row_px(high, 0), theme.red)
+        let low = risky("low")?
+        assert has(row_px(low, 1), theme.green) && !has(row_px(low, 1), theme.red)
+        // a task that needs you: an amber mark
+        let needs = drawn([.Task(board.ui.rows.TaskRow { flag: .Some(.Needs), ..task("BP-1", "needs") })])?
+        assert has(row_px(needs, 0), theme.yellow)
+        let review = drawn([.Task(board.ui.rows.TaskRow { mark: .Review, ..task("BP-1", "review") })])?
+        assert has(row_px(review, 0), theme.blue)
+    }
+}
+
+test "the colours are the terminals" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        theme.red = draw.theme.rgb(200, 10, 20)
+        let r = rows([.Task(task("BP-1", "ready")), .Detail(board.ui.rows.DetailRow { risk: .Some("high"), ..line("2 files") })])
+        let (_, s) = draw_on(r, Canvas.new(grid(60), .Small, theme))?
+        assert has(row_px(s, 1), theme.red)
+    }
+}
+
+test "the rows asked for are drawn from the images top in an image the height asked for" {
+    provide { bp.Sys } {
+        let r = rows([.Task(task("BP-$n", "todo")) for n in 1..51])
+        let c = canvas(.Small)
+        let f = fonts()
+        let part = render(r, lay(r, c, f), Cut.rows(10, 20, 240), c, mut f)?
+        assert part.pixmap.h == 240 && part.places.len() == 10
+        assert part.places[0].id == .Some("BP-11") && part.places[0].y == 0
+        // rows past the list's end are none, not a trap
+        assert render(r, lay(r, c, f), Cut.rows(48, 99, 240), c, mut f)?.places.len() == 2
+    }
+}
+
+test "larger type makes taller rows with space between tasks and a smaller detail" {
+    provide { bp.Sys } {
+        let r = rows([.Head { name: "Ready", count: 1 }, .Task(task("BP-1", "ready")), detail("what it does", false)])
+        let (small, medium, large) = (canvas(.Small).m, canvas(.Medium).m, canvas(.Large).m)
+        assert small.title < medium.title && medium.title < large.title
+        for m in [small, medium, large] { assert m.detail < m.title && m.line >= 1.35 * m.title && m.pad > 0.0 }
+        let (laid, sheet) = draw_in(r, .Medium)?
+        let task_h = laid.heights[1]
+        assert task_h == (medium.pad + medium.line + medium.title_gap).to_u32()
+        assert task_h > 20 // more than a cell
+        assert laid.heights[2] < task_h
+        // a task's lines are smaller than a detail's size (its ID's and age's), after a gap
+        assert medium.body < medium.detail && medium.title_gap >= 3.0
+        assert laid.heights[2] == (medium.body_line + medium.below).to_u32()
+        assert sheet.places[2].y == laid.heights[0] + task_h
+        // small is medium's look in smaller type: shorter rows, with room as medium's
+        let less = draw_in(r, .Small)?.0.heights.clone()
+        for i in 0..3 { assert less[i] <= laid.heights[i] }
+        assert less[1] < laid.heights[1]
+    }
+}
+
+test "a title is laid out the same selected or not" {
+    provide { bp.Sys } {
+        let long = "a title much too long for one row of a board this narrow, which goes on and on, past two of its lines and then a third, and more"
+        let all: Vec<Laid> = []
+        for selected in [false, true] {
+            let other = board.ui.rows.TaskRow { title: "$long", selected, ..task("BP-1", "todo") }
+            let yours = board.ui.rows.TaskRow { title: "$long", yours: true, selected: !selected, ..task("BP-2", "ready") }
+            all.push(draw_in(rows([.Task(other), .Task(yours)]), .Medium)?.0.clone())
+        }
+        let laid = all[0].clone()
+        assert laid == all[1]
+        // every title gets three lines, then it's cut
+        assert laid.lines[0].len() == TITLE_LINES && laid.lines[1].len() == TITLE_LINES
+        assert laid.lines[0][TITLE_LINES - 1].ends_with("…")
+        let m = canvas(.Medium).m
+        // (with no lines under it, no gap for them)
+        assert laid.heights[1] == (m.pad + TITLE_LINES.to_f32() * m.line + m.below).to_u32()
+        let joined = "${laid.lines[1][0]} ${laid.lines[1][1]} ${laid.lines[1][2]}"
+        assert long.starts_with(joined[..joined.len() - "…".len()])
+    }
+}
+
+test "the rows that fit are whole rows and one at least" {
+    let laid = Laid { heights: [30, 30, 30, 30], lines: [[], [], [], []], idw: 0.0, repow: 0.0 }
+    assert fitting(laid, 0, 100) == 3
+    assert fitting(laid, 2, 100) == 4
+    assert fitting(laid, 1, 10) == 2 // too tall to fit: cut, but drawn
+}
+
+priv fn last_column(s: Sheet, y0: u32, y1: u32) -> bool {
+    for y in y0..y1 { for x in s.pixmap.w - 10..s.pixmap.w { if s.pixmap.pixel(x, y)[3] > 0 { return true } } }
+    false
+}
+
+test "the scroll marks are drawn in the last column" {
+    provide { bp.Sys } {
+        let r = rows([.Task(task("BP-1", "todo"))])
+        let (c, f) = (canvas(.Medium), fonts())
+        let laid = lay(r, c, f)
+        assert !last_column(render(r, laid, Cut.rows(0, 1, 100), c, mut f)?, 0, 100)
+        let both = render(r, laid, Cut { first: 0, past: 1, h: 100, marks: Marks { up: true, down: true } }, c, mut f)?
+        assert last_column(both, 0, 20) && last_column(both, 80, 100)
+    }
+}
+
+test "a detail is wrapped by pixels no line breaking with room for its next word" {
+    provide { bp.Sys } {
+        let f = fonts()
+        let text = "Asks: should the inbox show a coordinator's question above the tasks that need you, or in its repo's group? It can't tell."
+        for size in SIZES {
+            let c = canvas(size)
+            let r = rows([.Task(task("BP-1", "needs")), .Detail(board.ui.rows.DetailRow { lines: 3, ..line(text) })])
+            let laid = lay(r, c, f)
+            let lines = laid.lines[1].clone()
+            // as many lines as it needs, three at most, the row as tall as they are and the
+            // room under its block's last line
+            assert lines.len() > 1 && lines.len() <= 3
+            assert laid.heights[1] == (lines.len().to_f32() * c.m.body_line).round().to_u32() + c.m.below.to_u32()
+            let room = Geo { c, idw: laid.idw }.detail_room()
+            for k in 0..lines.len() {
+                assert f.width(lines[k], .Regular, c.m.body) <= room
+                // the next line's first word didn't fit on this one (but the last line's, which
+                // may have taken words to be a line of its own)
+                if k + 2 < lines.len() {
+                    let next = lines[k + 1].split(" ")[0].clone()
+                    assert f.width("${lines[k]} $next", .Regular, c.m.body) > room
+                }
+            }
+        }
+    }
+}
+
+test "a title takes the lines it needs up to three at any width whoever its task is" {
+    provide { bp.Sys } {
+        let f = fonts()
+        let long = "Mission control: show each repo's coordinator question in the inbox"
+        let r = rows([
+            .Task(board.ui.rows.TaskRow { title: "$long", yours: true, ..task("BP-1", "needs") }),
+            .Task(board.ui.rows.TaskRow { title: "$long", ..task("BP-2", "working") }),
+        ])
+        for cols in [35u64, 42, 43, 47] {
+            let laid = lay(r, wide(cols, .Medium), f)
+            let n = laid.lines[0].len()
+            assert n >= 2 && n <= TITLE_LINES && !laid.lines[0][n - 1].ends_with("…")
+            assert laid.lines[1] == laid.lines[0] // another's too
+            assert laid.heights[0] == laid.heights[1]
+        }
+        // with room for it on one line, one
+        assert lay(r, wide(79, .Medium), f).lines[0] == [long]
+        // small type too
+        assert lay(r, wide(35, .Small), f).lines[0].len() >= 2
+    }
+}
+
+test "a titles first line stops short of its age and the next runs to where text ends" {
+    provide { bp.Sys } {
+        let f = fonts()
+        let long = "Accept: merge a stack of ready tasks in dependency order, one rebase each and then some more of it"
+        let c = wide(47, .Medium)
+        let t = board.ui.rows.TaskRow { title: "$long", yours: true, ..task("BP-1", "ready") }
+        let laid = lay(rows([.Task(t.clone())]), c, f)
+        let g = Geo { c, idw: laid.idw }
+        let first = g.task_right(t, f) - g.title_x()
+        assert first < c.right() - g.title_x() - f.width("00m", .Bold, c.m.detail)
+        assert laid.lines[0].len() == TITLE_LINES
+        let (a, b) = (f.width(laid.lines[0][0], .Bold, c.m.title), f.width(laid.lines[0][1], .Bold, c.m.title))
+        assert a <= first && b > first && b <= c.right() - g.body_x()
+    }
+}
+
+test "on a narrow board the id is on the titles line and the rest runs from under it" {
+    provide { bp.Sys } {
+        let (narrow, broad) = (wide(35, .Medium), wide(47, .Medium))
+        let idw = fonts().width(draw.font.tabular("BP-199"), .Bold, narrow.m.detail)
+        let (gn, gw) = (Geo { c: narrow, idw }, Geo { c: broad, idw })
+        // the title's other lines and the details start where the ID does: the mark alone hangs
+        assert gn.body_x() == gn.text_x()
+        assert gn.title_x() > gn.text_x() + idw
+        // a wider board hangs the ID too, the title's lines and details under the title's first
+        assert gw.body_x() == gw.title_x()
+        assert gn.detail_room() > narrow.right() - gn.title_x() + idw
+    }
+}
+
+test "a details last word gets company as a titles does" {
+    provide { bp.Sys } {
+        let f = fonts()
+        let c = canvas(.Medium)
+        let g = Geo { c }
+        let long = "one"
+        while f.width("$long more", .Regular, c.m.body) <= g.detail_room() { long.push(" more") }
+        assert g.detail_lines("$long last.", 2, 0.0, 0.0, f)[1] == "more last."
+    }
+}
+
+test "the background is clear so the panes own shows" {
+    provide { bp.Sys } {
+        let s = drawn([.Gap, .Task(task("BP-1", "todo"))])?
+        for p in row_px(s, 0) { assert p == PLAIN }
+        let inked = false
+        for p in row_px(s, 1) { if p[3] > 0 { inked = true } }
+        assert inked
+    }
+}
+
+test "the selected card holds its mark and clears its type" {
+    provide { bp.Sys } {
+        let on = board.ui.rows.TaskRow { selected: true, ..task("BP-1", "todo") }
+        let (laid, s) = draw_in(rows([.Task(on), detail("what it does", true), .Task(task("BP-2", "todo"))]), .Medium)?
+        let m = canvas(.Medium).m
+        let (first, bottom) = (m.pad.to_u32(), laid.tall(0, 2))
+        // its mark is inside it: the card starts half a cell in, left of the mark
+        let mid = first + m.line.to_u32() / 2
+        assert s.pixmap.pixel(6, mid)[3] > 0 // the card at its left edge
+        assert s.pixmap.pixel(3, mid)[3] == 0 // nothing left of the card
+        // as far from the image's right edge as from its left
+        let (x0, x1, _, _) = drawn_box(s)
+        assert x0 == 5 && s.pixmap.w - 1 - x1 == 5
+        // it reaches past its first line by `inset` and ends with its last row, and no further
+        // (the room under its last line is its last row's)
+        let top = first - m.inset.to_u32()
+        assert m.inset >= (0.35 * m.title).floor() && m.below >= m.inset
+        assert s.pixmap.pixel(100, top + 1)[3] > 0 && s.pixmap.pixel(100, bottom - 2)[3] > 0
+        assert s.pixmap.pixel(100, top - 2)[3] == 0 && s.pixmap.pixel(100, bottom + 1)[3] == 0
+    }
+}
+
+test "the selected id has no pill but is in the foreground" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        let id = id_px(drawn([.Task(board.ui.rows.TaskRow { selected: true, ..task("BP-1", "todo") })])?)
+        // the pill was the foreground behind the ID's letters in the background's colour
+        assert !has(id, theme.bg)
+        assert has(id, theme.fg)
+        assert !has(id_px(drawn([.Task(task("BP-1", "todo"))])?), theme.fg)
+    }
+}
+
+test "medium type has room above each task and between its title and lines" {
+    let m = board.image.metrics.Metrics.of(.Medium, 34)
+    assert m.pad >= 0.6 * m.title && m.title_gap > 0.0
+    assert m.line >= 1.35 * m.title && m.detail_line >= 1.4 * m.detail
+    // small too: room over each task and in its card, a gap under its title
+    let s = board.image.metrics.Metrics.of(.Small, 34)
+    assert s.pad >= 0.6 * s.title && s.title_gap > 0.0 && s.inset > 0.0 && s.line >= 1.35 * s.title
+}
+
+test "the title leads its row the id and age are a details size" {
+    provide { bp.Sys } {
+        let f = fonts()
+        let r = rows([.Task(task("BP-123", "todo"))])
+        // at any width
+        for c in [canvas(.Medium), Canvas.new(grid(60), .Medium, draw.theme.Theme.dark())] {
+            assert lay(r, c, f).idw == f.width(draw.font.tabular("BP-123"), .Bold, c.m.detail)
+        }
+        // its age its own width: a short one leaves the title its room
+        let c = canvas(.Medium)
+        assert Geo { c }.age_width(task("BP-123", "todo"), f) == f.width("3m", .Bold, c.m.detail)
+        // an unselected ID is dim, never the foreground
+        let id = id_px(draw_in(r, .Medium)?.1)
+        let inked = false
+        for p in id { if p[3] > 0 { inked = true } }
+        assert inked && !has(id, draw.theme.Theme.dark().fg)
+    }
+}
+
+priv fn in_full(move t: board.ui.rows.TaskRow) -> bool needs { bp.Sys } fails { bp.Fail } {
+    t.age = ""
+    has(row_px(drawn([.Task(t)])?, 0), draw.theme.Theme.dark().fg)
+}
+
+test "a title thats yours is the foreground and anothers a step back" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        assert in_full(board.ui.rows.TaskRow { yours: true, ..task("BP-1", "ready") })?
+        assert !in_full(task("BP-1", "working"))?
+        assert !in_full(board.ui.rows.TaskRow { quiet: true, ..task("BP-1", "triage") })?
+        // selected, it's the foreground whoever's it is
+        assert in_full(board.ui.rows.TaskRow { selected: true, ..task("BP-1", "working") })?
+        assert theme.quiet()[3] < theme.soft()[3] && theme.dim()[3] < theme.quiet()[3]
+    }
+}
+
+/// How many of a line's pixels are this strong, and the sum of them all.
+priv fn strength(move d: board.ui.rows.DetailRow, alpha: u8) -> (u64, u64) needs { bp.Sys } fails { bp.Fail } {
+    let (n, sum) = (0u64, 0u64)
+    for p in row_px(drawn([.Detail(d)])?, 0) {
+        if p[3] == alpha { n += 1 }
+        sum += p[3].to_u64()
+    }
+    (n, sum)
+}
+
+test "a line is dim but the selected tasks and what a task that needs you says" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        // (a step under the title's foreground: soft, where the rest is dim)
+        let soft = theme.soft()[3]
+        assert soft > theme.dim()[3] && soft < 255
+        assert strength(line("approved by full review"), soft)?.0 == 0
+        // a ready task's line is a step under its title
+        assert strength(board.ui.rows.DetailRow { loud: true, ..line("approved by full review") }, soft)?.0 == 0
+        let asks = board.ui.rows.DetailRow { flag: .Some(.Needs), ..line("Asks: which one?") }
+        assert strength(board.ui.rows.DetailRow { loud: true, ..asks.clone() }, 0)?.1 > strength(asks, 0)?.1
+    }
+}
+
+test "a key a line names is semibold in the foreground" {
+    // which of the text's letters, spaces not counted
+    assert key_letters("Its agent exited. r resumes it.", 0) == [15]
+    assert key_letters("p shows its screen.", 0) == [0]
+    assert key_letters("3m Not started. s starts it.", 3) == [13]
+    assert key_letters("Done. a closes it, keeping the branch.", 0) == [5]
+    assert key_letters("t tells it to continue.", 0) == [0]
+    // not a word of the sentence, a capital, or a last letter
+    assert key_letters("Reading a file. A report, part b", 0).is_empty()
+    // nor a letter alone in an agent's own words (a task's why, or its note)
+    assert key_letters("Can't reach the API. a token is needed.", 0).is_empty()
+    assert key_letters("a passes b. x marks the spot. i is it.", 0).is_empty()
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        // no cap round the a
+        let why = board.ui.rows.DetailRow { loud: true, flag: .Some(.Needs), ..line("Can't reach the API. a token is needed.") }
+        let plain = board.ui.rows.DetailRow { text: "Can't reach the API. A token is needed.", ..why.clone() }
+        let caps: Vec<u64> = []
+        for d in [why, plain] {
+            let n: u64 = 0
+            for p in row_px(draw_in(rows([.Detail(d.clone())]), .Medium)?.1, 0) { if p[3] == theme.cap_edge()[3] { n += 1 } }
+            caps.push(n)
+        }
+        assert caps[0] == caps[1]
+        // drawn in the foreground on a dim line, wherever the line wraps
+        assert has(row_px(drawn([.Detail(line("Not started. s starts it."))])?, 0), theme.fg)
+        assert !has(row_px(drawn([.Detail(line("Not started. It starts."))])?, 0), theme.fg)
+    }
+}
+
+priv fn aged(stale: bool, flag: Option<board.ui.rows.Flag>) -> board.ui.rows.TaskRow {
+    board.ui.rows.TaskRow { stale, flag, age: "12m", ..task("BP-1", "todo") }
+}
+
+/// Is a pixel of this task's row a chip's fill in this ink, and is one the ink itself?
+priv fn chip_of(move t: board.ui.rows.TaskRow, ink: [u8; 4]) -> (bool, bool) needs { bp.Sys } fails { bp.Fail } {
+    let pill = draw.theme.faint(draw.theme.bright(draw.theme.rgb(ink[0], ink[1], ink[2])), 0.14)
+    let px = row_px(draw_in(rows([.Task(t)]), .Medium)?.1, 0)
+    let filled = false
+    for p in px { if faintly(p, pill) { filled = true } }
+    (filled, px.contains(ink))
+}
+
+test "an age that has waited too long is a faint chip in its tasks flags colour" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        let (c, f) = (canvas(.Medium), fonts())
+        // its word in the flag's ink on that colour, faintly: amber on a task that needs
+        // you, red on one that stopped, the foreground with no flag
+        let (amber, red) = (board.image.theme.ink(theme, .Needs), board.image.theme.ink(theme, .Stopped))
+        assert chip_of(aged(true, .Some(.Needs)), amber)? == (true, true)
+        assert chip_of(aged(true, .Some(.Stopped)), red)? == (true, true)
+        assert chip_of(aged(true, .None), theme.text())?.0
+        // before it's overdue it's its word alone, in its flag's ink
+        assert chip_of(aged(false, .Some(.Needs)), amber)? == (false, true)
+        // and the title makes room for the chip
+        let g = Geo { c }
+        assert g.age_width(aged(true, .None), f) == board.image.chip.width(f, "12m", c.m.label)
+        assert g.age_width(aged(true, .None), f) > g.age_width(aged(false, .None), f)
+        // not while it's asked about: its age is the question's y / n
+        assert !g.overdue(board.ui.rows.TaskRow { asked: .Some(false), ..aged(true, .None) })
+    }
+}
+
+test "a groups name is a little dim so its titles lead" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        let px = row_px(drawn([.Head { name: "Ready", count: 1 }])?, 0)
+        assert !has(px, theme.fg)
+        let named = false
+        for p in px { if p[3] == theme.heading()[3] { named = true } }
+        assert named
+    }
+}
+
+priv fn flagged(flag: board.ui.rows.Flag, selected: bool) -> board.ui.rows.Rows {
+    rows([
+        .Task(board.ui.rows.TaskRow { flag: .Some(flag), selected, ..task("BP-1", "needs") }),
+        .Detail(board.ui.rows.DetailRow { loud: true, selected, flag: .Some(flag), ..line("what it asks") }),
+    ])
+}
+
+test "a task that needs you has no wash or bar and says so in its colour" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        let (amber, red) = (board.image.theme.ink(theme, .Needs), board.image.theme.ink(theme, .Stopped))
+        for size in SIZES {
+            let plain = draw_in(flagged(.Needs, false), size)?.1
+            let card = draw_in(flagged(.Needs, true), size)?.1
+            // nothing behind it: what's drawn starts at its mark, inside where the card's edge is
+            assert drawn_box(plain).0 > drawn_box(card).0
+            // what it says, in its flag's ink
+            assert row_px(plain, 1).contains(amber)
+        }
+        assert row_px(draw_in(flagged(.Stopped, false), .Medium)?.1, 1).contains(red)
+        // a line that isn't what it needs (a stat line) stays dim
+        let d = board.ui.rows.DetailRow { stat: true, flag: .Some(.Needs), ..line("3 files, +4 −1") }
+        assert !row_px(draw_in(rows([.Detail(d)]), .Medium)?.1, 0).contains(amber)
+    }
+}
+
+test "the selected card is the same blue card whatever its task" {
+    provide { bp.Sys } {
+        let theme = draw.theme.Theme.dark()
+        assert theme.edge()[3] < 255 && theme.edge()[3] > 128
+        let on = board.ui.rows.TaskRow { selected: true, ..task("BP-1", "todo") }
+        for r in [flagged(.Needs, true), rows([.Task(on), detail("what it does", true)])] {
+            let s = draw_in(r, .Medium)?.1
+            let (x0, x1, y0, y1) = drawn_box(s)
+            assert faintly(s.pixmap.straight(x1 - 4, y1 / 2), theme.tint())
+            let edge = s.pixmap.straight((x0 + x1) / 2, y0)
+            assert edge[2] > edge[0] && edge[3] < 255
+            // its edge two pixels wide, and no bar at its left
+            assert s.pixmap.pixel((x0 + x1) / 2, y0 + 3)[3] < 128
+            assert s.pixmap.straight(x0 + 3, y1 / 2) != draw.theme.solid(theme.yellow)
+        }
+    }
+}

@@ -70,7 +70,7 @@ pub fn Geo.key_fits(g: Geo, row: board.ui.rows.Row, lines: [str], key: str, what
 
 /// The room the selected task's key takes at the right of its last line: its cap,
 /// what it does, and a gap before it.
-priv fn Geo.key_width(g: Geo, key: str, what: str, f: draw.font.Fonts) -> f32 {
+pub fn Geo.key_width(g: Geo, key: str, what: str, f: draw.font.Fonts) -> f32 {
     let px = g.key_px()
     board.image.chip.keycap_width(f, key, what, px) + 0.8 * px
 }

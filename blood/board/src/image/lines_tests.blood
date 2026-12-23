@@ -1,0 +1,361 @@
+/// Tests of a task's lines in the image look: a stat line and its risk, the selected task's key at
+/// its card's corner (render.blood), where its lines start, and a line's dots.
+namespace board.image.render
+
+priv fn at_2x(cols: u64, size: board.model.TextSize) -> Canvas {
+    Canvas.new(Grid { cols, cell_w: 16, cell_h: 34 }, size, draw.theme.Theme.dark())
+}
+
+priv fn small_cells(size: board.model.TextSize) -> Canvas {
+    Canvas.new(Grid { cols: 40, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark())
+}
+
+priv fn a_task(id: str) -> board.ui.rows.TaskRow {
+    board.ui.rows.TaskRow { id: "$id", title: "Task $id", mark: .Still { status: "ready" }, age: "3m" }
+}
+
+priv fn head() -> board.ui.rows.Row { .Head { name: "Ready to accept", count: 2 } }
+
+priv fn says(text: str) -> board.ui.rows.DetailRow { board.ui.rows.DetailRow { text: "$text", lines: 1 } }
+
+priv fn stat_of(text: str, risk: str) -> board.ui.rows.DetailRow {
+    board.ui.rows.DetailRow { risk: .Some("$risk"), stat: true, ..says(text) }
+}
+
+priv fn listed(move rows: Vec<board.ui.rows.Row>) -> board.ui.rows.Rows { board.ui.rows.Rows { rows, idw: 5 } }
+
+/// All the rows, in an image as tall as they are.
+priv fn sheet_of(r: board.ui.rows.Rows, c: Canvas) -> (Laid, Sheet) needs { bp.Sys } fails { bp.Fail } {
+    let f = draw.font.Fonts.builtin()
+    let laid = lay(r, c, f)
+    let n = r.rows.len()
+    let sheet = render(r, laid, Cut.rows(0, n, laid.tall(0, n)), c, mut f)?
+    (laid, sheet)
+}
+
+/// Where the pixels two images differ in are: the box around them, and how many; None when they're
+/// the same.
+@derive(Copy)
+priv struct Apart { x0: u32, x1: u32, y0: u32, y1: u32, n: u64 }
+
+priv fn apart(a: Sheet, b: Sheet) -> Option<Apart> {
+    assert a.pixmap.w == b.pixmap.w && a.pixmap.h == b.pixmap.h
+    let d = Apart { x0: a.pixmap.w, x1: 0, y0: a.pixmap.h, y1: 0, n: 0 }
+    for y in 0..a.pixmap.h { for x in 0..a.pixmap.w { if a.pixmap.pixel(x, y) != b.pixmap.pixel(x, y) { grow(mut d, x, y) } } }
+    if d.n == 0 { .None } else { .Some(d) }
+}
+
+priv fn grow(mut d: Apart, x: u32, y: u32) {
+    d.x0 = std.num.min(d.x0, x)
+    d.x1 = std.num.max(d.x1, x)
+    d.y0 = std.num.min(d.y0, y)
+    d.y1 = std.num.max(d.y1, y)
+    d.n += 1
+}
+
+test "a risk is a tick of its colour and its word dim after its tasks stat line at every width" {
+    provide { bp.Sys } {
+        let red = draw.theme.solid(draw.theme.Theme.dark().red)
+        let t = board.ui.rows.TaskRow { risk: .Some("high"), title: "Accept: merge a stack of ready tasks", ..a_task("BP-1") }
+        let r = listed([
+            .Task(t.clone()), .Detail(says("PR #212, approved by full review.")),
+            .Detail(stat_of("14 files, +612 −148 · Not toured yet", "high")),
+        ])
+        let f = draw.font.Fonts.builtin()
+        for cols in [35u64, 47, 80] {
+            let c = at_2x(cols, .Medium)
+            let (laid, s) = sheet_of(r, c)?
+            let d = Apart { x0: s.pixmap.w, x1: 0, y0: s.pixmap.h, y1: 0, n: 0 }
+            for y in 0..s.pixmap.h { for x in 0..s.pixmap.w { if s.pixmap.straight(x, y) == red { grow(mut d, x, y) } } }
+            // the tick alone is red, a few pixels across and as tall as a capital, on the
+            // stat line: never the title's row
+            let across = d.x1 - d.x0 + 1
+            assert across >= 2 && across.to_f32() <= 0.25 * c.m.label + 1.0
+            assert ((d.y1 - d.y0 + 1).to_f32() - f.cap_height(c.m.label)).abs() <= 2.0
+            let stat_top = laid.tall(0, 2)
+            assert d.y0 >= stat_top
+            // after the line's words, with nothing round it: clear before it, where a pill's
+            // end would be
+            for y in stat_top..s.pixmap.h { for x in (d.x0.to_f32() - 0.45 * c.m.label).to_u32()..d.x0 { assert s.pixmap.pixel(x, y)[3] == 0 } }
+            let g = Geo { c, idw: laid.idw }
+            let last = laid.lines[2][laid.lines[2].len() - 1].clone()
+            assert d.x0.to_f32() >= g.body_x() + f.width(last, .Regular, c.m.body)
+            // the title's first line has its whole room, but the age's
+            assert g.task_right(t, f) == c.right() - g.age_width(t, f) - TITLE_GAP * c.m.title
+        }
+    }
+}
+
+test "a stat line that hasnt room for its risk breaks at its dot and sets its figures apart" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        let c = at_2x(35, .Large)
+        let stat = stat_of("14 files, +612 −148 · Not toured yet", "medium")
+        let g = Geo { c }
+        let lines = g.with_risk(stat, 0.0, false, f)
+        // its figures tabular; the chip after its second part
+        assert lines == [draw.font.tabular("14 files, +612 −148"), "Not toured yet"]
+        assert f.width(lines[1], .Regular, c.m.body) + g.risk_room("medium", f) <= g.detail_room()
+        // set apart from the words over it by a gap, but not when it's a task's first line
+        let laid = lay(listed([.Task(a_task("BP-1")), .Detail(says("PR #212, approved.")), .Detail(stat.clone())]), c, f)
+        assert laid.heights[2].to_f32() == 2.0 * c.m.body_line + (STAT_GAP * c.m.body_line).round() + c.m.below
+        assert g.stat_gap(listed([.Task(a_task("BP-1")), .Detail(stat.clone())]), 1) == 0.0
+        // a short one in the same group breaks at its dot too, so the group's facts take one shape
+        let short = stat_of("3 files, +1 −1 · Not toured yet", "low")
+        assert lay(listed([head(), .Task(a_task("BP-2")), .Detail(short.clone())]), c, f).lines[2].len() == 1
+        let group = listed([
+            head(), .Task(a_task("BP-1")), .Detail(stat.clone()), .Task(a_task("BP-2")), .Detail(short.clone()),
+        ])
+        assert lay(group, c, f).lines[4] == [draw.font.tabular("3 files, +1 −1"), "Not toured yet"]
+        // another group's isn't
+        let two = listed([head(), .Task(a_task("BP-1")), .Detail(stat), head(), .Task(a_task("BP-2")), .Detail(short)])
+        assert lay(two, c, f).lines[5].len() == 1
+    }
+}
+
+priv fn keyed(key: Option<(str, str)>) -> board.ui.rows.Row {
+    .Task(board.ui.rows.TaskRow { selected: true, key: key.clone(), ..a_task("BP-1") })
+}
+
+test "the selected tasks key is in a cap at its cards lower right" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        for size in [board.model.TextSize.Small, .Medium, .Large] {
+            let c = small_cells(size)
+            let short = board.ui.rows.DetailRow { selected: true, ..says("a short line") }
+            let (laid, s) = sheet_of(listed([keyed(.Some(("a", "accept"))), .Detail(short.clone()), .Task(a_task("BP-2"))]), c)?
+            let (without, bare) = sheet_of(listed([keyed(.None), .Detail(short), .Task(a_task("BP-2"))]), c)?
+            // the key takes no room of the line's: the layout is the same with it or without
+            assert laid == without
+            let w = Geo { c, idw: laid.idw }.key_width("a", "accept", f)
+            // on the block's last line, at the right; nothing else on the title's lines
+            let (top, bottom) = (laid.heights[0], laid.tall(0, 2) - c.m.below.to_u32())
+            let left = (c.right() - w + 0.8 * c.m.label).to_u32()
+            let d = apart(s, bare) ?? bp.todo("a key")
+            assert d.x0 + 1 >= left && d.x1 <= c.right().to_u32()
+            // (its cap may reach a pixel into the gap over its line)
+            assert d.y0 + 2 >= top && d.y1 >= bottom - c.m.body_line.to_u32()
+            // the key's cap: its faint fill
+            let cy = bottom - c.m.body_line.to_u32() / 2
+            assert s.pixmap.pixel(left + 3, cy)[3] > bare.pixmap.pixel(left + 3, cy)[3]
+        }
+    }
+}
+
+test "the selected tasks key is left of its risks chip on its last line" {
+    provide { bp.Sys } {
+        // mission control's selected ready task: its key and its risk on its stat line
+        let c = at_2x(60, .Medium)
+        let sheets: Vec<Sheet> = []
+        let laid: Vec<Laid> = []
+        let cases: Vec<(Option<(str, str)>, Option<str>)> = [(.Some(("⏎", "open")), .Some("low")), (.None, .Some("low")), (.None, .None)]
+        for k in cases {
+            let stat = board.ui.rows.DetailRow { risk: k.1.clone(), stat: true, selected: true, ..says("3 files, +12 −10") }
+            let (l, s) = sheet_of(listed([keyed(k.0), .Detail(says("Approved.")), .Detail(stat)]), c)?
+            laid.push(l)
+            sheets.push(s)
+        }
+        // on the stat line (the key's cap reaches a few pixels past the line, into the gap over it
+        // and the card's room under it), left of the chip
+        let from = laid[0].tall(0, 2)
+        let to = laid[0].tall(0, 3) - c.m.below.to_u32()
+        let chip = apart(sheets[1], sheets[2]) ?? bp.todo("a chip")
+        let key = apart(sheets[0], sheets[1]) ?? bp.todo("a key")
+        assert key.x1 < chip.x0
+        assert key.y0 + 4 >= from && key.y1 < to + 4
+    }
+}
+
+test "a short last line keeps its room beside the key and a task with no key has none" {
+    provide { bp.Sys } {
+        let c = small_cells(.Medium)
+        let sheets: Vec<Sheet> = []
+        let laid = Laid { heights: [], lines: [], idw: 0.0, repow: 0.0 }
+        let keys: Vec<Option<(str, str)>> = [.Some(("i", "answer")), .None]
+        for key in keys {
+            let (l, s) = sheet_of(listed([
+                keyed(key), .Detail(board.ui.rows.DetailRow { selected: true, ..says("Asks: which one?") }),
+                .Detail(board.ui.rows.DetailRow { selected: true, ..says("3 files, +4 −1") }),
+            ]), c)?
+            laid = l
+            sheets.push(s)
+        }
+        assert laid.lines[2] == [draw.font.tabular("3 files, +4 −1")]
+        // only the last line has it
+        let bottom = laid.tall(0, 3) - c.m.below.to_u32()
+        let d = apart(sheets[0], sheets[1]) ?? bp.todo("a key")
+        assert d.x0 >= 250 && d.y0 >= bottom - 25 && d.y0 < bottom
+    }
+}
+
+test "the key is on the last line only where it fits as it is" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        let c = small_cells(.Medium)
+        let g = Geo { c }
+        let full = "one"
+        while f.width("$full more", .Regular, c.m.body) <= g.detail_room() { full.push(" more") }
+        let laid: Vec<Laid> = []
+        // a short last line has the key after it; a full one is left whole, with no key
+        for (last, fits) in [("short", true), (full.clone(), false)] {
+            let row: board.ui.rows.Row = .Detail(board.ui.rows.DetailRow { text: "$full $last", lines: 2, selected: true })
+            let l = lay(listed([keyed(.Some(("a", "accept"))), row.clone()]), c, f)
+            assert l.lines[1].len() == 2
+            assert g.key_fits(row, l.lines[1], "a", "accept", f) == fits
+            laid.push(l)
+        }
+        // and the lines are the ones the task has unselected
+        let plain: board.ui.rows.Row = .Detail(board.ui.rows.DetailRow { text: "$full short", lines: 2 })
+        assert lay(listed([.Task(a_task("BP-1")), plain]), c, f) == laid[0]
+    }
+}
+
+test "a tasks lines start at its titles left edge with its id in a gutter" {
+    provide { bp.Sys } {
+        let cases: Vec<(u64, board.model.TextSize)> = [(35, .Medium), (47, .Medium), (79, .Large), (47, .Small)]
+        for (cols, size) in cases {
+            let c = at_2x(cols, size)
+            let t = board.ui.rows.TaskRow { title: "Title", age: "", ..a_task("BP-123") }
+            let (laid, s) = sheet_of(listed([.Task(t), .Detail(says("Its line"))]), c)?
+            let g = Geo { c, idw: laid.idw }
+            // the first inked column of the detail's row is where the title starts (nothing
+            // under the ID), or on a board under 44 columns where the ID does
+            let first = s.pixmap.w
+            for y in laid.heights[0]..laid.tall(0, 2) { for x in 0..first { if s.pixmap.pixel(x, y)[3] > 0 { first = std.num.min(first, x) } } }
+            let x = if cols < 43 { g.text_x() } else { g.title_x() }
+            assert (first.to_f32() - x).abs() <= 3.0
+            assert g.title_x() > g.text_x() + laid.idw && g.detail_room() == c.right() - x
+        }
+        // a board under 44 columns has a narrower gap after the ID (a word's), its ID the same size
+        let (narrow, broad) = (Geo { c: at_2x(35, .Medium) }, Geo { c: at_2x(47, .Medium) })
+        assert narrow.id_px() == broad.id_px()
+        assert narrow.title_x() - narrow.text_x() < broad.title_x() - broad.text_x()
+    }
+}
+
+/// The lines with their dots seen to, in type whose every character is six pixels, `room` of them.
+priv fn split_at_dots(move lines: Vec<str>, room: u64) -> Vec<str> needs { bp.Sys } {
+    at_dots(mut lines, draw.font.Fonts.mono(), 10.0, room.to_f32() * 6.0 + 0.5)
+    lines
+}
+
+test "a line of parts breaks at their dot and no line starts or ends with it" {
+    provide { bp.Sys } {
+        assert split_at_dots(["5 files, +96 −31 · Not", "toured yet"], 20) == ["5 files, +96 −31", "Not toured yet"]
+        assert split_at_dots(["5 files, +96 −31 ·", "· Not toured yet"], 0) == ["5 files, +96 −31", "Not toured yet"]
+        // the age before a narrow board's line stays with it
+        assert split_at_dots(["6m · Its tests fail", "on main"], 20)[0] == "6m · Its tests fail"
+    }
+}
+
+test "a line that starts at a dot keeps the part above it and loses only the dot" {
+    provide { bp.Sys } {
+        let lines = split_at_dots(["alpha beta · gamma delta", "· epsilon zeta"], 99)
+        assert lines == ["alpha beta · gamma delta", "epsilon zeta"]
+    }
+}
+
+test "a key after a dot a wrap dropped still gets its cap" {
+    provide { bp.Sys } {
+        // drawn on a narrow board, the dot falls at the break and goes
+        let c = at_2x(35, .Medium)
+        let (g, f) = (Geo { c }, draw.font.Fonts.builtin())
+        let first = "Waiting"
+        while f.width("$first here · Its", .Regular, c.m.body) <= g.detail_room() { first.push(" on") }
+        let text = "$first here · Its agent exited. r resumes it."
+        let lines = g.detail_lines(text, 4, 0.0, g.caps(says(text)), f)
+        let joined = ""
+        for l in lines {
+            assert !l.starts_with("·") && !l.ends_with("·")
+            if !joined.is_empty() { joined.push(" ") }
+            joined.push(l)
+        }
+        // (the dot went, so the text's count of letters is one ahead of the lines')
+        let (whole, seen) = (key_letters(text, 0), key_letters(joined, 0))
+        assert whole.len() == 1 && seen.len() == 1 && whole[0] == seen[0] + 1
+        // the key, as the lines are drawn, is the r alone
+        let before = joined[..(joined.find(" r resumes it.") ?? 0) + 1].clone()
+        assert key_letters("$before", 0).is_empty() && before.len() > 1
+        let n: u64 = 0
+        for w in bp.rs.words(before) { n += bp.text.width(w) }
+        assert seen[0] == n
+    }
+}
+
+priv fn cut_to(f: draw.font.Fonts, text: str, just: str) -> str {
+    f.fit(text, .Regular, 12.0, f.width(just, .Regular, 12.0) + 0.5)
+}
+
+test "a cut is at a words end with no comma before its ellipsis" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        // room for "one two, three fo" and the ellipsis: the cut goes back to the word before
+        assert cut_to(f, "one two, three four", "one two, three fo…") == "one two, three…"
+        // and its comma goes
+        assert cut_to(f, "one two three four, five six", "one two three four, fi…") == "one two three four…"
+        // whatever room that leaves, down to half of it
+        assert cut_to(f, "one two, three four", "one two, thr…") == "one two…"
+        // under half: it's cut in the word
+        assert cut_to(f, "one background jobs", "one backgrou…") == "one backgrou…"
+        // a word whose comma alone doesn't fit is whole
+        assert cut_to(f, "one two, three four", "one two…") == "one two…"
+        // a long word after a short one: cutting before it would leave most of the room empty
+        assert cut_to(f, "in board/src/image/shown.rs", "in board/src/ima…") == "in board/src/ima…"
+        // a single word is cut where it must be
+        assert cut_to(f, "background", "bac…") == "bac…"
+        // nor does it end on a bracket just opened
+        assert cut_to(f, "board, with proposals (a report)", "board, with proposals (a…") == "board, with proposals…"
+        assert f.fit("short", .Regular, 12.0, 100.0) == "short"
+        let long = "a title much too long to fit in the room a narrow board has for it"
+        let cut = f.fit(long, .Regular, 12.0, 100.0)
+        assert cut.ends_with("…") && cut.len() < long.len() && f.width(cut, .Regular, 12.0) <= 100.0
+    }
+}
+
+test "a title wraps at its spaces and its last line is cut" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        let lines = f.wrap("one two three four five six seven eight nine ten eleven twelve", .Regular, 12.0, 60.0, 90.0, 3)
+        assert lines.len() == 3 && f.width(lines[0], .Regular, 12.0) <= 60.0
+        for k in 1..3 { assert f.width(lines[k], .Regular, 12.0) <= 90.0 }
+        assert lines[2].ends_with("…") && !lines[0].ends_with("…")
+        assert f.wrap("short", .Regular, 12.0, 60.0, 90.0, 3) == ["short"]
+        // a word longer than a line is broken where the line ends
+        let path = "board/src/image/a_very_long_file_name_that_wont_fit_on_one_line.rs"
+        let all = ""
+        for l in f.wrap("Reading $path now", .Regular, 12.0, 120.0, 120.0, 4) {
+            assert f.width(l, .Regular, 12.0) <= 120.0
+            all.push(l.replace(" ", ""))
+        }
+        assert all.starts_with("Reading${path[..20]}")
+    }
+}
+
+test "a wrapped texts last word isnt left alone" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        let room = f.width("probably with a question. p shows its", .Regular, 12.0) + 0.5
+        let alone = f.wrap("probably with a question. p shows its screen.", .Regular, 12.0, room, room, 3)
+        assert alone == ["probably with a question. p shows its", "screen."]
+        // its last word gets company (a title's and a detail's)
+        let lines = alone.clone()
+        f.no_widow(mut lines, .Regular, 12.0, room)
+        assert lines == ["probably with a question. p shows", "its screen."]
+        // a line of two words keeps both
+        let two: Vec<str> = ["shows its", "screen."]
+        f.no_widow(mut two, .Regular, 12.0, room)
+        assert two == ["shows its", "screen."]
+        // and a key goes down with its phrase, not split from it
+        f.fill_last(mut alone, .Regular, 12.0, room)
+        assert alone == ["probably with a question.", "p shows its screen."]
+        // a phrase the break splits goes down whole, though the last line has two words
+        let split: Vec<str> = ["Stopped mid-task, probably with a question. p shows", "its screen."]
+        f.fill_last(mut split, .Regular, 12.0, 400.0)
+        assert split == ["Stopped mid-task, probably with a question.", "p shows its screen."]
+        // "a docs reflow" is no key: only the lone last word gets company
+        let room = f.width("review. Low risk: comments and a docs reflow", .Regular, 12.0) + 0.5
+        let plain: Vec<str> = ["review. Low risk: comments and a docs reflow", "only."]
+        f.fill_last(mut plain, .Regular, 12.0, room)
+        assert plain == ["review. Low risk: comments and a docs", "reflow only."]
+    }
+}
