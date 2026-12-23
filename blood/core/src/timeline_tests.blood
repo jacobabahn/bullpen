@@ -1,0 +1,200 @@
+namespace bp.timeline
+
+priv fn task(v: str) -> Vec<bp.json.Field> {
+    let val: bp.json.Value = bp.json.parse(v) ?? .Null
+    match val {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+priv fn val(v: str) -> bp.json.Value { bp.json.parse(v) ?? .Null }
+
+priv fn events(es: [Vec<bp.json.Field>]) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..es.len() {
+        out.push(bp.json.s(es[i], "event").to_owned())
+    }
+    out
+}
+
+test "test a new task is added" {
+    provide { bp.Testing } {
+        let t = task("{\"id\": \"BP-1\", \"status\": \"todo\"}")
+        let old: Vec<bp.json.Field> = []
+        let es = changes(old, mut t)
+        assert events(es) == ["added"]
+        assert bp.json.s(es[0], "status") == "todo"
+    }
+}
+
+test "test a status change says from to and its stop" {
+    provide { bp.Testing } {
+        let old = task("{\"status\": \"working\"}")
+        let t = task("""
+            {"status": "triage", "why": "Failed", "stop": {"by": "worker", "kind": "failed"}}
+        """)
+        let es = changes(old, mut t)
+        assert events(es) == ["status"]
+        assert (bp.json.s(es[0], "from"), bp.json.s(es[0], "to")) == ("working", "triage")
+        assert bp.json.cloned(es[0], "stop") == val("{\"by\": \"worker\", \"kind\": \"failed\"}")
+        assert bp.json.s(es[0], "why") == "Failed"
+        assert changes(t.clone(), mut t).is_empty()
+    }
+}
+
+test "test the back mark goes on a trip back and off the task" {
+    provide { bp.Testing } {
+        let old = task("{\"status\": \"review\"}")
+        let t = task("{\"status\": \"working\"}")
+        send_back(mut t, "review")
+        let es = changes(old, mut t)
+        assert bp.json.s(es[0], "back") == "review"
+        assert bp.json.at(t, BACK) is .None
+        // a send that didn't reach the worker stops it: no trip back
+        let t2 = task("{\"status\": \"triage\", \"stop\": {\"by\": \"worker\", \"kind\": \"not_sent\"}}")
+        send_back(mut t2, "review")
+        let es2 = changes(old, mut t2)
+        assert bp.json.at(es2[0], "back") is .None
+        assert bp.json.at(t2, BACK) is .None
+    }
+}
+
+test "test an end of turn but not of a compaction" {
+    provide { bp.Testing } {
+        let old = task("{\"status\": \"working\", \"last\": \"working|\"}")
+        let t = task("{\"status\": \"working\", \"last\": \"idle|\"}")
+        assert events(changes(old, mut t)) == ["turn_ended"]
+        let old2 = task("{\"status\": \"review\", \"last\": \"working|\", \"compacting\": \"x\"}")
+        let t2 = task("{\"status\": \"review\", \"last\": \"done|\"}")
+        assert changes(old2, mut t2).is_empty()
+    }
+}
+
+test "test reviews start and finish" {
+    provide { bp.Testing } {
+        let old = task("""
+            {"status": "working", "review": {"round": 1, "kind": "full", "verdict": "changes",
+             "block": null, "commit": "a"}}
+        """)
+        let t = task("""
+            {"status": "review", "review": {"round": 2, "kind": "followup", "verdict": null,
+             "block": "b2", "commit": "b"}}
+        """)
+        let es = changes(old, mut t)
+        assert events(es) == ["status", "review_started"]
+        assert bp.json.cloned(es[1], "round") == .Int(2)
+        assert bp.json.s(es[1], "kind") == "followup"
+        // its pane found again after a Rex restart: no new review
+        let old = t.clone()
+        let r: Vec<bp.json.Field> = bp.json.obj(t, "review").to_vec()
+        bp.json.set(mut r, "block", .Str("b3"))
+        bp.json.set(mut t, "review", .Dict(r.clone()))
+        assert changes(old, mut t).is_empty()
+        let old = t.clone()
+        bp.json.set(mut r, "verdict", .Str("approved"))
+        bp.json.set(mut r, "block", .Null)
+        bp.json.set(mut t, "review", .Dict(r))
+        bp.json.set(mut t, "status", .Str("ready"))
+        let es = changes(old, mut t)
+        assert events(es) == ["review_finished", "status"]
+        assert bp.json.s(es[0], "verdict") == "approved"
+    }
+}
+
+test "test closing says how" {
+    provide { bp.Testing } {
+        let old = task("{\"status\": \"ready\"}")
+        let t = task("{\"status\": \"done\", \"auto_accepted\": false}")
+        let es = changes(old, mut t)
+        assert bp.json.s(es[0], "outcome") == "accepted"
+        let t2 = task("{\"status\": \"done\", \"kept\": {\"branch\": \"x\"}}")
+        let es2 = changes(old, mut t2)
+        assert bp.json.s(es2[0], "outcome") == "kept"
+        let t3 = task("{\"status\": \"done\", \"closed\": true}")
+        let es3 = changes(old, mut t3)
+        assert bp.json.s(es3[0], "outcome") == "closed"
+    }
+}
+
+test "test append and read back" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/tl"
+        assert read(dir, "BP-1") is .None
+        append(dir, "BP-1", [entry("added", [bp.json.of("status", .Str("todo"))])])
+        record(dir, "BP-1", "accept_refused", [bp.json.of("reason", .Str("conflict"))])
+        let es: Vec<Vec<bp.json.Field>> = read(dir, "BP-1") ?? []
+        assert events(es) == ["added", "accept_refused"]
+        assert bp.json.s(es[1], "reason") == "conflict"
+    }
+}
+
+test "outcome picks kept then closed then accepted" {
+    assert outcome(task("{\"kept\": false}")) == "accepted"
+    assert outcome(task("{\"kept\": {\"branch\": \"x\"}}")) == "kept"
+    assert outcome(task("{\"closed\": true}")) == "closed"
+    assert outcome(task("{\"kept\": 0, \"closed\": 1}")) == "closed"
+}
+
+test "review helpers tell absence from null" {
+    let empty: Vec<bp.json.Field> = []
+    let started = task("{\"review\": {\"round\": 1, \"kind\": \"full\", \"block\": \"b\"}}")
+    let plain = task("{\"review\": {\"round\": 1, \"kind\": \"full\", \"block\": \"b\", \"commit\": null}}")
+    assert review_started(empty, bp.json.obj(started, "review"))
+    assert !review_started(bp.json.obj(plain, "review"), bp.json.obj(plain, "review"))
+    assert !review_started(empty, empty)
+    let with_null = bp.json.obj(plain, "review")
+    let older = task("{\"review\": {\"round\": 1, \"kind\": \"full\"}}")
+    assert review_started(bp.json.obj(older, "review"), with_null)
+    let verdict = task("{\"review\": {\"verdict\": \"approved\", \"round\": 1, \"kind\": \"full\"}}")
+    let same = task("{\"review\": {\"verdict\": \"approved\", \"round\": 1, \"kind\": \"full\"}}")
+    assert !review_finished(bp.json.obj(verdict, "review"), bp.json.obj(same, "review"))
+    let round2 = task("{\"review\": {\"verdict\": \"approved\", \"round\": 2, \"kind\": \"full\"}}")
+    assert review_finished(bp.json.obj(verdict, "review"), bp.json.obj(round2, "review"))
+}
+
+test "append skips empty entries and empty ids" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/tl"
+        let none: Vec<Vec<bp.json.Field>> = []
+        append(dir, "BP-1", none)
+        assert read(dir, "BP-1") is .None
+        let one: Vec<Vec<bp.json.Field>> = [[bp.json.of("event", .Str("x"))]]
+        append(dir, "", one)
+        assert std.sys.Fs.exists(dir)? == false
+        // a line that doesn't read is skipped, and a non-object line too
+        std.sys.Fs.make_dir_all("$dir/timeline")?
+        std.sys.write_text("$dir/timeline/BP-2.jsonl", "{\"event\": \"a\"}\nnot json\n[1]\n{\"event\": \"b\"}\n")?
+        let es: Vec<Vec<bp.json.Field>> = read(dir, "BP-2") ?? []
+        assert events(es) == ["a", "b"]
+    }
+}
+
+test "path and send back" {
+    assert path("/s/repo", "BP-2") == "/s/repo/timeline/BP-2.jsonl"
+    let t: Vec<bp.json.Field> = [bp.json.of("back", .Str("old")), bp.json.of("id", .Str("BP-1"))]
+    send_back(mut t, "review")
+    assert bp.json.s(t, "back") == "review"
+    assert t.len() == 2 && t[0].key == "back"
+}
+
+test "append writes lines and creates its folder" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/new"
+        let first: Vec<bp.json.Field> = [bp.json.of("event", .Str("first")), bp.json.of("why", .Str("é\n\""))]
+        append(dir, "BP-7", [first])
+        assert std.sys.Fs.exists("$dir/timeline/BP-7.jsonl")?
+        let second: Vec<bp.json.Field> = [bp.json.of("event", .Str("second"))]
+        append(dir, "BP-7", [second])
+        let es: Vec<Vec<bp.json.Field>> = read(dir, "BP-7") ?? []
+        assert events(es) == ["first", "second"]
+        assert bp.json.s(es[0], "why") == "é\n\""
+        assert read(dir, "") is .None
+    }
+}
