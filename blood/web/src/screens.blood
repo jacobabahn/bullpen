@@ -1,0 +1,38 @@
+/// The panes' screens, as `>_` shows them (`GET /api/screen/{repo}/{id}?who=`, the
+/// `screen` event): `{lines, at, prompt, error}`, the end of the screen as HTML
+/// (screen.blood), when it was read, the prompt its agent waits at (its question, options
+/// and ID, for the keys under it) and what went wrong reading it. It's read with
+/// `bullpen peek --vt`, or `bullpen prompt` while the snapshot says its agent waits at
+/// a prompt. Rex says nothing when a screen changes, so a screen a stream watches is
+/// polled while any does (polls.blood), and what was read goes out only when it changed.
+namespace web.screens
+
+/// The most lines of a screen read: all of a pane's, in practice.
+const LINES: str = "200"
+
+/// The pane a screen is read from: the repository's root, and how to name its pane to
+/// `peek` and to `prompt`.
+@derive(Eq)
+pub struct Pane {
+    root: str
+    in_repo: bool
+    named: Vec<str>
+    reviewer: bool
+    who: str
+    at_prompt: bool
+}
+
+/// Read the screen now (it runs `bullpen`).
+pub fn read(t: web.chat.Target) -> bp.json.Value needs { web.Web } fails { web.chat.Missing } { bp.todo("screens.read") }
+
+/// The same, as its poll has it: why it can't be had is its `error`.
+pub fn polled(t: web.chat.Target) -> bp.json.Value needs { web.Web } { bp.todo("screens.polled") }
+
+/// The same screen, whenever each was read.
+pub fn same(a: bp.json.Value, b: bp.json.Value) -> bool { bp.todo("screens.same") }
+
+/// The pane a target's screen is in, from the snapshot: its unknowns and wrongs are
+/// the chat's (web.chat.locate).
+pub fn pane(snapshot: [bp.json.Field], t: web.chat.Target) -> Pane needs { bp.Sys } fails { web.chat.Missing } {
+    bp.todo("screens.pane")
+}

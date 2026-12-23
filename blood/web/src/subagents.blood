@@ -1,0 +1,8 @@
+/// Each working task's sub-agents, in the snapshot (fleet.blood) as `agents` beside its task:
+/// `[{id, role, kind, at, doing}]`, left out when none run (docs/subagents.md). They're
+/// bp.chat.keeper's, which the board reads too.
+namespace web.subagents
+
+pub fn add(mut keeper: bp.chat.keeper.Keeper, mut snapshot: Vec<bp.json.Field>, now: std.time.Timestamp) needs { bp.Sys } {
+    bp.todo("subagents.add")
+}

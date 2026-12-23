@@ -1,0 +1,107 @@
+/// Where a page's event stream is (events.blood): the `id` each of its events has, so a
+/// stream that drops (a phone asleep) goes on from there: the browser sends the last one
+/// back as `Last-Event-ID`, and a stream the page opens itself as `last`. It says which
+/// snapshot the page has, the last slow action's end it heard, and how far it has read
+/// the chat it watches. Another server's (the one before `bullpen web` started again)
+/// says only the chat's: the snapshots and actions are numbered anew.
+namespace web.resume
+
+/// What a page has of its stream.
+@derive(Eq)
+pub struct At {
+    /// the snapshot's number; 0 when it has none of this server's
+    pub fleet: u64 = 0
+    /// the last `done` event's number; 0 when it has heard none of this server's
+    pub done: u64 = 0
+    /// how far it has read the chat; None when it isn't known
+    pub chat: Option<web.transcripts.Position> = .None
+}
+
+/// An event's id: `server.snapshot.done[.cursor.transcript.source]`.
+pub fn At.id(a: At) -> str needs { web.Web } {
+    let id = "${server()}.${a.fleet}.${a.done}"
+    if a.chat is .Some(p) {
+        id.push(".${p.cursor}.${p.transcript}.")
+        if p.source is .Some(s) { id.push(s.word()) }
+    }
+    id
+}
+
+/// Where the event with this id left its page; nothing when it isn't one of these.
+pub fn At.parse(id: str) -> At needs { web.Web } {
+    let parts: Vec<str> = []
+    for p in id.split(".") { parts.push(p.clone()) }
+    let .Some(fleet) = number(parts, 1) else { return At {} }
+    let .Some(done) = number(parts, 2) else { return At {} }
+    let ours = parts[0] == server()
+    let chat: Option<web.transcripts.Position> = .None
+    if number(parts, 3) is .Some(cursor) {
+        chat = .Some(web.transcripts.Position {
+            cursor,
+            transcript: if parts.len() > 4 { parts[4].clone() } else { "" },
+            source: if parts.len() > 5 { bp.chat.Source.named(parts[5]) } else { .None },
+        })
+    }
+    At { fleet: if ours { fleet } else { 0 }, done: if ours { done } else { 0 }, chat }
+}
+
+priv fn number(parts: [str], i: u64) -> Option<u64> {
+    if i < parts.len() { web.number(parts[i]) } else { .None }
+}
+
+/// This run of the server.
+pub fn server() -> str needs { web.Web } {
+    if bp.Mem.get("web.resume.server") is .Some(.Str(v)) { return v }
+    let v = "${hex(std.sys.Clock.wall().ns.to_u64())}-${hex(std.sys.Process.pid().to_u64())}"
+    let _ = bp.Mem.swap("web.resume.server", .Some(.Str(v.clone())))
+    v
+}
+
+pub fn hex(n: u64) -> str {
+    let digits: u64 = 1
+    while digits < 16 && n >> (4 * digits).to_u32() != 0 { digits += 1 }
+    let out = std.bytes.Bytes.new()
+    out.push_hex(n, digits, .Lower)
+    out.into_str_lossy()
+}
+
+priv fn at(fleet: u64, done: u64, chat: Option<(u64, str)>) -> At {
+    match chat {
+        .Some((cursor, t)) => At {
+            fleet, done, chat: .Some(web.transcripts.Position { cursor, transcript: t.clone(), source: .None }),
+        },
+        .None => At { fleet, done },
+    }
+}
+
+test "an event's id says where its stream was" {
+    provide { web.Web } {
+        for a in [at(7, 2, .None), at(1, 0, .Some((20_480_000, "9f3a")))] { assert At.parse(a.id()) == a }
+    }
+}
+
+test "an event's id says how its chat was found" {
+    provide { web.Web } {
+        for source in [Option<bp.chat.Source>.Some(.Title), .Some(.Recorded), .None] {
+            let a = At {
+                fleet: 7, done: 2, chat: .Some(web.transcripts.Position { cursor: 120, transcript: "9f3a", source }),
+            }
+            assert At.parse(a.id()) == a
+        }
+        let a = at(7, 2, .Some((120, "9f3a")))
+        assert At.parse(a.id().replace("9f3a.", "9f3a.boss")) == a // not a word of ours
+    }
+}
+
+test "another server's id says only how far the chat was read" {
+    provide { web.Web } {
+        let mine = at(7, 2, .Some((120, "9f3a")))
+        assert At.parse(mine.id().replace(server(), "1-1")) == at(0, 0, .Some((120, "9f3a")))
+    }
+}
+
+test "what isn't an id says nothing" {
+    provide { web.Web } {
+        for id in ["", "7", "x.y.z", "....", "a.1", "nothing at all"] { assert At.parse(id) == At {} }
+    }
+}

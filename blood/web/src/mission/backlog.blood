@@ -1,0 +1,30 @@
+/// The Backlogs and PRs panel (docs/prd/mission-web.md, decision 13), per repository: its
+/// backlog's length, the items that ask for a yes (the first ASKING of them, for Keep and
+/// Drop), the next on the list; the open pull requests of its tasks, with their checks
+/// and new feedback as `_prs` last followed them (no `gh` here); and, with `issues` on,
+/// how many issues wait to be judged (their items ask). A backlog.json is read again only
+/// when it changed; the tasks are the snapshot's.
+namespace web.mission.backlog
+
+/// What was read of each repository's backlog.json, by its state folder.
+pub struct Backlogs {
+    read: Map<str, Read> = Map.new()
+}
+
+/// A file as it was (None: it's missing), and what was read of it.
+priv struct Read {
+    seen: Option<Seen>
+    list: Vec<bp.json.Field>
+}
+
+@derive(Copy, Eq)
+priv struct Seen {
+    ns: i64
+    size: u64
+}
+
+pub fn Backlogs.panel(mut b: Backlogs, snapshot: [bp.json.Field]) -> bp.json.Value needs { bp.Sys } {
+    bp.todo("mission.backlog.panel")
+}
+
+pub fn list(file: str) -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("mission.backlog.list") }

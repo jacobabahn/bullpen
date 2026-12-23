@@ -23,3 +23,19 @@ pub fn answer(ask: str, said: str) -> Vec<str> fails { bp.Fail } { bp.todo("chie
 pub fn log_page(folder: str, before: Option<u64>) -> bp.json.Value needs { web.Web } { bp.todo("chief.log_page") }
 
 pub fn waiting(snapshot: [bp.json.Field]) -> Option<bp.json.Value> needs { web.Web } { bp.todo("chief.waiting") }
+
+/// What the `chief-log` poll reads: `{size, page}`, the newest page of its log again only when the
+/// snapshot says the log's size is another than `was` has it (None: it's the same).
+pub fn newest(was: Option<bp.json.Value>) -> Option<bp.json.Value> needs { web.Web } {
+    let snapshot = web.fleet.parsed()
+    let size = match bp.json.at(bp.json.obj(snapshot, "chief"), "log") {
+        .Some(v) => bp.json.as_u64(v) ?? 0,
+        .None => 0,
+    }
+    if was is .Some(w) && bp.json.in_(w, "size") is .Some(.Int(n)) && n == size.to_i64() { return .None }
+    let page: bp.json.Value = match folder(snapshot) {
+        .Some(f) => log_page(f, .None),
+        .None => .Dict([bp.json.of("entries", .List([])), bp.json.of("more", .Bool(false))]),
+    }
+    .Some(.Dict([bp.json.of("size", .Int(size.to_i64())), bp.json.of("page", page)]))
+}

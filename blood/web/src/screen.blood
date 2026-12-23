@@ -49,6 +49,8 @@ priv fn line(mut style: Style, text: str) -> str {
                 .Some(seq) => {
                     if seq.sgr { style.apply(text[seq.at..seq.end]) }
                     at = at + 1 + seq.len
+                    // ESC, a space and é: the byte taken is half of a character, and the rest goes too
+                    while at < text.len() && !text.is_char_boundary(at) { at += 1 }
                 },
                 .None => break, // cut off: the rest of the line is the sequence's
             }
@@ -73,12 +75,12 @@ priv fn span(mut out: str, text: str, style: Style) {
     if text.is_empty() { return }
     let classes = style.classes()
     if classes.is_empty() {
-        out.push(escape(text))
+        out.push(web.markdown.escape(text))
     } else {
         out.push("<span class=\"")
         out.push(classes)
         out.push("\">")
-        out.push(escape(text))
+        out.push(web.markdown.escape(text))
         out.push("</span>")
     }
 }
@@ -384,38 +386,5 @@ priv fn hex(c: [u8; 3]) -> str {
     out.push_hex_u64(c[0].to_u64(), 2)
     out.push_hex_u64(c[1].to_u64(), 2)
     out.push_hex_u64(c[2].to_u64(), 2)
-    out
-}
-
-priv fn escape(text: str) -> str {
-    let out: str = ""
-    let from: u64 = 0
-    let n = text.len()
-    let i: u64 = 0
-    while i < n {
-        let b = text.byte(i)
-        let rep = if b == '&' {
-            "&amp;"
-        } else if b == '<' {
-            "&lt;"
-        } else if b == '>' {
-            "&gt;"
-        } else if b == '"' {
-            "&quot;"
-        } else if b == '\'' {
-            "&#39;"
-        } else {
-            ""
-        }
-        if rep.is_empty() {
-            i += 1
-            continue
-        }
-        if from < i { out.push(text[from..i]) }
-        out.push(rep)
-        i += 1
-        from = i
-    }
-    if from < n { out.push(text[from..n]) }
     out
 }

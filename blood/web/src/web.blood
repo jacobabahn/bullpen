@@ -4,7 +4,21 @@ namespace web
 
 /// `bp.Sys`, the page's files and the server's own state. A function here that reaches any of it
 /// says `needs { web.Web }`.
-pub bundle Web = { bp.Sys, web.page.C, web.act.Runs.Live }
+pub bundle Web = {
+    bp.Sys,
+    web.page.C,
+    web.act.Runs.Live,
+    web.crew.Bell.None,
+    web.crew.Crew.Live,
+    web.events.Streams.Live,
+    web.fleet.Latest.Live,
+    web.mission.Board.Live,
+    web.mission.doctor.Doctor.Live,
+    web.polls.Polls.Live,
+    web.sends.Sends.Live,
+    web.transcripts.Store.Live,
+    web.workings.Begun.Live,
+}
 
 /// The state folder: every repo's tasks, and the socket.
 pub fn state() -> str needs { web.Web } { kept("web.state") }
@@ -23,6 +37,19 @@ priv fn kept(key: str) -> str needs { web.Web } {
     if bp.Mem.get(key) is .Some(.Str(v)) { v } else { "" }
 }
 
+/// What a run of `bullpen` gave.
+pub struct Ran {
+    /// its exit code; None when a signal ended it
+    pub code: Option<i32>
+    pub out: str
+    pub err: str
+}
+
+/// Run `bullpen ARGS` in the folder, as the person (no REX_BLOCK), on this state folder, with
+/// nothing to read: what it printed, any bytes that aren't text replaced. It fails when it
+/// couldn't be run at all, with why.
+pub fn ran(cwd: str, args: [str]) -> Ran needs { web.Web } fails { std.sys.IoError } { bp.todo("web.ran") }
+
 /// The objects in the list at key, in their order; none when there's no list (what else is in it
 /// is left out). `bp.json.obj`, `s` and `get` read the rest of what Rust has as `v["a"]["b"]`.
 pub fn dicts(o: [bp.json.Field], key: str) -> Vec<[bp.json.Field]> from { o } {
@@ -35,11 +62,34 @@ pub fn dicts(o: [bp.json.Field], key: str) -> Vec<[bp.json.Field]> from { o } {
     out
 }
 
+/// `parse::<u64>()` of what a request has: None when it isn't a number.
+pub fn number(text: str) -> Option<u64> {
+    let digits = if text.starts_with("+") { text[1..] } else { text[..] }
+    if digits.is_empty() { return .None }
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if n > (std.u64.MAX - d) / 10 { return .None }
+        n = n * 10 + d
+    }
+    .Some(n)
+}
+
 /// The object this JSON is; an empty one when it isn't JSON, or is something else.
 pub fn object(text: str) -> Vec<bp.json.Field> {
     match (try bp.json.parse(text)) {
         .Ok(.Dict(o)) => o,
         _ => [],
+    }
+}
+
+test "a number is Rust's" {
+    assert number("0") == .Some(0) && number("+7") == .Some(7) && number("007") == .Some(7)
+    assert number("18446744073709551615") == .Some(std.u64.MAX)
+    for bad in ["", "+", "-1", " 1", "1 ", "1x", "18446744073709551616", "99999999999999999999999"] {
+        assert number(bad) is .None
     }
 }
 

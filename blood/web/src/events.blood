@@ -1,0 +1,617 @@
+/// The event stream (`GET /events?watch={repo}/{id}[/{who}]`), one per page: on connecting
+/// the version of the page this server has, as a `page` event (page.blood); the
+/// snapshot as a `fleet` event on connecting and whenever it changes, a `ping` every 15
+/// seconds, which keeps proxies and Safari from closing a quiet stream (and tells the
+/// page it's open), and the watched chat's `chat` events: what each read of its
+/// transcript made or changed; while the watched agent is blocked, its `prompt` card
+/// (prompt.blood); the message Claude Code suggests sending it, or null (suggestions.blood);
+/// whether it's working, `working` (workings.blood), or with `screen=1` in its place the
+/// `screen` event: the pane's screen each time its poll reads it changed (screens.blood); with
+/// the chief's chat (`watch=chief`) its asks that wait (`asks`) and the newest of its log
+/// (`chief-log`), on connecting and when they change (chief.blood); and a `done` for each slow action that ends (act.blood),
+/// for any task. Each event's id says where the stream is (resume.blood): one opened again
+/// from it has what it missed, once.
+///
+/// No stream has a thread of its own. The server's thread asks each for its next event when its
+/// client has room (`pull`), from the snapshot, the polls and the actions that ended as they are
+/// then; only its chat has work that blocks (a transcript found and read), done by a job of the
+/// crew's, one at a time for each stream (`turn`), which leaves what's to be sent in its outbox.
+namespace web.events
+
+const PING: u64 = 15_000_000_000
+/// How often a watched chat with no transcript yet is looked for again.
+const LOOK_EVERY: u64 = 1_000_000_000
+/// How many of a chat's events wait for a client that's slow, before no more are made.
+const ROOM: u64 = 16
+/// The most of an event given to the server at once.
+const PIECE: u64 = 65536
+
+/// The chat a stream watches: whose, and whether its pane's screen is watched too (`>_`
+/// is open).
+@derive(Eq)
+pub struct Watch {
+    pub target: web.chat.Target
+    pub screen: bool
+}
+
+/// A `chat` event to be sent, and how far the page has read the chat once it has it.
+pub struct Sent {
+    data: str
+    at: Option<web.transcripts.Position>
+    /// whether it says how the chat was found (only a whole chat does)
+    anew: bool
+}
+
+/// What a stream polls, and the number of what it last sent of it.
+priv struct Polled {
+    key: web.polls.Key
+    n: u64
+}
+
+/// Where a stream is: the server's thread's alone.
+pub struct Line {
+    id: u64
+    at: web.resume.At
+    greeted: bool
+    /// the snapshot last looked at
+    fleet: u64
+    ping: u64
+    polls: Vec<Polled>
+    panels: Vec<web.mission.Panel>
+    mission: u64
+    mission_sent: str
+    chat: bool
+    /// the event being sent, and how much of it has been
+    event: str
+    sent: u64
+}
+
+/// The transcript a stream follows: its file, how it was found, and its updates' number.
+priv struct On {
+    path: str
+    source: bp.chat.Source
+    sub: u64
+}
+
+/// How a stream follows its chat: its job's alone.
+pub struct Follow {
+    id: u64
+    target: web.chat.Target
+    page: Option<web.transcripts.Position>
+    place: Option<web.chat.Where>
+    on: Option<On>
+    started: bool
+    /// the page has been told its guess is too old
+    old: bool
+    /// the snapshot its place is from
+    fleet: u64
+    /// when its transcript is looked for again
+    look: u64
+}
+
+/// A stream's chat, as its job and the server's thread share it.
+priv struct Chat {
+    id: u64
+    /// None while its job has it
+    follow: Option<Follow>
+    /// a job sees to it, or is about to
+    busy: bool
+    /// something happened since the job began
+    again: bool
+    look: Option<u64>
+    out: Vec<Sent>
+}
+
+priv struct Book {
+    lines: Vec<Line>
+    chats: Vec<Chat>
+}
+
+/// What a job that has seen to a stream's chat does then.
+pub enum Then {
+    /// nothing
+    Rest
+    /// see to it again
+    Again(Follow)
+    /// the stream has gone: let go of what it followed
+    Gone(Follow)
+}
+
+pub shareable service Streams default Streams.Live {
+    fn open(move line: Line, move follow: Option<Follow>);
+    /// The stream is gone: what it had, when its job doesn't have it.
+    fn close(id: u64) -> (Option<Line>, Option<Follow>);
+    fn line(id: u64) -> Option<Line>;
+    fn put(move line: Line);
+    /// Something happened to its chat: is a job to be given for it?
+    fn poke(id: u64) -> bool;
+    fn begin(id: u64) -> Option<Follow>;
+    fn end(move f: Follow, look: Option<u64>) -> Then;
+    /// How many more events its outbox has room for; None when the stream has gone.
+    fn room(id: u64) -> Option<u64>;
+    fn push(id: u64, move s: Sent);
+    /// The next event of its chat, and whether its outbox was full.
+    fn pop(id: u64) -> Option<(Sent, bool)>;
+    /// The streams whose transcript is to be looked for again now.
+    fn looks(now: u64) -> Vec<u64>;
+    fn next_look() -> Option<u64>;
+    /// The streams that follow a chat.
+    fn chats() -> Vec<u64>;
+    fn len() -> u64;
+}
+
+pub layer Streams.Live: Streams {
+    let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { lines: [], chats: [] })
+    fn open(move line: Line, move follow: Option<Follow>) {
+        book.with { mut b =>
+            if follow.clone() is .Some(f) {
+                b.chats.push(Chat { id: line.id, follow: .Some(f), busy: false, again: false, look: .None, out: [] })
+            }
+            b.lines.push(line.clone())
+        }
+    }
+    fn close(id: u64) -> (Option<Line>, Option<Follow>) {
+        book.with { mut b =>
+            let line: Option<Line> = take_line(mut b, id)
+            let i = chat_at(b.chats, id)
+            let follow: Option<Follow> = .None
+            if i < b.chats.len() {
+                if (try b.chats.swap_remove(i)) is .Ok(c) { follow = c.follow }
+            }
+            (line, follow)
+        }
+    }
+    fn line(id: u64) -> Option<Line> { book.with { mut b => take_line(mut b, id) } }
+    fn put(move line: Line) { book.with { mut b => b.lines.push(line.clone()) } }
+    fn poke(id: u64) -> bool {
+        book.with { mut b =>
+            let i = chat_at(b.chats, id)
+            if i == b.chats.len() { return false }
+            if b.chats[i].busy {
+                b.chats[i].again = true
+                return false
+            }
+            b.chats[i].busy = true
+            true
+        }
+    }
+    fn begin(id: u64) -> Option<Follow> {
+        book.with { mut b =>
+            let i = chat_at(b.chats, id)
+            if i == b.chats.len() { return .None }
+            b.chats[i].again = false
+            std.mem.replace(mut b.chats[i].follow, .None)
+        }
+    }
+    fn end(move f: Follow, look: Option<u64>) -> Then {
+        book.with { mut b =>
+            let i = chat_at(b.chats, f.id)
+            if i == b.chats.len() { return .Gone(f.clone()) }
+            if b.chats[i].again {
+                b.chats[i].again = false
+                return .Again(f.clone())
+            }
+            b.chats[i].busy = false
+            b.chats[i].look = look
+            b.chats[i].follow = .Some(f.clone())
+            .Rest
+        }
+    }
+    fn room(id: u64) -> Option<u64> {
+        book.with { mut b =>
+            let i = chat_at(b.chats, id)
+            if i == b.chats.len() { return .None }
+            let n = b.chats[i].out.len()
+            .Some(if n < ROOM { ROOM - n } else { 0 })
+        }
+    }
+    fn push(id: u64, move s: Sent) {
+        book.with { mut b =>
+            let i = chat_at(b.chats, id)
+            if i < b.chats.len() { b.chats[i].out.push(s.clone()) }
+        }
+    }
+    fn pop(id: u64) -> Option<(Sent, bool)> {
+        book.with { mut b =>
+            let i = chat_at(b.chats, id)
+            if i == b.chats.len() || b.chats[i].out.is_empty() { return .None }
+            let full = b.chats[i].out.len() >= ROOM
+            match (try b.chats[i].out.remove(0)) {
+                .Ok(s) => .Some((s, full)),
+                .Err(_) => .None,
+            }
+        }
+    }
+    fn looks(now: u64) -> Vec<u64> {
+        book.with { mut b =>
+            let out: Vec<u64> = []
+            for i in 0..b.chats.len() {
+                if b.chats[i].look is .Some(at) && at <= now {
+                    b.chats[i].look = .None
+                    out.push(b.chats[i].id)
+                }
+            }
+            out
+        }
+    }
+    fn next_look() -> Option<u64> {
+        book.with { mut b =>
+            let first: Option<u64> = .None
+            for c in b.chats {
+                if c.look is .Some(at) && (first is .None || at < (first ?? 0)) { first = .Some(at) }
+            }
+            first
+        }
+    }
+    fn chats() -> Vec<u64> {
+        book.with { mut b =>
+            let out: Vec<u64> = []
+            for c in b.chats { out.push(c.id) }
+            out
+        }
+    }
+    fn len() -> u64 { book.with { mut b => b.lines.len() } }
+}
+
+priv fn take_line(mut b: Book, id: u64) -> Option<Line> {
+    for i in 0..b.lines.len() {
+        if b.lines[i].id == id { return (try b.lines.swap_remove(i)).ok() }
+    }
+    .None
+}
+
+priv fn chat_at(chats: [Chat], id: u64) -> u64 {
+    for i in 0..chats.len() {
+        if chats[i].id == id { return i }
+    }
+    chats.len()
+}
+
+// ---- a stream ----
+
+/// The stream of a page that is `at` there (a new one: nowhere). Its first event is there at once.
+pub fn open(id: u64, watch: Option<Watch>, panels: Option<Vec<web.mission.Panel>>, move at: web.resume.At)
+    needs { web.Web } {
+    let now = std.sys.Clock.now()
+    let ended = web.act.Runs.ended()
+    if at.done > ended { at.done = ended }
+    let polls: Vec<Polled> = []
+    let follow: Option<Follow> = .None
+    if watch is .Some(w) {
+        for key in keys(w) {
+            web.polls.watch(key)
+            polls.push(Polled { key: key.clone(), n: 0 })
+        }
+        follow = .Some(Follow {
+            id, target: w.target.clone(), page: at.chat.clone(), place: .None, on: .None, started: false, old: false,
+            fleet: 0, look: 0,
+        })
+    }
+    let wanted: Vec<web.mission.Panel> = if panels is .Some(ps) { ps.clone() } else { [] }
+    web.mission.want(wanted)
+    Streams.open(
+        Line {
+            id, at, greeted: false, fleet: 0, ping: now + PING, polls, panels: wanted, mission: 0, mission_sent: "",
+            chat: watch is .Some(_), event: "", sent: 0,
+        },
+        follow,
+    )
+    if watch is .Some(_) { poke(id) }
+}
+
+/// What's polled for a watched chat.
+priv fn keys(w: Watch) -> Vec<web.polls.Key> {
+    let t = w.target
+    let out: Vec<web.polls.Key> = [
+        web.polls.Key { kind: .Prompt, target: web.suggestions.of(t) },
+        web.polls.Key { kind: if w.screen { .Screen } else { .Working }, target: t.clone() },
+        web.polls.Key { kind: .Suggestion, target: web.suggestions.of(t) },
+    ]
+    if t.is_chief() {
+        out.push(web.polls.Key { kind: .Asks, target: t.clone() })
+        out.push(web.polls.Key { kind: .Log, target: t.clone() })
+    }
+    out
+}
+
+/// The stream is gone: stop what only it wanted.
+pub fn close(id: u64) needs { web.Web } {
+    let (line, follow) = Streams.close(id)
+    if line is .Some(l) {
+        for p in l.polls { web.polls.Polls.unwatch(p.key) }
+        web.mission.unwant(l.panels)
+    }
+    if follow is .Some(f) { let_go(f) }
+}
+
+priv fn let_go(f: Follow) needs { web.Web } {
+    if f.on is .Some(o) { unfollow(o) }
+}
+
+priv fn unfollow(o: On) needs { web.Web } {
+    web.transcripts.Store.leave(o.sub)
+    web.transcripts.Store.unwatch(o.path)
+}
+
+/// The stream's next bytes, onto out: whether there may be more now. The server's thread calls it.
+pub fn pull(id: u64, mut out: std.bytes.Bytes) -> bool needs { web.Web } {
+    let l = Streams.line(id) ?? { return false }
+    if l.sent == l.event.len() {
+        l.event = next(mut l) ?? ""
+        l.sent = 0
+    }
+    let left = l.event.len() - l.sent
+    let n = if left < PIECE { left } else { PIECE }
+    let all: [u8] = l.event
+    out.push_bytes(all[l.sent..l.sent + n])
+    l.sent += n
+    if l.sent == l.event.len() {
+        l.event = ""
+        l.sent = 0
+    }
+    Streams.put(l)
+    n > 0
+}
+
+/// The stream's next event, if it has one now. The snapshot the page
+/// has already is a `ping`: there's nothing to send, and the page hears it's open.
+priv fn next(mut l: Line) -> Option<str> needs { web.Web } {
+    if !l.greeted {
+        l.greeted = true
+        return event(l, "page", bp.json.dumps_line_obj([bp.json.of("version", .Str(web.page.version()))]))
+    }
+    if web.fleet.Latest.n() != l.fleet {
+        let (n, json) = web.fleet.Latest.now()
+        l.fleet = n
+        if n == l.at.fleet { return event(l, "ping", "{}") }
+        l.at.fleet = n
+        return event(l, "fleet", json)
+    }
+    for i in 0..l.polls.len() {
+        if web.polls.Polls.since(l.polls[i].key, l.polls[i].n) is .Some((n, v)) {
+            l.polls[i].n = n
+            let (name, v) = shown(l.polls[i].key.kind, v)
+            return event(l, name, bp.json.dumps_line(v))
+        }
+    }
+    if l.chat && Streams.pop(l.id) is .Some((s, full)) {
+        if full { poke(l.id) }
+        let had: Option<bp.chat.Source> = match l.at.chat {
+            .Some(p) => p.source,
+            .None => .None,
+        }
+        l.at.chat = s.at.clone()
+        if !s.anew && l.at.chat is .Some(p) {
+            l.at.chat = .Some(web.transcripts.Position { cursor: p.cursor, transcript: p.transcript.clone(), source: had })
+        }
+        return event(l, "chat", s.data)
+    }
+    if web.act.Runs.ended() > l.at.done {
+        let all = web.act.Runs.since(l.at.done)
+        if !all.is_empty() {
+            l.at.done = all[0].n
+            return event(l, "done", bp.json.dumps_line(all[0].event))
+        }
+    }
+    if !l.panels.is_empty() && web.mission.Board.n() != l.mission {
+        let now = web.mission.Board.now()
+        l.mission = now.n
+        if now.has(l.panels) {
+            let json = now.answer(l.panels)
+            if json != l.mission_sent {
+                l.mission_sent = json.clone()
+                return event(l, "mission", json)
+            }
+        }
+    }
+    let now = std.sys.Clock.now()
+    if now >= l.ping {
+        l.ping += PING
+        return event(l, "ping", "{}")
+    }
+    .None
+}
+
+/// A poll's event: its name, and what was read as it's sent.
+priv fn shown(kind: web.polls.Kind, v: bp.json.Value) -> (str, bp.json.Value) needs { web.Web } {
+    match kind {
+        .Screen => ("screen", v.clone()),
+        .Suggestion => ("suggestion", v.clone()),
+        .Working => ("working", web.workings.event(v)),
+        .Asks => ("asks", v.clone()),
+        .Prompt => ("prompt", v.clone()),
+        .Log => ("chief-log", bp.json.cloned(bp.json.as_obj(v) ?? [], "page")),
+    }
+}
+
+/// The event as sent, its id where the page is once it has it.
+priv fn event(l: Line, name: str, data: str) -> Option<str> needs { web.Web } {
+    .Some("event: $name\nid: ${l.at.id()}\ndata: $data\n\n")
+}
+
+// ---- its chat ----
+
+/// Something happened that a stream's chat goes by: have a job see to it.
+pub fn poke(id: u64) needs { web.Web } {
+    if Streams.poke(id) { web.crew.Crew.give(.Chat(id)) }
+}
+
+/// The snapshot is another: a chat may have moved.
+pub fn fleet_changed() needs { web.Web } {
+    for id in Streams.chats() { poke(id) }
+}
+
+/// See to a stream's chat: send its `chat` events, as far as its outbox has room. On connecting, what
+/// changed since the page read it (if it said how far); then each update. When the chat
+/// moves to another transcript (its agent's Stop hook moved its `chat`, or it had none
+/// and now has one), or turns out to be the one recorded and no guess, or its file is
+/// written anew, or the stream fell behind, its chat is sent whole (`reset`), as
+/// `/api/chat` has it; empty, once its guess is too old to be its own. An update at a turn's
+/// edge has its turn read at once.
+pub fn turn(id: u64) needs { web.Web } {
+    let f = Streams.begin(id) ?? { return }
+    while true {
+        see(mut f)
+        web.crew.Bell.ring()
+        let look: Option<u64> = if waits(f) { .Some(f.look) } else { .None }
+        match Streams.end(f, look) {
+            .Rest => {
+                if look is .Some(_) { web.crew.Crew.poke() }
+                return
+            },
+            .Gone(g) => {
+                let_go(g)
+                return
+            },
+            .Again(g) => { f = g },
+        }
+    }
+}
+
+priv fn see(mut f: Follow) needs { web.Web } {
+    if !f.started {
+        f.started = true
+        f.fleet = web.fleet.Latest.n()
+        f.place = located(f.target)
+        f.look = std.sys.Clock.now() + LOOK_EVERY
+        first(mut f)
+    }
+    while (Streams.room(f.id) ?? 0) > 0 {
+        let look = false
+        let n = web.fleet.Latest.n()
+        if n != f.fleet {
+            f.fleet = n
+            let now = located(f.target)
+            if now is .Some(_) && now != f.place {
+                f.place = now
+                look = true
+            }
+        }
+        if !look && waits(f) && std.sys.Clock.now() >= f.look {
+            f.look = std.sys.Clock.now() + LOOK_EVERY
+            look = true
+        }
+        if look {
+            looked(mut f)
+            continue
+        }
+        let sub: u64 = if f.on is .Some(o) { o.sub } else { return }
+        match web.transcripts.Store.heard(sub) {
+            .Some(.Items(v)) => {
+                web.workings.heard(f.target, v)
+                send(f.id, v, false)
+            },
+            .Some(.Anew) => whole(f),
+            .None => return,
+        }
+    }
+}
+
+/// On connecting: what the page has missed of its chat.
+priv fn first(mut f: Follow) needs { web.Web } {
+    let place = f.place.clone() ?? { return }
+    let page = f.page.clone()
+    let has = page is .Some(p) && p.cursor > 0
+    let told: Option<bp.chat.Source> = match page {
+        .Some(p) => p.source,
+        .None => .None,
+    }
+    match (try start(f.id, place, page)) {
+        .Ok((on, missed)) => {
+            let source = on.source
+            f.on = .Some(on)
+            // the page has it as a guess, and it's the one recorded (or the other way)
+            if told is .Some(s) && s != source { return whole(f) }
+            match missed {
+                .Nothing => (),
+                .Items(m) => send(f.id, m, false),
+                .Whole => whole(f),
+            }
+        },
+        .Err(.Old) => {
+            f.old = true
+            if has { none(f.id, place) }
+        },
+        .Err(.Nothing) => (),
+    }
+}
+
+/// Look for its transcript again: another, or one found another way, is sent whole.
+priv fn looked(mut f: Follow) needs { web.Web } {
+    let place = f.place.clone() ?? { return }
+    match (try start(f.id, place, .None)) {
+        .Ok((on, _)) => {
+            f.old = false
+            if f.on is .Some(o) && o.path == on.path && o.source == on.source {
+                unfollow(on)
+                return // nothing to send
+            }
+            let_go(f)
+            f.on = .Some(on)
+            whole(f)
+        },
+        .Err(.Old) => {
+            if f.old { return }
+            let_go(f)
+            f.on = .None
+            f.old = true
+            none(f.id, place)
+        },
+        .Err(.Nothing) => (), // what's shown stays
+    }
+}
+
+/// Find its transcript, read it, and start hearing its updates, with what a page that
+/// has read this far has missed; why not, when there's none (yet).
+priv fn start(id: u64, place: web.chat.Where, page: Option<web.transcripts.Position>) -> (On, web.transcripts.Missed)
+    needs { web.Web } fails { bp.chat.Unfound } {
+    let (path, source) = place.find()?
+    web.transcripts.watch(path)
+    let (sub, missed) = web.transcripts.join(path, source, place.cwd, page, id)
+    (On { path, source, sub }, missed)
+}
+
+/// Send the chat whole, as `/api/chat` has it, with `reset: true`.
+priv fn whole(f: Follow) needs { web.Web } {
+    if f.on is .Some(o) && f.place is .Some(p) {
+        web.transcripts.Store.clear(o.sub) // what's queued is in the chat sent now
+        let page = web.transcripts.page(o.path, o.source, p.cwd, false, .None)
+        send(f.id, reset(web.chat.answer(p, .As(o.source), page)), true)
+    }
+}
+
+/// An empty chat, as `/api/chat` has it, with `reset: true`: its guess is too old.
+priv fn none(id: u64, place: web.chat.Where) needs { web.Web } {
+    send(id, reset(web.chat.answer(place, .Not(.Old), .None)), true)
+}
+
+priv fn reset(move answer: Vec<bp.json.Field>) -> Vec<bp.json.Field> {
+    bp.json.set(mut answer, "reset", .Bool(true))
+    answer
+}
+
+/// Is its transcript looked for again: there's none, or only a guess while the one
+/// recorded isn't there yet?
+priv fn waits(f: Follow) -> bool {
+    match f.on {
+        .None => true,
+        .Some(o) => f.place is .Some(p) && p.awaited(o.source),
+    }
+}
+
+/// Where the chat is in the snapshot now; None when it isn't there.
+priv fn located(t: web.chat.Target) -> Option<web.chat.Where> needs { web.Web } {
+    (try web.chat.locate(web.fleet.parsed(), t)).ok()
+}
+
+priv fn send(id: u64, data: [bp.json.Field], anew: bool) needs { web.Web } {
+    let at: Option<web.transcripts.Position> = .None
+    if bp.json.at(data, "cursor") is .Some(.Int(cursor)) {
+        at = .Some(web.transcripts.Position {
+            cursor: cursor.to_u64(),
+            transcript: bp.json.s(data, "transcript").to_owned(),
+            source: bp.chat.Source.named(bp.json.s(data, "source")),
+        })
+    }
+    Streams.push(id, Sent { data: bp.json.dumps_line_obj(data), at, anew })
+}

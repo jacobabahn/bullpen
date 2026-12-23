@@ -231,3 +231,7 @@ test "a dim run keeps the panel's text and any colour of its own" {
     assert sheet.find(".screen .cbg{")? > dim
 }
 
+
+test "a sequence that ends within a character takes the whole of it" {
+    assert lines(["a\u{1b} éb", "\u{1b}(😀c", "\u{1b} é"]) == ["ab", "c", ""]
+}

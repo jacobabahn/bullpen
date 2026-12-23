@@ -1,0 +1,213 @@
+/// The snapshot the page's sidebar draws (`/api/fleet`, the `fleet` event): `bullpen
+/// repos --json`'s shape (bp.fleet), with each task's and coordinator's group
+/// (`needs`, `active`, `done`), what accepting or dropping it asks first, each
+/// coordinator's own conversation, each repository's `running` against `max_running`, the
+/// tasks closed in the last two days, and the chief, once one was started (core's fleet/chief.blood). A thread reads
+/// it again 100 ms after the state folder changes (watch.blood), and once a second in case
+/// a change was missed, through a kept Reader that reads a file again only when it
+/// changed. Whether a coordinator's pane is alive is Rex's to say: `bullpen repos --json`
+/// asks it, every 5 seconds, in a thread of its own. A working task's sub-agents are
+/// subagents.blood's. Each coordinator has `handoff`, what the page's Handoff offers
+/// (docs/handoff.md): the agent it runs, the other one, the one `--back` goes to, its last
+/// handoff, and the usage limit that holds it now, a limit in force for what its command
+/// runs on, or one its own pane says (`limit`, where a cold handoff is the way on).
+namespace web.fleet
+
+/// How long the closed tasks stay in Done.
+const DONE_FOR: i64 = 172800
+/// How long after a change the snapshot is read: a burst of writes is read once.
+const SETTLE: u64 = 100_000_000
+/// How often it's read with no change heard.
+const EVERY: u64 = 1_000_000_000
+/// How often coordinators' liveness is asked.
+const ALIVE_EVERY: i64 = 5000
+
+/// One coordinator's liveness: its repo's state folder, its ID; the chief's ("", "chief").
+pub struct Alive {
+    pub dir: str
+    pub id: str
+    pub asked: bp.fleet.Asked
+}
+
+/// What the reading thread hears.
+pub enum Heard {
+    /// something under the state folder changed
+    Changed
+    /// every coordinator's liveness
+    Alive(Vec<Alive>)
+}
+
+priv struct Now {
+    n: u64
+    text: str
+}
+
+/// The snapshot as sent: its JSON, and its number (the `fleet` event's id), one more only when the
+/// JSON changed. And what the thread that reads it hears.
+pub shareable service Latest default Latest.Live {
+    fn n() -> u64;
+    fn json() -> str;
+    /// Both, of the same snapshot.
+    fn now() -> (u64, str);
+    /// Did it change?
+    fn put(move json: str) -> bool;
+    fn tell(move h: Heard);
+    /// The next thing heard, waiting this long at most.
+    fn hear(ns: u64) -> Option<Heard>;
+}
+
+pub layer Latest.Live: Latest {
+    let kept: std.sync.Mutex<Now> = std.sync.Mutex.new(Now { n: 0, text: "" })
+    let heard: std.sync.Channel<Heard> = std.sync.Channel.unbounded<Heard>()
+    defer drop_heard(move heard)
+    fn n() -> u64 { kept.with { mut k => k.n } }
+    fn json() -> str {
+        let text: str = ""
+        kept.with { mut k => text = k.text.clone() }
+        text
+    }
+    fn now() -> (u64, str) { kept.with { mut k => (k.n, k.text.clone()) } }
+    fn put(move json: str) -> bool {
+        kept.with { mut k =>
+            if k.n > 0 && k.text == json { return false }
+            k.n += 1
+            k.text = json.clone()
+            true
+        }
+    }
+    fn tell(move h: Heard) { let _ = heard.send(h) }
+    fn hear(ns: u64) -> Option<Heard> { heard.recv_timeout(ns).ok() }
+}
+
+priv fn drop_heard(move heard: std.sync.Channel<Heard>) { heard.release() }
+
+/// The snapshot now, parsed.
+pub fn parsed() -> Vec<bp.json.Field> needs { web.Web } { web.object(Latest.json()) }
+
+/// What reads the state folder, and what it keeps from one read to the next.
+pub struct Reading {
+    reader: bp.fleet.Reader
+    keeper: bp.chat.keeper.Keeper
+    alive: Vec<Alive>
+}
+
+/// Read the first snapshot.
+pub fn first() -> Reading needs { web.Web } {
+    let r = Reading {
+        reader: bp.fleet.Reader.new(),
+        keeper: bp.chat.keeper.Keeper.new(bp.chat.projects(), bp.chat.agy.brain()),
+        alive: [],
+    }
+    let _ = Latest.put(read(mut r))
+    r
+}
+
+/// Read the snapshot again after each change (once things settle) and every second;
+/// send it on when it changed.
+pub fn keep_reading(move r: Reading) needs { web.Web } {
+    let read_at = std.sys.Clock.now()
+    while true {
+        let since = std.sys.Clock.now() - read_at
+        match Latest.hear(if since < EVERY { EVERY - since } else { 0 }) {
+            .Some(.Changed) => settle(mut r),
+            .Some(.Alive(a)) => { r.alive = a.clone() },
+            .None => (),
+        }
+        let json = read(mut r)
+        read_at = std.sys.Clock.now()
+        if Latest.put(json) { changed() }
+    }
+}
+
+/// Tell those who go by the snapshot that it's another.
+priv fn changed() needs { web.Web } {
+    web.events.fleet_changed()
+    web.polls.nudge(.Log, web.chat.Target.chief())
+    web.mission.wake()
+    web.crew.Bell.ring()
+}
+
+/// Wait until nothing has changed for SETTLE, keeping any liveness heard meanwhile.
+priv fn settle(mut r: Reading) needs { web.Web } {
+    while Latest.hear(SETTLE) is .Some(h) {
+        if h is .Alive(a) { r.alive = a.clone() }
+    }
+}
+
+/// The snapshot now, as JSON; with what went wrong when the state can't be read.
+priv fn read(mut r: Reading) -> str needs { web.Web } {
+    let state = web.state()
+    let v: Vec<bp.json.Field> = match (try r.reader.read(state)) {
+        .Ok(fleet) => shown(fleet, mut r),
+        .Err(e) => {
+            let why = std.text.show(e)
+            [bp.json.of("repos", .List([])), bp.json.of("error", .Str(why))]
+        },
+    }
+    bp.json.dumps_line_obj(v)
+}
+
+priv fn shown(read: bp.fleet.Fleet, mut r: Reading) -> Vec<bp.json.Field> needs { web.Web } {
+    let fleet = read.clone()
+    for i in 0..fleet.repos.len() {
+        let dir = fleet.repos[i].repo.dir.clone()
+        for j in 0..fleet.repos[i].coordinators.len() {
+            let asked = asked_of(r.alive, dir, fleet.repos[i].coordinators[j].id)
+            fleet.repos[i].coordinators[j].take(asked)
+        }
+    }
+    if fleet.chief is .Some(c) {
+        let c = c.clone()
+        c.pane.take(asked_of(r.alive, "", "chief"))
+        fleet.chief = .Some(c)
+    }
+    let v = snapshot(fleet, bp.timeutil.now())
+    limits(mut v, std.path.join(web.state(), "limit.json"), bp.timeutil.now())
+    web.subagents.add(mut r.keeper, mut v, std.sys.Clock.wall())
+    v
+}
+
+priv fn asked_of(alive: [Alive], dir: str, id: str) -> Option<bp.fleet.Asked> {
+    let last: Option<bp.fleet.Asked> = .None
+    for a in alive {
+        if a.dir == dir && a.id == id { last = .Some(a.asked) }
+    }
+    last
+}
+
+/// Ask `bullpen repos --json` which coordinators are alive, now and every 5 seconds.
+pub fn keep_asking() needs { web.Web } {
+    while true {
+        if (try web.ran(web.state(), ["repos", "--json"])) is .Ok(ran) {
+            if bp.fleet.asked_from(ran.out) is .Some(all) {
+                let alive: Vec<Alive> = []
+                for (dir, id, asked) in all { alive.push(Alive { dir: dir.clone(), id: id.clone(), asked }) }
+                Latest.tell(.Alive(alive))
+            }
+        }
+        std.sys.Clock.sleep(std.time.millis(ALIVE_EVERY))
+    }
+}
+
+/// The fleet as the page has it: each repo as `repos --json` has it, its tasks and
+/// coordinators each with their group, and its tasks closed since two days before now
+/// after the open ones.
+pub fn snapshot(fleet: bp.fleet.Fleet, at: bp.timeutil.Stamp) -> Vec<bp.json.Field> needs { bp.Sys } {
+    bp.todo("fleet.snapshot")
+}
+
+pub fn running(r: bp.fleet.RepoState) -> bp.json.Value { bp.todo("fleet.running") }
+
+pub fn limits(mut v: Vec<bp.json.Field>, file: str, at: bp.timeutil.Stamp) needs { bp.Sys } { bp.todo("fleet.limits") }
+
+/// What the page's Accept and Drop ask first, in the board's words (bp.confirm):
+/// `{accept, drop, force}`, each `{ask, risky}` (accept only for a ready or finished
+/// task; force is a drop the worktree refused, "Drop anyway").
+pub fn confirm(t: [bp.json.Field], cfg: [bp.json.Field]) -> bp.json.Value { bp.todo("fleet.confirm") }
+
+/// A task's group in the sidebar: what needs you, stopped, or waits on your accept;
+/// what's closed; the rest.
+pub fn task_group(status: str) -> str { bp.todo("fleet.task_group") }
+
+/// A coordinator blocked at a prompt needs you; any other is active.
+pub fn coordinator_group(c: bp.fleet.Coordinator) -> str { bp.todo("fleet.coordinator_group") }

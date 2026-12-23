@@ -1,0 +1,110 @@
+/// `pkg/watch` on the state folder: every repo's tasks and settings, and the watcher's
+/// doing/ notes, under one recursive watch, as mission control has it. Each change is
+/// a `Heard.Changed` for the snapshot's reader (fleet.blood); its own socket and log
+/// aren't changes. And on the folders of the transcripts someone has open (`Folders`),
+/// and only those.
+namespace web.watch
+
+/// How long after a change is heard a transcript is read: a burst of writes is one read.
+const SETTLE: u64 = 30
+/// The longest a read waits for writes to stop coming.
+const SETTLE_AT_MOST: u64 = 100
+/// How often a watched transcript is read with no change heard.
+const EVERY: u64 = 1000
+/// How long to wait for a change to the state folder at a time.
+const LONG: u64 = 60_000
+
+/// The server's own files in the state folder.
+priv fn own() -> Vec<str> { ["web.sock", "web.log", web.sends.FILE.clone()] }
+
+/// Watch the state folder for as long as the program runs. Without a watch (the system can't make
+/// one), the snapshot is still read every second.
+pub fn state_folder() needs { web.Web } {
+    let state = web.state()
+    let w = try { open(state, own())? } catch {
+        e => return std.sys.Stdio.eprintln("bullpen web: can't watch $state (${bp.io_text(e)}): reading it every second"),
+    }
+    while true {
+        let heard: Vec<watch.Event> = []
+        let lost: Vec<watch.Overflow> = []
+        if (try w.next_batch(mut heard, LONG)) is .Err(e) {
+            std.sys.Stdio.eprintln("bullpen web: can't watch $state (${bp.io_text(e)}): reading it every second")
+            break
+        }
+        if w.take_overflow(mut lost) > 0 || !heard.is_empty() { web.fleet.Latest.tell(.Changed) }
+    }
+    w.close()
+}
+
+/// A watch on a folder, and on those in it but for what `ignore` names.
+priv fn open(dir: str, move ignore: Vec<str>) -> watch.Watch needs { web.Web } fails { std.sys.IoError } {
+    let w = watch.Watch.open(watch.Config { ignore, coalesce_ms: 0, gitignore: false })?
+    if w.attach(dir) is .None {
+        w.close()
+        fail std.sys.io(.NotFound, dir)
+    }
+    w
+}
+
+/// Watch the folders of the transcripts someone is watching (a worktree's holds
+/// its worker's and its reviewer's), each while any of its transcripts is, and read on
+/// those that change; and every one once a second, whatever was heard, in case a change was missed.
+pub fn transcripts() needs { web.Web } {
+    let swept = now()
+    while true {
+        let folders = web.watch.folders()
+        if folders.is_empty() {
+            web.transcripts.Store.rest()
+            continue
+        }
+        let w = try { folders_watch(folders)? } catch {
+            e => {
+                std.sys.Stdio.eprintln("bullpen web: can't watch transcripts (${bp.io_text(e)}): reading them every second")
+                std.sys.Clock.sleep(std.time.millis(1000))
+                web.transcripts.read_changed([], true)
+                continue
+            },
+        }
+        // what changed before the watch was there
+        web.transcripts.read_changed([], true)
+        while web.watch.folders() == folders {
+            let since = now() - swept
+            let heard: Vec<watch.Event> = []
+            let lost: Vec<watch.Overflow> = []
+            if (try w.next_batch(mut heard, if since < EVERY { EVERY - since } else { 0 })) is .Err(_) { break }
+            if !heard.is_empty() {
+                let until = now() + SETTLE_AT_MOST
+                while now() < until {
+                    let left = until - now()
+                    if (try w.next_batch(mut heard, if left < SETTLE { left } else { SETTLE })) is .Ok(n) && n > 0 { continue }
+                    break
+                }
+            }
+            let sweep = w.take_overflow(mut lost) > 0 || now() - swept >= EVERY
+            if sweep { swept = now() }
+            let paths: Vec<str> = []
+            for e in heard { paths.push(e.path.clone()) }
+            web.transcripts.read_changed(paths, sweep)
+        }
+        w.close()
+    }
+}
+
+priv fn now() -> u64 needs { web.Web } { std.sys.Clock.now() / 1_000_000 }
+
+/// The folders of the watched transcripts, each once.
+priv fn folders() -> Vec<str> needs { web.Web } {
+    let out: Vec<str> = []
+    for path in web.transcripts.Store.watched() {
+        if web.transcripts.folder_of(path) is .Some(d) && !out.contains(d) { out.push(d) }
+    }
+    out
+}
+
+/// A watch on these folders, and on none in them. One that can't be watched (it isn't there yet) is
+/// left out: its transcripts are read every second.
+priv fn folders_watch(folders: [str]) -> watch.Watch needs { web.Web } fails { std.sys.IoError } {
+    let w = watch.Watch.open(watch.Config { ignore: ["*/"], coalesce_ms: 0, gitignore: false })?
+    for d in folders { let _ = w.attach(d) }
+    w
+}

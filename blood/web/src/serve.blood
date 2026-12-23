@@ -29,7 +29,7 @@ pub enum Plan {
     Move { why: str, funneled: bool, to: i64, served: bool }
 }
 
-/// A `tailscale` command's JSON output; why not, in words.
+/// A `tailscale` command's JSON output, an empty object when it's something else; why not, in words.
 pub fn tailscale_json(args: [str]) -> Vec<bp.json.Field> needs { web.Web } fails { bp.Fail } {
     let line = "`tailscale "
     for i in 0..args.len() {
@@ -52,7 +52,7 @@ pub fn tailscale_json(args: [str]) -> Vec<bp.json.Field> needs { web.Web } fails
     }
     match move v {
         .Dict(o) => o,
-        _ => fail bp.said("$line: expected a JSON object"),
+        _ => [], // `null`, when nothing is served
     }
 }
 
@@ -293,11 +293,6 @@ pub fn say(plan: Result<Plan, bp.Fail>, host: str, port: i64, sock: str, users: 
     }
 }
 
-/// A host and port as a URL has them: the bare name on 443.
-priv fn address(host: str, port: i64) -> str {
-    if port == 443 { host.clone() } else { "$host:$port" }
-}
-
 priv fn url(host: str, port: i64, users: str) -> str {
-    "https://${address(host, port)}/ (for $users)"
+    "https://${web.auth.address(host, port)}/ (for $users)"
 }

@@ -1,0 +1,31 @@
+/// The Throughput panel (docs/prd/mission-web.md, decision 12), from `bullpen stats --json
+/// --since <six days ago>` in each repository (docs/stats.md): the tasks closed in the
+/// last 7 days, a bar a day across the fleet by how they closed; the median time from
+/// added to closed; where the time went, as shares; review rounds and trips back per
+/// task; and each repository's own count and median. A repository's stats are run again
+/// only when a task there closes (the snapshot's closed tasks change) or the day does.
+namespace web.mission.stats
+
+/// What `bullpen stats` said in each repository, by its state folder.
+pub struct Stats {
+    repos: Map<str, Ran> = Map.new()
+    /// how long after it failed it's run again, in nanoseconds
+    retry: u64 = 10_000_000_000
+}
+
+priv struct Ran {
+    key: str
+    stats: bp.json.Value
+    /// when it failed (std.sys.Clock.now), if it did
+    failed: Option<u64>
+}
+
+/// The panel: `bullpen stats` is run in each repository whose stats may have changed.
+pub fn Stats.panel(mut s: Stats, snapshot: [bp.json.Field], at: bp.timeutil.Stamp) -> bp.json.Value needs { web.Web } {
+    bp.todo("mission.stats.panel")
+}
+
+/// `bullpen stats --json --since SINCE` in root.
+pub fn run(root: str, since: str) -> bp.json.Value needs { web.Web } fails { bp.Fail } { bp.todo("mission.stats.run") }
+
+pub fn fleet(each: [(str, bp.json.Value)], days: [str]) -> bp.json.Value needs { bp.Sys } { bp.todo("mission.stats.fleet") }

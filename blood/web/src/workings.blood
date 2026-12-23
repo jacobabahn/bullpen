@@ -1,0 +1,40 @@
+/// Whether the watched agent is working, for the line at its chat's end (the `working`
+/// event: `{ms, doing, tool}`, false for no turn, null when that isn't known): how long its
+/// turn has run, whether it thinks or compacts, and the tool it started last. Read once a
+/// second with `bullpen _turn` by one poll however many streams watch it (polls.blood), and at
+/// once when something says that may have changed: a message was typed, or its transcript
+/// says a turn began or ended. What isn't known is null, never what was last read.
+namespace web.workings
+
+/// Those whose transcript said a turn began, until it's read.
+pub shareable service Begun default Begun.Live {
+    fn add(t: web.chat.Target);
+    /// Was it there? It's gone then.
+    fn take(t: web.chat.Target) -> bool;
+}
+
+pub layer Begun.Live: Begun {
+    let all: std.sync.Mutex<Vec<web.chat.Target>> = std.sync.Mutex.new([])
+    fn add(t: web.chat.Target) { all.with { mut a => if !a.contains(t) { a.push(t.clone()) } } }
+    fn take(t: web.chat.Target) -> bool {
+        all.with { mut a =>
+            let had = a.len()
+            a.retain(|x| x != t)
+            a.len() < had
+        }
+    }
+}
+
+/// Its turn now: `{since, first, doing, tool}`, false when none runs, null when that isn't known.
+/// `was`: what was last read. Whether its transcript said a turn began is taken from `begun`.
+pub fn polled(t: web.chat.Target, was: Option<bp.json.Value>) -> bp.json.Value needs { web.Web } { bp.todo("workings.polled") }
+
+/// What its transcript's read brought (`{items, …}`) may begin or end a turn: read it now then.
+pub fn heard(t: web.chat.Target, update: [bp.json.Field]) needs { web.Web } { bp.todo("workings.heard") }
+
+/// A task's agents' (or a coordinator's) turns may have: something was typed to one.
+pub fn typed(repo: str, id: str) needs { web.Web } { bp.todo("workings.typed") }
+
+/// The event for what was read, as it's sent: how long the turn has run by then; false when
+/// none runs, null when that isn't known.
+pub fn event(read: bp.json.Value) -> bp.json.Value needs { web.Web } { bp.todo("workings.event") }

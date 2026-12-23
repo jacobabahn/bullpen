@@ -1,0 +1,223 @@
+/// The Mission view's four panels, as the server works them out (docs/prd/mission-web.md,
+/// decision 38): `GET /api/mission?panels=limit,stats,backlog,health` and the `mission`
+/// event of a stream that watches them (`/events?watch=mission&panels=…`). Each panel is
+/// worked out only while some page wants it: a stream that watches it, or a request
+/// waiting for it. One worker, once a second and whenever the snapshot changes, works out
+/// the panels wanted (limit.blood, stats.blood, backlog.blood, health.blood, with doctor.blood's
+/// background runs) and sends them on when one changed; a panel no one wants is dropped
+/// with what it kept, so it costs nothing.
+namespace web.mission
+
+const EVERY: u64 = 1_000_000_000
+const ANSWER_WITHIN: u64 = 60_000_000_000
+/// How often a request that waits for a panel looks for it.
+const LOOK: i64 = 5
+
+@derive(Copy, Eq)
+pub enum Panel {
+    Limit
+    Stats
+    Backlog
+    Health
+}
+
+pub const ALL: [Panel; 4] = [.Limit, .Stats, .Backlog, .Health]
+
+pub fn Panel.name(p: Panel) -> str {
+    match p {
+        .Limit => "limit",
+        .Stats => "stats",
+        .Backlog => "backlog",
+        .Health => "health",
+    }
+}
+
+priv fn Panel.at(p: Panel) -> u64 {
+    match p {
+        .Limit => 0,
+        .Stats => 1,
+        .Backlog => 2,
+        .Health => 3,
+    }
+}
+
+pub fn panels(list: str) -> Vec<Panel> fails { bp.Fail } {
+    let out: Vec<Panel> = []
+    for part in list.split(",") {
+        let name = bp.rs.trim(part)
+        if name.is_empty() { continue }
+        let found: Option<Panel> = .None
+        for p in ALL { if p.name() == name { found = .Some(p) } }
+        let p = found ?? { fail bp.said("no panel $name: there are limit, stats, backlog and health") }
+        if !out.contains(p) { out.push(p) }
+    }
+    out
+}
+
+/// The panels as they were last worked out, each as its JSON (None: it isn't wanted, or not yet), and
+/// how many times they changed.
+pub struct Panels {
+    pub n: u64
+    pub json: Vec<Option<str>>
+}
+
+pub fn Panels.has(ps: Panels, wanted: [Panel]) -> bool {
+    for p in wanted { if ps.json[p.at()] is .None { return false } }
+    true
+}
+
+pub fn Panels.answer(ps: Panels, wanted: [Panel]) -> str {
+    let out: str = "{"
+    for i in 0..wanted.len() {
+        if i > 0 { out.push(",") }
+        out.push("\"${wanted[i].name()}\":")
+        if ps.json[wanted[i].at()] is .Some(j) { out.push(j) } else { out.push("null") }
+    }
+    out.push("}")
+    out
+}
+
+priv struct Book {
+    wanted: Vec<u64>
+    now: Panels
+    rounds: u64
+}
+
+priv fn no_panels() -> Vec<Option<str>> { [.None, .None, .None, .None] }
+
+pub shareable service Board default Board.Live {
+    fn want(ps: [Panel]);
+    fn unwant(ps: [Panel]);
+    /// Which are wanted, in ALL's order.
+    fn wanted() -> Vec<bool>;
+    fn n() -> u64;
+    fn now() -> Panels;
+    /// Did they change?
+    fn put(move json: Vec<Option<str>>) -> bool;
+    /// One more time they were worked out.
+    fn round();
+    fn rounds() -> u64;
+    fn wake();
+    /// Wait until it's woken, or this long; with None, however long.
+    fn rest(ns: Option<u64>);
+}
+
+pub layer Board.Live: Board {
+    let book: std.sync.Mutex<Book> =
+        std.sync.Mutex.new(Book { wanted: [0, 0, 0, 0], now: Panels { n: 0, json: no_panels() }, rounds: 0 })
+    let wakes: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    defer drop_wakes(move wakes)
+    fn want(ps: [Panel]) { book.with { mut b => for p in ps { b.wanted[p.at()] += 1 } } }
+    fn unwant(ps: [Panel]) { book.with { mut b => for p in ps { b.wanted[p.at()] -= 1 } } }
+    fn wanted() -> Vec<bool> { book.with { mut b => [b.wanted[0] > 0, b.wanted[1] > 0, b.wanted[2] > 0, b.wanted[3] > 0] } }
+    fn n() -> u64 { book.with { mut b => b.now.n } }
+    fn now() -> Panels { book.with { mut b => b.now.clone() } }
+    fn put(move json: Vec<Option<str>>) -> bool {
+        book.with { mut b =>
+            if b.now.json == json { return false }
+            b.now.n += 1
+            b.now.json = json.clone()
+            true
+        }
+    }
+    fn round() { book.with { mut b => b.rounds += 1 } }
+    fn rounds() -> u64 { book.with { mut b => b.rounds } }
+    fn wake() { let _ = wakes.try_send(true) }
+    fn rest(ns: Option<u64>) {
+        match ns {
+            .Some(ns) => { let _ = wakes.recv_timeout(ns) },
+            .None => { let _ = try wakes.recv() },
+        }
+    }
+}
+
+priv fn drop_wakes(move wakes: std.sync.Channel<bool>) { wakes.release() }
+
+/// A stream watches these, or a request waits for them, until as much `unwant`.
+pub fn want(ps: [Panel]) needs { web.Web } {
+    if ps.is_empty() { return }
+    Board.want(ps)
+    Board.wake()
+}
+
+pub fn unwant(ps: [Panel]) needs { web.Web } { Board.unwant(ps) }
+
+pub fn wake() needs { web.Web } { Board.wake() }
+
+/// The panels as `GET /api/mission` has them, once they're worked out; None when that took too long.
+pub fn answer(ps: [Panel]) -> Option<str> needs { web.Web } {
+    want(ps)
+    let until = std.sys.Clock.now() + ANSWER_WITHIN
+    let out: Option<str> = .None
+    while true {
+        let now = Board.now()
+        if now.has(ps) {
+            out = .Some(now.answer(ps))
+            break
+        }
+        if std.sys.Clock.now() >= until { break }
+        std.sys.Clock.sleep(std.time.millis(LOOK))
+    }
+    unwant(ps)
+    out
+}
+
+pub fn check_now() needs { web.Web } {
+    web.mission.doctor.run_now()
+    Board.wake()
+}
+
+/// What the panels keep from one time they're worked out to the next.
+pub struct Kept {
+    n: u64 = 0
+    snapshot: Vec<bp.json.Field> = []
+    stats: web.mission.stats.Stats = web.mission.stats.Stats {}
+    backlog: web.mission.backlog.Backlogs = web.mission.backlog.Backlogs {}
+}
+
+/// Work out the panels wanted, once a second and when woken, and send them on when one changed.
+pub fn keep_working() needs { web.Web } {
+    let kept = Kept {}
+    while true {
+        let wanted = Board.wanted()
+        if !wanted.contains(true) {
+            kept = Kept {}
+            if Board.put(no_panels()) { web.crew.Bell.ring() }
+            Board.rest(.None)
+            continue
+        }
+        Board.round()
+        if Board.put(work(mut kept, wanted)) { web.crew.Bell.ring() }
+        Board.rest(.Some(EVERY))
+    }
+}
+
+priv fn work(mut k: Kept, wanted: [bool]) -> Vec<Option<str>> needs { web.Web } {
+    let (n, json) = web.fleet.Latest.now()
+    if n != k.n || k.snapshot.is_empty() {
+        k.snapshot = web.object(json)
+        k.n = n
+    }
+    let at = bp.timeutil.now()
+    let out = no_panels()
+    if wanted[Panel.Limit.at()] {
+        let file = std.path.join(web.state(), "limit.json")
+        out[Panel.Limit.at()] = .Some(bp.json.dumps_line(web.mission.limit.panel(file, k.snapshot, at)))
+    }
+    if wanted[Panel.Stats.at()] {
+        out[Panel.Stats.at()] = .Some(bp.json.dumps_line(k.stats.panel(k.snapshot, at)))
+    } else {
+        k.stats = web.mission.stats.Stats {}
+    }
+    if wanted[Panel.Backlog.at()] {
+        out[Panel.Backlog.at()] = .Some(bp.json.dumps_line(k.backlog.panel(k.snapshot)))
+    } else {
+        k.backlog = web.mission.backlog.Backlogs {}
+    }
+    if wanted[Panel.Health.at()] {
+        web.mission.doctor.when_due()
+        let run = web.mission.doctor.Doctor.last()
+        out[Panel.Health.at()] = .Some(bp.json.dumps_line(web.mission.health.panel(k.snapshot, run, at)))
+    }
+    out
+}

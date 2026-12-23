@@ -1,0 +1,310 @@
+/// A chat as the page gets it (`GET /api/chat/{repo}/{id}?who=&before=`, the `chat`
+/// event): whose it is (a task's worker or reviewer, or a coordinator, named by its
+/// repo's name and its ID), its transcript found from the snapshot (the session ID
+/// bullpen recorded, else matched by title: bp.chat.find; a coordinator's, as
+/// its Stop hook or `up` last recorded it), and its items as
+/// the page draws them: what the agent said as HTML (markdown.blood), an AskUserQuestion's
+/// fields alone, never a record. A page is the last 200 items, or the 200 before one.
+namespace web.chat
+
+/// How many items a page has.
+pub const PAGE: u64 = 200
+
+/// Whose chat is asked for.
+@derive(Eq, Hash)
+pub struct Target {
+    pub repo: str
+    pub id: str
+    pub reviewer: bool = false
+}
+
+/// From the route's parts; `who` is `worker` (or nothing) or `reviewer`.
+pub fn Target.new(repo: str, id: str, who: Option<str>) -> Target fails { bp.Fail } {
+    let who = who ?? ""
+    let reviewer = match who {
+        "" => false,
+        "worker" => false,
+        "reviewer" => true,
+        _ => fail bp.said("who is worker or reviewer, not ${bp.rs.debug(who)}"),
+    }
+    Target { repo: repo.clone(), id: id.clone(), reviewer }
+}
+
+pub fn Target.chief() -> Target { Target { repo: "", id: "chief" } }
+
+pub fn Target.is_chief(t: Target) -> bool { t.repo.is_empty() && t.id == "chief" }
+
+/// From `/events?watch={repo}/{id}[/{who}]`, or `watch=chief`.
+pub fn Target.watched(watch: str) -> Option<Target> {
+    if watch == "chief" { return .Some(Target.chief()) }
+    let parts: Vec<str> = []
+    for p in watch.split("/") { parts.push(p.clone()) }
+    if parts.len() < 2 || parts.len() > 3 || parts[0].is_empty() || parts[1].is_empty() { return .None }
+    let who: Option<str> = if parts.len() == 3 { .Some(parts[2].clone()) } else { .None }
+    (try Target.new(parts[0], parts[1], who)).ok()
+}
+
+/// Where a chat's transcript is looked for: whose it is, the session ID recorded for
+/// it, and the folder it runs in. The same Where finds the same file, so a stream looks
+/// again only when it changes.
+@derive(Eq)
+pub struct Where {
+    /// `{repo, id, who}`: `who` is `coordinator` for a coordinator's
+    pub agent: Vec<bp.json.Field>
+    whose: bp.chat.Agent
+    chat: str
+    pub cwd: str
+    kind: bp.task.AgentKind
+    /// its repo's state folder, when the agent is Antigravity
+    dir: str
+    /// a transcript matched by title is its own only if written since then
+    since: Option<bp.timeutil.Stamp>
+}
+
+/// Why a chat can't be had: no such repo, task or coordinator in the snapshot (404), or
+/// it was asked for wrongly (a coordinator's reviewer: 400).
+@derive(Eq)
+pub enum Missing {
+    Unknown { why: str }
+    Wrong { why: str }
+}
+
+/// The repository of that name in the snapshot; an empty one when there's none.
+pub fn repo_named(snapshot: [bp.json.Field], name: str) -> [bp.json.Field] from { snapshot } {
+    if bp.json.list(snapshot, "repos") is .Some(all) {
+        for i in 0..all.len() {
+            if bp.json.as_obj(all[i]) is .Some(r) && bp.json.s(r, "name") == name { return r }
+        }
+    }
+    snapshot[0..0]
+}
+
+/// The coordinator with this ID in a repository of the snapshot; an empty one when there's none.
+pub fn coordinator_in(repo: [bp.json.Field], id: str) -> [bp.json.Field] from { repo } {
+    if bp.json.list(repo, "coordinators") is .Some(all) {
+        for i in 0..all.len() {
+            if bp.json.as_obj(all[i]) is .Some(c) && bp.json.s(c, "id") == id { return c }
+        }
+    }
+    repo[0..0]
+}
+
+/// The task with this ID in a repository of the snapshot; an empty one when there's none.
+pub fn task_in(repo: [bp.json.Field], id: str) -> [bp.json.Field] from { repo } {
+    if bp.json.list(repo, "tasks") is .Some(all) {
+        for i in 0..all.len() {
+            if bp.json.as_obj(all[i]) is .Some(e) {
+                let t = bp.json.obj(e, "task")
+                if bp.json.at(t, "id") is .Some(.Str(v)) && v == id { return t }
+            }
+        }
+    }
+    repo[0..0]
+}
+
+priv fn agent(repo: str, id: str, who: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("repo", bp.json.text(repo)),
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("who", bp.json.text(who)),
+    ]
+}
+
+/// Where the chat is, from the snapshot as the page has it (fleet.blood's JSON).
+pub fn locate(snapshot: [bp.json.Field], t: Target) -> Where needs { bp.Sys } fails { Missing } {
+    if t.is_chief() { return chief(snapshot)? }
+    let repo = repo_named(snapshot, t.repo)
+    if repo.is_empty() { fail Missing.Unknown { why: "no repo named ${t.repo}" } }
+    let dir = bp.json.s(repo, "dir").to_owned()
+    let c = coordinator_in(repo, t.id)
+    if !c.is_empty() {
+        if t.reviewer { fail Missing.Wrong { why: "${t.id} is a coordinator: it has no reviewer" } }
+        let chat = bp.json.obj(c, "chat")
+        return Where {
+            agent: agent(t.repo, t.id, "coordinator"),
+            whose: .Coordinator(t.repo.clone()),
+            chat: bp.json.s(chat, "session").to_owned(),
+            cwd: bp.json.s(repo, "root").to_owned(),
+            kind: kind_in(chat),
+            dir,
+            since: bp.timeutil.parse(bp.json.s(chat, "since")),
+        }
+    }
+    let task = task_in(repo, t.id)
+    if task.is_empty() { fail Missing.Unknown { why: "no task or coordinator ${t.id} in ${t.repo}" } }
+    Where {
+        agent: agent(t.repo, t.id, if t.reviewer { "reviewer" } else { "worker" }),
+        whose: if t.reviewer { .Reviewer(t.id.clone()) } else { .Worker(t.id.clone()) },
+        chat: bp.chat.recorded(task, t.reviewer).to_owned(),
+        cwd: bp.json.s(task, "worktree").to_owned(),
+        kind: if t.reviewer { bp.task.AgentKind.of(bp.json.obj(task, "review")) } else { bp.task.AgentKind.of(task) },
+        dir,
+        since: .None,
+    }
+}
+
+priv fn kind_in(chat: [bp.json.Field]) -> bp.task.AgentKind {
+    if bp.json.flag(chat, "agy") { return .Agy }
+    if bp.json.flag(chat, "opencode") { .OpenCode } else { .Claude }
+}
+
+priv fn chief(snapshot: [bp.json.Field]) -> Where needs { bp.Sys } fails { Missing } {
+    if !(bp.json.at(snapshot, "chief") is .Some(.Dict(_))) {
+        fail Missing.Unknown { why: "no chief has started: Start the chief starts one" }
+    }
+    let c = bp.json.obj(snapshot, "chief")
+    let chat = bp.json.obj(c, "chat")
+    Where {
+        agent: agent("", "chief", "chief"),
+        whose: .Chief,
+        chat: bp.json.s(chat, "session").to_owned(),
+        cwd: bp.json.s(c, "folder").to_owned(),
+        kind: kind_in(chat),
+        dir: bp.json.s(c, "folder").to_owned(),
+        since: bp.timeutil.parse(bp.json.s(chat, "since")),
+    }
+}
+
+/// Its transcript, and how it was found; why not, when there's none (yet).
+pub fn Where.find(w: Where) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } {
+    let since: Option<std.time.Timestamp> = match w.since {
+        .Some(s) => .Some(std.time.Timestamp { ns: s.ns }),
+        .None => .None,
+    }
+    bp.chat.find_of(w.kind, w.chat, w.cwd, w.whose, w.dir, since)?
+}
+
+pub fn Where.turn_transcript(w: Where) -> Option<str> needs { bp.Sys } {
+    if w.kind is .Claude { return .None }
+    match (try w.find()) {
+        .Ok((file, _)) => .Some(file),
+        .Err(_) => .None,
+    }
+}
+
+/// Whether a transcript found like this may be about to give way to the one recorded,
+/// which isn't there yet.
+pub fn Where.awaited(w: Where, found: bp.chat.Source) -> bool { found is .Title && !w.chat.is_empty() }
+
+/// What the page says of a chat that is empty because none is recorded and the one to be
+/// guessed is too old.
+const OLD: str = "bullpen hasn't recorded which conversation is its own, and the newest with its name is from before it started, or before its last turn. `bullpen up --here` in its pane records it."
+
+/// How the transcript was found, or why it wasn't.
+@derive(Copy, Eq)
+pub enum Found {
+    As(bp.chat.Source)
+    Not(bp.chat.Unfound)
+}
+
+/// The answer for a page of the chat: `{agent, source, why, items, cursor, transcript,
+/// more}`, the agent with its transcript's title and permission mode. `page` is
+/// web.transcripts.page's (None: no transcript, so no items).
+pub fn answer(w: Where, found: Found, move page: Option<Vec<bp.json.Field>>) -> Vec<bp.json.Field> {
+    let page: Vec<bp.json.Field> = match page {
+        .Some(p) => p,
+        .None => [
+            bp.json.of("items", .List([])),
+            bp.json.of("cursor", .Int(0)),
+            bp.json.of("more", .Bool(false)),
+        ],
+    }
+    let agent = w.agent.clone()
+    bp.json.set(mut agent, "title", bp.json.cloned(page, "title"))
+    bp.json.set(mut agent, "mode", bp.json.cloned(page, "mode"))
+    match w.kind {
+        .Agy => bp.json.set(mut agent, "agy", .Bool(true)),
+        .OpenCode => bp.json.set(mut agent, "opencode", .Bool(true)),
+        .Claude => (),
+    }
+    let source = match found {
+        .As(s) => s.word(),
+        .Not(_) => "none",
+    }
+    let old = found is .Not(.Old) && w.chat.is_empty()
+    let items = bp.json.remove(mut page, "items") ?? .Null
+    [
+        bp.json.of("agent", .Dict(agent)),
+        bp.json.of("source", .Str(source)),
+        bp.json.of("why", if old { bp.json.text(OLD) } else { .Null }),
+        bp.json.of("items", items),
+        bp.json.of("cursor", bp.json.cloned(page, "cursor")),
+        bp.json.of("transcript", bp.json.cloned(page, "transcript")),
+        bp.json.of("more", bp.json.cloned(page, "more")),
+    ]
+}
+
+/// The items to send for a page: the last PAGE before the item `before` (or the end), as where
+/// they start and end, and whether there are earlier ones. None when `before` isn't one of them.
+pub fn page(items: [view bp.chat.items.Item], before: Option<str>) -> Option<(u64, u64, bool)> {
+    let end = items.len()
+    if before is .Some(id) {
+        end = 0
+        while end < items.len() && items[end].id != id { end += 1 }
+        if end == items.len() { return .None }
+    }
+    let start = if end > PAGE { end - PAGE } else { 0 }
+    .Some((start, end, start > 0))
+}
+
+/// An item as the page gets it (`Item.json`): what the agent said as HTML in place of
+/// its Markdown, and an AskUserQuestion's questions and answers with their own fields
+/// alone (nothing else the tool's input or result had).
+pub fn item(i: bp.chat.items.Item) -> bp.json.Value needs { bp.Sys } {
+    let v = i.json()
+    if !(v is .Dict(_)) { return v }
+    let o: Vec<bp.json.Field> = match v {
+        .Dict(o) => o,
+        _ => [],
+    }
+    match i.kind {
+        .Said { text } => {
+            let _ = bp.json.remove(mut o, "text")
+            bp.json.set(mut o, "html", .Str(web.markdown.html(text)))
+        },
+        .Question { questions, answers, .. } => {
+            bp.json.set(mut o, "questions", questions_only(questions))
+            bp.json.set(mut o, "answers", if answers is .Some(a) { strings(a) } else { .Null })
+        },
+        _ => (),
+    }
+    .Dict(o)
+}
+
+priv fn text_at(v: bp.json.Value, key: str) -> bp.json.Value { .Str(bp.json.str_at(v, key).to_owned()) }
+
+/// `[{question, header, multiSelect, options: [{label, description}]}]`.
+priv fn questions_only(questions: bp.json.Value) -> bp.json.Value {
+    let out: Vec<bp.json.Value> = []
+    if bp.json.as_list(questions) is .Some(qs) {
+        for q in qs {
+            let options: Vec<bp.json.Value> = []
+            if bp.json.in_(q, "options") is .Some(.List(os)) {
+                for o in os {
+                    options.push(.Dict([
+                        bp.json.of("label", text_at(o, "label")),
+                        bp.json.of("description", text_at(o, "description")),
+                    ]))
+                }
+            }
+            out.push(.Dict([
+                bp.json.of("question", text_at(q, "question")),
+                bp.json.of("header", text_at(q, "header")),
+                bp.json.of("multiSelect", .Bool(bp.json.in_(q, "multiSelect") is .Some(.Bool(true)))),
+                bp.json.of("options", .List(options)),
+            ]))
+        }
+    }
+    .List(out)
+}
+
+/// The answers chosen, question to answer, the strings alone.
+priv fn strings(answers: bp.json.Value) -> bp.json.Value {
+    let out: Vec<bp.json.Field> = []
+    if bp.json.as_obj(answers) is .Some(o) {
+        for f in o {
+            if f.value is .Str(_) { out.push(f.clone()) }
+        }
+    }
+    .Dict(out)
+}

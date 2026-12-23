@@ -1,0 +1,28 @@
+/// The prompt a watched agent is blocked at, as the page's card has it
+/// (`GET /api/prompt/{repo}/{id}`, the `prompt` event): `bullpen prompt`'s question, its
+/// options and the prompt's ID, with what it asks about (the lines above the question:
+/// "Bash command", the command, its description; core's asked.blood) and whether it's an AskUserQuestion's
+/// last step ("Review your answers"). Never the screen itself: `>_` has that. Permission
+/// prompts aren't in the transcript, and bullpen hears nothing when a screen changes, so
+/// while the agent is blocked it's read every second.
+namespace web.prompt
+
+/// The arguments of `bullpen prompt` for it.
+pub fn args(w: web.act.Whose) -> Vec<str> { bp.todo("prompt.args") }
+
+/// The card from what `bullpen prompt` printed: `{who, question, options: [{key, label}], id, asked,
+/// review, draft, several, checked}` (docs/web.md, Prompts), or null when the screen shows no question.
+pub fn card(printed: bp.json.Value) -> bp.json.Value { bp.todo("prompt.card") }
+
+/// Whether the watched agent is blocked at a prompt now, by the snapshot: a task
+/// stopped at one (its worker's or its reviewer's), or a coordinator (or the chief) blocked.
+pub fn blocked(snapshot: [bp.json.Field], w: web.act.Whose) -> bool { bp.todo("prompt.blocked") }
+
+/// Read its prompt now: the card, or null.
+pub fn read(w: web.act.Whose) -> bp.json.Value needs { web.Web } { bp.todo("prompt.read") }
+
+/// What its poll reads: its card while it's blocked, null once it isn't; None while the snapshot
+/// has never had it (`was`: what was last read), so nothing is sent of it.
+pub fn polled(t: web.chat.Target, was: Option<bp.json.Value>) -> Option<bp.json.Value> needs { web.Web } {
+    bp.todo("prompt.polled")
+}

@@ -1,0 +1,131 @@
+/// The threads that do what blocks (a `bullpen` run, a transcript read): as many as there is work
+/// for at once, made when it's first needed and kept. The beat gives them what's due (the polls,
+/// a chat whose transcript is looked for again), and is the one that makes them. And the bell,
+/// which tells the server its event streams have something to send.
+namespace web.crew
+
+/// The most threads that work at once.
+const MOST: u64 = 160
+
+/// What a thread is given to do.
+pub enum Job {
+    /// read a poll that's due
+    Poll(web.polls.Due)
+    /// see to a stream's chat
+    Chat(u64)
+    /// run a slow action, and say how it ended
+    Act(web.act_routes.Slow)
+    /// `bullpen doctor`, for the Health panel
+    Doctor
+}
+
+pub shareable service Crew default Crew.Live {
+    fn give(move job: Job);
+    /// The next job, waiting for one; None once it's over. `again` for all but a thread's first.
+    fn take(again: bool) -> Option<Job>;
+    /// Is there more to do than threads free to do it, and may there be one more? Then it's counted.
+    fn short() -> bool;
+    /// Wake the beat: something may be due sooner.
+    fn poke();
+    /// Wait until it's poked, or this long.
+    fn rest(ns: u64);
+    /// No more jobs: the threads end.
+    fn close();
+}
+
+pub layer Crew.Live: Crew {
+    let jobs: std.sync.Channel<Job> = std.sync.Channel.unbounded<Job>()
+    let pokes: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    /// how many threads wait for a job, less the jobs that wait for a thread
+    let free: std.sync.Atomic<i64> = std.sync.Atomic.new<i64>(0)
+    let all: std.sync.Atomic<u64> = std.sync.Atomic.new<u64>(0)
+    defer done(move jobs)
+    defer done_pokes(move pokes)
+    fn give(move job: Job) {
+        let _ = jobs.send(job)
+        if free.fetch_sub(1, .AcqRel) <= 0 { let _ = pokes.try_send(true) }
+    }
+    fn take(again: bool) -> Option<Job> {
+        if again { let _ = free.fetch_add(1, .AcqRel) }
+        (try jobs.recv()).ok()
+    }
+    fn short() -> bool {
+        if free.load(.Acquire) >= 0 || all.load(.Acquire) >= MOST { return false }
+        let _ = all.fetch_add(1, .AcqRel)
+        let _ = free.fetch_add(1, .AcqRel)
+        true
+    }
+    fn poke() { let _ = pokes.try_send(true) }
+    fn rest(ns: u64) { let _ = pokes.recv_timeout(ns) }
+    fn close() {
+        jobs.close()
+        pokes.close()
+    }
+}
+
+priv fn done(move jobs: std.sync.Channel<Job>) { jobs.release() }
+
+priv fn done_pokes(move pokes: std.sync.Channel<bool>) { pokes.release() }
+
+/// Tells the server that a stream has something to send.
+pub shareable service Bell default Bell.None {
+    fn ring();
+}
+
+pub layer Bell.None: Bell {
+    fn ring() {}
+}
+
+pub layer Bell.Of(move handle: http.ServerHandle): Bell {
+    defer let_go(move handle)
+    fn ring() { handle.wake() }
+}
+
+priv fn let_go(move handle: http.ServerHandle) { handle.release() }
+
+/// The longest the beat rests.
+const REST: u64 = 60_000_000_000
+
+/// Give out what's due as it comes due, and make the threads that do it, until it's stopped.
+pub fn beat() needs { bp.Threads, web.Web } {
+    scope {
+        let threads = Vec.new_linear<std.tasks.Task<(), std.tasks.NoError>>()
+        while !stopped() {
+            let now = std.sys.Clock.now()
+            for d in move web.polls.Polls.due(now) { Crew.give(.Poll(d)) }
+            for id in web.events.Streams.looks(now) { web.events.poke(id) }
+            while Crew.short() {
+                let t: std.tasks.Task<(), std.tasks.NoError> = fork { work() }
+                threads.push_linear(move t)
+            }
+            let next = now + REST
+            if web.polls.Polls.next() is .Some(at) && at < next { next = at }
+            if web.events.Streams.next_look() is .Some(at) && at < next { next = at }
+            let then = std.sys.Clock.now()
+            if next > then { Crew.rest(next - then) }
+        }
+        Crew.close()
+        for t in move threads { std.tasks.Task.join_ok<()>(move t) }
+    }
+}
+
+/// End the beat and its threads (a test's; the server's go with it).
+pub fn stop() needs { web.Web } {
+    let _ = bp.Mem.swap("web.crew.stopped", .Some(.Bool(true)))
+    Crew.poke()
+}
+
+priv fn stopped() -> bool needs { web.Web } { bp.Mem.get("web.crew.stopped") is .Some(.Bool(true)) }
+
+priv fn work() needs { web.Web } {
+    let again = false
+    while Crew.take(again) is .Some(job) {
+        again = true
+        match job {
+            .Poll(d) => web.polls.read(d),
+            .Chat(id) => web.events.turn(id),
+            .Act(a) => web.act_routes.ended(a),
+            .Doctor => web.mission.doctor.work(),
+        }
+    }
+}

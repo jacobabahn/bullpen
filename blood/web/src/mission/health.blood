@@ -1,0 +1,15 @@
+/// The Health panel (docs/prd/mission-web.md, decision 14): what's wrong across the
+/// fleet, a line each, the worst (`fail`) first, then what to see to (`warn`). From the
+/// snapshot, each second it's wanted: task files that don't parse, coordinators gone or
+/// blocked, a repository at `max_running` with tasks queued, and stuck agents (a task its
+/// coordinator triages, one with no progress, a reviewer stopped without a verdict, a
+/// worker gone). Then doctor's FAIL and WARN lines, from its last run (doctor.blood), which
+/// say what's wrong with the setup: the watcher not running, a build older than its
+/// source (this server's among them), and the rest. Each line names its repository, and
+/// its task or coordinator (`id`) when it's one, whose chat the page opens. The chief's
+/// line, an Antigravity chief whose wait for news wouldn't start (`no_wait`), has neither.
+namespace web.mission.health
+
+pub fn panel(snapshot: [bp.json.Field], doctor: web.mission.doctor.Run, at: bp.timeutil.Stamp) -> bp.json.Value needs { bp.Sys } {
+    bp.todo("mission.health.panel")
+}
