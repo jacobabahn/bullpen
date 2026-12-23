@@ -13,7 +13,9 @@ namespace board.image.frame
 /// board's) and tasks open, the status bar (bar.blood) is under it in the rule's place,
 /// and its counts say the rest, so the only chip left is what needs you. Its line is a
 /// little more than a cell, from a fifth of one down (a cell for a one-cell header).
-pub fn head(h: board.ui.list.Head, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
+pub fn head(
+    h: board.ui.list.Head, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap
     fails { bp.Fail }
 {
     let bar = rows >= 3 && !h.tallies.is_empty()
@@ -88,7 +90,9 @@ priv fn rule(mut d: board.image.render.Draw, c: board.image.render.Canvas, y: f3
 /// keys in caps; a faint rule above the first line, or above the message's row when
 /// there's no message, as under the top line (at the image's top when the first line
 /// is on its first row), and then the keys midway between the rule and the foot.
-pub fn foot(f: board.ui.bottom.Foot, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
+pub fn foot(
+    f: board.ui.bottom.Foot, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap
     fails { bp.Fail }
 {
     let d = board.image.render.Draw.new(pixmap(c, rows)?, mut fonts, c, 0.0)

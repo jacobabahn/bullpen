@@ -14,7 +14,7 @@ priv fn picked(m: Mission) -> str needs { bp.Sys } { board.mission.testing.picke
 
 /// The board of this repo: its place in `boards`.
 priv fn board_in(m: Mission, repo: str) -> u64 {
-    m.boards.find_index(|a| a.dir.ends_with("/repos/$repo")) ?? bp.todo("a board")
+    m.boards.find_index(|a| a.dir.ends_with("/repos/$repo")) ?? bp.never("a board")
 }
 
 priv fn job(m: Mission, repo: str, id: str) -> Option<board.app.Job> { m.boards[board_in(m, repo)].job(id) }

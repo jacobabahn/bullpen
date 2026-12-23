@@ -16,11 +16,16 @@ test "the command line and what a reload starts with" {
 }
 
 test "which coordinators are alive and which wait from bullpen repos json" {
-    let shop = "{\"dir\": \"/s/repos/shop\", \"coordinators\": [{\"id\": \"c1\", \"alive\": true, \"waits\": true}, {\"id\": \"c2\", \"alive\": false}]}"
+    let shop = std.text.join([
+        "{\"dir\": \"/s/repos/shop\", \"coordinators\": [{\"id\": \"c1\", \"alive\": true, \"waits\": true}, ",
+        "{\"id\": \"c2\", \"alive\": false}]}",
+    ], "")
     let web = "{\"dir\": \"/s/repos/web\", \"coordinators\": [{\"id\": \"c1\", \"alive\": null}]}"
     let list = alive_from("{\"repos\": [$shop, $web], \"chief\": {\"alive\": true}}") ?? []
     assert list.len() == 2
     assert list[0].0 == "/s/repos/shop" && list[0].1 == "c1" && list[0].2 == bp.fleet.Asked { alive: true, waits: true }
-    assert list[1].0 == "/s/repos/shop" && list[1].1 == "c2" && list[1].2 == bp.fleet.Asked { alive: false, waits: false }
+    assert list[1].0 == "/s/repos/shop" && list[1].1 == "c2" && list[1].2 == bp.fleet.Asked {
+        alive: false, waits: false
+    }
     assert alive_from("bullpen: no") is .None
 }

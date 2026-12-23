@@ -51,7 +51,9 @@ test "o with one coordinator says so" {
 
 test "n goes to what needs you then to what is ready" {
     provide { bp.Testing } {
-        let a = of([("BP-1", "working"), ("BP-2", "triage"), ("BP-3", "ready"), ("BP-4", "finished"), ("BP-5", "needs")])
+        let a = of(
+            [("BP-1", "working"), ("BP-2", "triage"), ("BP-3", "ready"), ("BP-4", "finished"), ("BP-5", "needs")]
+        )
         a.settle()
         assert sel(a) == "BP-5" // the board's first: needs you
         press(mut a, 'n')

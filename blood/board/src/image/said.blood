@@ -23,7 +23,9 @@ pub fn key_letters(text: str, lead: u64) -> Vec<u64> {
             let (verb, it) = (words[i + 1], words[i + 2])
             let end = it.len()
             while end > 0 && ends_clause(it[..end]) { end -= 1 }
-            if verb.len() >= 4 && verb.ends_with("s") && is_lower(verb) && (it[..end] == "it" || it[..end] == "its") { out.push(n) }
+            if verb.len() >= 4 && verb.ends_with("s") && is_lower(verb) && (it[..end] == "it" || it[..end] == "its") {
+                out.push(n)
+            }
         }
         n += letters(w)
     }
@@ -91,7 +93,13 @@ pub fn Draw.stat(mut d: Draw, line: str, x: f32, y: f32, color: [u8; 4]) -> f32 
     let x = x
     let first = true
     for word in line.split(" ") {
-        let tone = if figures(word, "+") { green } else if figures(word, "−") || figures(word, "-") { red } else { color }
+        let tone = if figures(word, "+") {
+            green
+        } else if figures(word, "−") || figures(word, "-") {
+            red
+        } else {
+            color
+        }
         x = d.text(if first { "$word" } else { " $word" }, .Regular, x, y, std.f32.MAX, tone)
         first = false
     }

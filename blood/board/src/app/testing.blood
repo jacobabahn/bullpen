@@ -11,9 +11,13 @@ pub fn board_of(move tasks: Vec<board.model.Task>) -> board.app.App needs { bp.S
     a
 }
 
-pub fn press(mut a: board.app.App, c: u32) needs { bp.Sys } { let _ = a.key(board.keys.Key { code: .Char(c), mods: 0 }) }
+pub fn press(mut a: board.app.App, c: u32) needs { bp.Sys } {
+    let _ = a.key(board.keys.Key { code: .Char(c), mods: 0 })
+}
 
-pub fn key(mut a: board.app.App, code: board.keys.Code) needs { bp.Sys } { let _ = a.key(board.keys.Key { code, mods: 0 }) }
+pub fn key(mut a: board.app.App, code: board.keys.Code) needs { bp.Sys } {
+    let _ = a.key(board.keys.Key { code, mods: 0 })
+}
 
 pub fn owned(id: str, status: str, c: str) -> board.model.Task {
     board.model.testing.task_with(id, status, "{\"coordinator\": \"$c\"}")
@@ -28,7 +32,9 @@ pub fn prompt(options: [(str, str)]) -> board.model.Prompt {
     let own: Vec<(str, str)> = []
     for o in options { own.push(("${o.0}", "${o.1}")) }
     board.model.Prompt {
-        who: "worker", question: .Some("Do you want to proceed?"), options: own, id: .Some("ab12"), screen: ["touch hello.txt"],
+        who: "worker", question: .Some(
+            "Do you want to proceed?"
+        ), options: own, id: .Some("ab12"), screen: ["touch hello.txt"],
     }
 }
 
@@ -39,7 +45,9 @@ pub fn program(path: str, text: str) needs { bp.Sys } fails { std.sys.IoError, b
 }
 
 /// Press ctrl and a letter; whether the board goes on.
-pub fn ctrl(mut a: board.app.App, c: u32) -> bool needs { bp.Sys } { a.key(board.keys.Key { code: .Char(c), mods: board.keys.CONTROL }) }
+pub fn ctrl(mut a: board.app.App, c: u32) -> bool needs { bp.Sys } {
+    a.key(board.keys.Key { code: .Char(c), mods: board.keys.CONTROL })
+}
 
 /// Type a text, a key a character.
 pub fn typed(mut a: board.app.App, text: str) needs { bp.Sys } { for c: u32 in text.chars() { press(mut a, c) } }
@@ -63,7 +71,10 @@ pub fn with_bullpen(dir: str, move tasks: Vec<board.model.Task>, script: str) ->
 /// `tour --show --json`, and answers `tour --pane` as the real one does.
 pub fn fake(dir: str, state: str) -> str {
     let tour = "{\"id\": \"'$$2'\", \"state\": \"$state\", \"why\": null, \"steps\": []}"
-    let cases = "*--show*) echo '$tour' ;;\n*--new*) echo \"writing a tour of $$2: it opens when it's done\" ;;\n*) echo \"opened $$2's tour\" ;;"
+    let cases = std.text.join([
+        "*--show*) echo '$tour' ;;\n*--new*) echo \"writing a tour of $$2: it opens when it's done\" ;;\n*) ",
+        "echo \"opened $$2's tour\" ;;",
+    ], "")
     "#!/bin/sh\necho \"$$*\" >> $dir/log\ncase \"$$*\" in\n$cases\nesac\n"
 }
 

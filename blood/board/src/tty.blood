@@ -9,6 +9,8 @@ priv const SIZE: (u16, u16) = (80, 24)
 pub struct Tty {
     pub term: board.screen.Term
     pub out: std.bytes.Bytes
+    /// The window the last frame was drawn in.
+    priv drawn: Option<(u16, u16, u16, u16)> = .None
     /// The mode the terminal was in.
     priv was: Option<std.os.SockValue>
 }
@@ -16,6 +18,7 @@ pub struct Tty {
 /// Take the terminal.
 pub fn Tty.open() -> Tty needs { bp.Sys } {
     let t = Tty { term: board.screen.Term.new(), out: std.bytes.Bytes.new(), was: bp.raw_mode(0) }
+    if t.was is .Some(m) { bp.guard(m) }
     t.out.push_str("\x1b[?1049h\x1b[?2004h")
     let _ = t.flush()
     t
@@ -25,7 +28,10 @@ pub fn Tty.open() -> Tty needs { bp.Sys } {
 pub fn Tty.close(mut t: Tty) needs { bp.Sys } {
     t.out.push_str("\x1b[?2004l\x1b[?1049l\x1b[?25h")
     let _ = t.flush()
-    if t.was is .Some(m) { bp.restore_mode(0, m) }
+    if t.was is .Some(m) {
+        bp.restore_mode(0, m)
+        bp.unguard()
+    }
     t.was = .None
 }
 
@@ -52,18 +58,23 @@ priv fn wrote(bytes: [u8]) -> bool needs { bp.Sys } {
     true
 }
 
-/// The screen as it is now: a frame begins with it.
-pub fn Tty.fit(mut t: Tty) needs { bp.Sys } {
-    let (w, h) = size()
-    t.term.fit(w, h, mut t.out)
+/// The screen as it is now: a frame begins with it. True when the window isn't the one the last
+/// frame was drawn in: the terminal may have cleared the screen and the images with it.
+pub fn Tty.fit(mut t: Tty) -> bool needs { bp.Sys } {
+    let w = shape()
+    let other = t.drawn is .Some(was) && was != w
+    t.drawn = .Some(w)
+    t.term.fit(w.0, w.1, mut t.out)
+    other
 }
 
 pub fn Tty.area(t: Tty) -> board.screen.Rect { t.term.frame.buf.area }
 
-/// The window's columns and rows.
-pub fn size() -> (u16, u16) needs { bp.Sys } {
-    let w = window() ?? { return SIZE }
-    if w.cols == 0 || w.rows == 0 { SIZE } else { (w.cols, w.rows) }
+/// The window's columns and rows, and its size in pixels.
+pub fn shape() -> (u16, u16, u16, u16) needs { bp.Sys } {
+    let w = window() ?? { return (SIZE.0, SIZE.1, 0, 0) }
+    let (cols, rows) = if w.cols == 0 || w.rows == 0 { SIZE } else { (w.cols, w.rows) }
+    (cols, rows, w.x_pixels, w.y_pixels)
 }
 
 /// A cell's size in pixels, when the window says its own.

@@ -76,6 +76,11 @@ pub fn Config.shows_others(c: Config, me: Option<str>) -> bool {
     false
 }
 
+/// Is there a task this board could hide?
+pub fn Config.can_hide(c: Config, me: Option<str>) -> bool {
+    me is .Some(_) && c.coordinators.len() > 1 && !c.shows_others(me)
+}
+
 /// Is the task left off this board? Another coordinator's, while the board shows
 /// only its own.
 pub fn Config.hides(c: Config, t: Task, me: Option<str>) -> bool {

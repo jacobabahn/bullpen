@@ -599,7 +599,7 @@ pub fn ask_texts(a: [bp.json.Field]) -> Vec<board.screen.Span> {
 
 /// The selected task's (or ask's) keys, for the key row.
 pub fn selected_keys(m: board.mission.Mission) -> Vec<(str, str)> needs { bp.Sys } {
-    if m.current_ask() is .Some(_) { return [("i", "answer")] }
+    if m.current_ask() is .Some(_) { return [ASK_KEYS[0]] }
     let c = m.current_task() ?? { return [] }
     board.model.task_keys(.Some(m.boards[c.app].tasks[c.task].clone()))
 }

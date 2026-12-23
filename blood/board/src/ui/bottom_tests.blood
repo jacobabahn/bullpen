@@ -61,7 +61,10 @@ test "a message wraps to three rows in its colour above the keys" {
         let a = app(move ts, 1, .Grouped)
         let quiet = screen(mut a, 42, 16)
         a.msg = board.app.failed(
-            "BP-1 can't be accepted: its branch has conflicts with main in board/src/ui.rs. Rebase it, then accept it again.",
+            std.text.join([
+                "BP-1 can't be accepted: its branch has conflicts with main in board/src/ui.rs. Rebase it, ",
+                "then accept it again.",
+            ], ""),
         )
         let f = drawn(mut a, 42, 16)
         let s = rows(f)

@@ -122,7 +122,7 @@ priv const LOOK: u64 = 100
 /// answers instead (image/term.blood).
 pub fn reads(c: Crew) needs { bp.Sys } {
     let keys = board.keys.Parser.new()
-    let size = board.tty.size()
+    let size = board.tty.shape()
     while true {
         if c.gate.wanted() {
             answers(c, mut size)
@@ -143,8 +143,8 @@ priv fn Crew.typed(c: Crew, t: board.keys.Typed) {
     }
 }
 
-priv fn Crew.resized(c: Crew, mut size: (u16, u16)) needs { bp.Sys } {
-    let now = board.tty.size()
+priv fn Crew.resized(c: Crew, mut size: (u16, u16, u16, u16)) needs { bp.Sys } {
+    let now = board.tty.shape()
     if now != size {
         size = now
         c.tell(.Redraw)
@@ -152,7 +152,7 @@ priv fn Crew.resized(c: Crew, mut size: (u16, u16)) needs { bp.Sys } {
 }
 
 /// Stop for the board to ask, read what the terminal answers, and go on to keys once it's all come.
-priv fn answers(c: Crew, mut size: (u16, u16)) needs { bp.Sys } {
+priv fn answers(c: Crew, mut size: (u16, u16, u16, u16)) needs { bp.Sys } {
     c.gate.park()
     c.tell(.Parked)
     c.gate.written()

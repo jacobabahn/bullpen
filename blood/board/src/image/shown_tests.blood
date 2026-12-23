@@ -23,7 +23,7 @@ test "the images kept are the latest few" {
     assert s.kept_ids().len() == KEEP
     assert !s.has(Slot.Sel, 3) && s.has(Slot.Sel, 4) && s.has(Slot.Sel, KEEP + 3)
     // the oldest three were deleted
-    let text = out.to_str() ?? bp.todo("utf-8 output")
+    let text = out.to_str() ?? bp.never("utf-8 output")
     assert std.text.count(text, "a=d,d=I,") == 3
     // and so many bytes: one image as big as the budget leaves just itself
     let out2 = std.bytes.Bytes.new()
@@ -68,11 +68,11 @@ test "the images on the terminal stay under the budget and room is made before a
             Want { png: .Some(list_png()), ..want(Slot.List, k) },
         ], mut out)
         assert s.bytes() <= draw.cut.BUDGET
-        let text = out.to_str() ?? bp.todo("utf-8 output")
+        let text = out.to_str() ?? bp.never("utf-8 output")
         // past the second, what's kept is deleted before the list is sent, not after
         if k > 2 {
-            let deleted = text.find("a=d,d=I,") ?? bp.todo("a delete")
-            let list_sent = text.rfind("a=t,") ?? bp.todo("an upload")
+            let deleted = text.find("a=d,d=I,") ?? bp.never("a delete")
+            let list_sent = text.rfind("a=t,") ?? bp.never("an upload")
             assert deleted < list_sent
         }
     }
@@ -131,7 +131,7 @@ test "an image in pieces is sent and placed as its pieces" {
     let s = Screen.new(1)
     let out = std.bytes.Bytes.new()
     s.show([Want { slot: Slot.List, key: 1, png: .Some(strips()), places: [at(1, 0, 0, 15)] }], mut out)
-    let text = out.to_str() ?? bp.todo("utf-8 output")
+    let text = out.to_str() ?? bp.never("utf-8 output")
     assert std.text.count(text, "a=t,f=100") == 3
     // its 15 rows: 5 from the first strip, 5 from the second, 5 from the third
     for id in [1u32, 2, 3] {
@@ -140,7 +140,7 @@ test "an image in pieces is sent and placed as its pieces" {
     // scrolled by half a cell: the cells straddling a strip's edge are in the one above
     let out2 = std.bytes.Bytes.new()
     s.show([Want { slot: Slot.List, key: 1, png: .None, places: [at(1, 0, 10, 14)] }], mut out2)
-    let text2 = out2.to_str() ?? bp.todo("utf-8 output")
+    let text2 = out2.to_str() ?? bp.never("utf-8 output")
     assert text2.contains("a=p,i=1,p=1,x=0,y=10,w=100,h=100,c=10,r=5,")
     assert text2.contains("a=p,i=2,p=1,x=0,y=10,w=100,h=100,c=10,r=5,")
     assert text2.contains("a=p,i=3,p=1,x=0,y=10,w=100,h=80,c=10,r=4,")
@@ -148,10 +148,10 @@ test "an image in pieces is sent and placed as its pieces" {
     // fewer rows: the third strip's placement is taken off; hiding takes off every piece
     let out3 = std.bytes.Bytes.new()
     s.show([Want { slot: Slot.List, key: 1, png: .None, places: [at(1, 0, 0, 8)] }], mut out3)
-    let text3 = out3.to_str() ?? bp.todo("utf-8 output")
+    let text3 = out3.to_str() ?? bp.never("utf-8 output")
     assert text3.contains("a=d,d=i,i=3,p=1,")
     let out4 = std.bytes.Bytes.new()
     s.clear(mut out4)
-    let text4 = out4.to_str() ?? bp.todo("utf-8 output")
+    let text4 = out4.to_str() ?? bp.never("utf-8 output")
     assert std.text.count(text4, "a=d,d=I,") == 3
 }

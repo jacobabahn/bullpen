@@ -99,7 +99,7 @@ priv fn run(argv: Vec<str>, exe: Option<str>) -> i32 needs { bp.Threads } {
         // Let a command that's still running finish: it writes to the board as it goes.
         while !a.running.is_empty() {
             a.msg = board.app.info("Waiting for ${a.running[0].0} to finish…")
-            t.fit()
+            let _ = t.fit()
             board.ui.draw(mut t.term.frame, mut a)
             t.term.present(mut t.out)
             let _ = t.flush()
@@ -123,7 +123,9 @@ pub fn quit(mut t: board.tty.Tty, mut picture: board.image.Picture) needs { bp.S
 }
 
 /// Run the rebuilt program in this one's place. Returns only if it couldn't: why.
-pub fn become(mut t: board.tty.Tty, mut picture: board.image.Picture, path: str, args: Vec<str>) -> str needs { bp.Sys } {
+pub fn become(mut t: board.tty.Tty, mut picture: board.image.Picture, path: str, args: Vec<str>) -> str
+    needs { bp.Sys }
+{
     picture.clear(mut t.out)
     t.close()
     let argv: Vec<str> = [path.clone()]
@@ -150,8 +152,8 @@ priv fn show(
 ) -> Option<bool> needs { bp.Sys } {
     a.settle()
     a.peek()
+    if t.fit() { picture.resized() }
     a.image = picture.drawing(a)
-    t.fit()
     board.ui.draw(mut t.term.frame, mut a)
     t.term.present(mut t.out)
     let again = picture.show(mut a, gate, mut t.out)
@@ -160,14 +162,11 @@ priv fn show(
 
 /// One message: the image look's own (the terminal's answers), else the board's.
 priv fn handle(
-    mut a: board.app.App, mut picture: board.image.Picture, gate: board.image.term.Gate, mut t: board.tty.Tty, m: board.app.Msg,
+    mut a: board.app.App, mut picture: board.image.Picture, gate: board.image.term.Gate, mut t: board.tty.Tty,
+    m: board.app.Msg,
 ) -> bool needs { bp.Sys } {
     match m {
         .Parked | .Ready(_) => pictured(mut picture, gate, mut t, m),
-        .Redraw => {
-            picture.resized()
-            return a.handle(m)
-        }
         .Answered(said) => {
             picture.answered(said)
             // what was typed while the board read the answers

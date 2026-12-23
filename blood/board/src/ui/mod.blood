@@ -1,7 +1,8 @@
 /// Drawing the board. It sits in a narrow pane, so every line is cut to fit.
 ///
 /// `draw` picks what the mode shows, sizes the board once (`Sizes`), then draws the
-/// list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a full-screen view (`overlay`, a prompt's `answer`) or the
+/// list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a
+/// full-screen view (`overlay`, a prompt's `answer`) or the
 /// `?` list (`help`). With the image look the top line, the list's rows and the bottom
 /// rows (unless something's typed or asked there) are left blank and handed to image/
 /// as values, which draws them over that space.
@@ -86,7 +87,9 @@ pub fn put_span(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, x
 /// minimized panes' capsules over the bottom right of the window, so the board's
 /// last lines would sit under them. A board too short for its other lines and
 /// `need` more drops the gap first.
-priv fn bottom_gap(a: board.app.App, h: u64, need: u64) -> u64 { if h >= need + a.cfg.bottom_gap { a.cfg.bottom_gap } else { 0 } }
+priv fn bottom_gap(a: board.app.App, h: u64, need: u64) -> u64 {
+    if h >= need + a.cfg.bottom_gap { a.cfg.bottom_gap } else { 0 }
+}
 
 /// A board with fewer rows than this is short: the list gets the rows of space.
 priv const SHORT: u64 = 12

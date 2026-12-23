@@ -1,8 +1,6 @@
 /// A line cut to a rectangle (tiny-skia's line_clipper.rs).
 namespace draw.skia.line_clipper
 
-pub const MAX_POINTS: u64 = 4
-
 const SCALAR_NEARLY_ZERO: f32 = 1.0 / 4096.0
 
 @inline

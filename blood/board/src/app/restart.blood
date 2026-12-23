@@ -111,7 +111,9 @@ pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
             "--reloaded" => out.reloaded = v == "on"
             "--look" => out.look = .Some(if v == "image" { .Image } else { .Text })
             "--render" => out.render = .Some(v)
-            "--cols" => out.cols = .Some(number(v, 18_446_744_073_709_551_615) ?? { fail bp.said("--cols needs a number, not $v") })
+            "--cols" => out.cols = .Some(
+                number(v, 18_446_744_073_709_551_615) ?? { fail bp.said("--cols needs a number, not $v") }
+            )
             "--theme" => {
                 out.theme = .Some(draw.theme.Theme.named(v) ?? { fail bp.said("--theme is light or dark, not $v") })
             }

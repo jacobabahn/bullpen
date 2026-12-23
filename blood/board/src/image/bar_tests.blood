@@ -53,8 +53,8 @@ priv fn drawn(tallies: [board.ui.list.Tally], cols: u64) -> (draw.skia.Pixmap, b
         board.model.TextSize.Medium,
         draw.theme.Theme.dark(),
     )
-    let fonts = draw.font.Fonts.load(.None) ?? bp.todo("the fonts")
-    let pm0 = draw.skia.Pixmap.new(c.grid.width(), 3 * 34) ?? bp.todo("the pixmap")
+    let fonts = draw.font.Fonts.load(.None) ?? bp.never("the fonts")
+    let pm0 = draw.skia.Pixmap.new(c.grid.width(), 3 * 34) ?? bp.never("the pixmap")
     let d = board.image.render.Draw.new(move pm0, mut fonts, c, 0.0)
     draw_bar(mut d, c, tallies, 3.0 * 34.0)
     let pm = d.done(mut fonts)
@@ -87,7 +87,7 @@ priv fn end(pm: draw.skia.Pixmap, line: u32) -> u32 {
     }
     match most {
         .Some(m) => m,
-        .None => bp.todo("ink under the bar"),
+        .None => bp.never("ink under the bar"),
     }
 }
 
@@ -121,8 +121,8 @@ test "the counts under the bar are the groups that fit then how many tasks the r
         assert p[0] == t.yellow.r && p[1] == t.yellow.g && p[2] == t.yellow.b
         // the groups that fit, then "+N" for the rest's tasks
         let (pm, c2) = drawn(fixture(), 35)
-        let fonts = draw.font.Fonts.load(.None) ?? bp.todo("the fonts")
-        let scratch = draw.skia.Pixmap.new(1, 1) ?? bp.todo("the pixmap")
+        let fonts = draw.font.Fonts.load(.None) ?? bp.never("the fonts")
+        let scratch = draw.skia.Pixmap.new(1, 1) ?? bp.never("the pixmap")
         let d = board.image.render.Draw.new(move scratch, mut fonts, c2, 0.0)
         let all = fixture()
         let (shown, more) = fitting(d, all, c2.right() - c2.left(), c2.m.label)

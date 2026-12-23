@@ -8,7 +8,9 @@ namespace board.ui.later
 priv const ITEM_LINES: u64 = 2
 
 /// The Later group's rows: its line, or expanded an item each; `after_rows`: with a gap first.
-pub fn later_rows(a: board.app.App, items: [board.model.Item], after_rows: bool, detail_w: u64, selection: bool) -> Vec<board.ui.rows.Row> {
+pub fn later_rows(
+    a: board.app.App, items: [board.model.Item], after_rows: bool, detail_w: u64, selection: bool
+) -> Vec<board.ui.rows.Row> {
     if items.is_empty() { return [] }
     let rows: Vec<board.ui.rows.Row> = []
     if after_rows && a.cfg.layout is .Grouped { rows.push(.Gap) }
@@ -35,7 +37,9 @@ pub fn later_rows(a: board.app.App, items: [board.model.Item], after_rows: bool,
 
 /// The folded line: "Later" bold, then the count and what's next, dim; all amber
 /// when something there waits on you. The compact layout's is dim, as its headings are.
-pub fn draw_later_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, text: str, amber: bool, w: u64) {
+pub fn draw_later_line(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, text: str, amber: bool, w: u64
+) {
     let shown = board.model.fit(text, w.saturating_sub(4))
     let cut = shown.find(" ·") ?? shown.len()
     let amber_ink = board.screen.Style.new().ink(board.ui.AMBER)
@@ -46,14 +50,17 @@ pub fn draw_later_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y:
     } else {
         (board.ui.bold(), board.ui.dim())
     }
-    let spans: Vec<board.screen.Span> = [board.screen.span("${shown[..cut]}", head), board.screen.span("${shown[cut..]}", rest)]
+    let spans: Vec<board.screen.Span> = [
+        board.screen.span("${shown[..cut]}", head), board.screen.span("${shown[cut..]}", rest)
+    ]
     board.ui.put(mut buf, area, y, 1, board.screen.line(move spans))
 }
 
 /// An item's row: its mark (a spinner while it starts), its ID and title; the
 /// selected one's ID reversed on the tint, as a task's.
 pub fn draw_item(
-    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, i: board.ui.rows.ItemRow, idw: u64, w: u64,
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, a: board.app.App, i: board.ui.rows.ItemRow, idw: u64,
+    w: u64,
 ) {
     let mark = if i.job {
         board.screen.span(board.ui.spinner(a), board.ui.bold())

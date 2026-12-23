@@ -12,7 +12,9 @@ priv const TOP: f32 = 1.8
 priv const HEIGHT: f32 = 0.24
 
 /// The status bar and its counts, over the pixel row `bottom`.
-pub fn draw_bar(mut d: board.image.render.Draw, c: board.image.render.Canvas, tallies: [board.ui.list.Tally], bottom: f32) {
+pub fn draw_bar(
+    mut d: board.image.render.Draw, c: board.image.render.Canvas, tallies: [board.ui.list.Tally], bottom: f32
+) {
     let ch = c.grid.cell_h.to_f32()
     let (l, r) = (c.left(), c.right())
     let (top, h) = ((TOP * ch).round(), (HEIGHT * ch).round().max(2.0))

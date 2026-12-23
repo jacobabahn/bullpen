@@ -143,7 +143,9 @@ pub fn top_right(needs_n: u64, ready: u64, others: [RepoCount], room: u64) -> To
     if others.len() > 0 {
         let marks = others_said(others, false)
         for o in [others_said(others, true), marks.clone()] {
-            if mine_beside(needs_n, ready, 3 + width(o), true, room) is .Some(t) { return Top { others: o.clone(), ..t.clone() } }
+            if mine_beside(needs_n, ready, 3 + width(o), true, room) is .Some(t) {
+                return Top { others: o.clone(), ..t.clone() }
+            }
         }
         let left = room.saturating_sub(3 + gap(act_width(needs_n, ready, false)))
         if left >= 8 {

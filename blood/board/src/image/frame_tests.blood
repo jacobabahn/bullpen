@@ -10,7 +10,9 @@ priv fn has(px: [[u8; 4]], c: draw.theme.Rgb) -> bool { board.image.testing.has(
 priv fn inked(px: [[u8; 4]]) -> bool { board.image.testing.inked(px) }
 
 priv fn canvas(size: board.model.TextSize) -> board.image.render.Canvas {
-    board.image.render.Canvas.new(board.image.render.Grid { cols: 40, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark())
+    board.image.render.Canvas.new(
+        board.image.render.Grid { cols: 40, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark()
+    )
 }
 
 priv fn head_of(counts: [(str, str)]) -> board.ui.list.Head {
@@ -70,7 +72,9 @@ test "the bottom rows put each line on its row in its tone" {
 test "a key row too long for its width keeps the question mark" {
     provide { bp.Sys } {
         let many: Vec<(str, str)> = [("$i", "does something") for i in 0..12]
-        let c = board.image.render.Canvas.new(board.image.render.Grid { cols: 24, cell_w: 10, cell_h: 20 }, .Large, draw.theme.Theme.dark())
+        let c = board.image.render.Canvas.new(
+            board.image.render.Grid { cols: 24, cell_w: 10, cell_h: 20 }, .Large, draw.theme.Theme.dark()
+        )
         let fonts = draw.font.Fonts.builtin()
         let pm = foot(board.ui.bottom.Foot { lines: [(0, .Keys { keys: many })] }, 1, c, mut fonts)?
         assert inked(block(pm, 200, 224, 0, 20))
@@ -125,7 +129,9 @@ test "the headers counts are chips with a rule under the line" {
 priv fn ruled(pm: draw.skia.Pixmap, c: board.image.render.Canvas) -> bool {
     for y in 0..pm.h {
         let all = true
-        for p in block(pm, c.left().to_u32(), c.right().to_u32(), y, y + 1) { if p[3] != c.theme.rule()[3] { all = false } }
+        for p in block(pm, c.left().to_u32(), c.right().to_u32(), y, y + 1) {
+            if p[3] != c.theme.rule()[3] { all = false }
+        }
         if all { return true }
     }
     false
@@ -186,7 +192,9 @@ test "at 36 columns the keys and question mark dont overlap and the question mar
         ]
         let sizes: Vec<board.model.TextSize> = [.Small, .Medium, .Large]
         for size in sizes {
-            let c = board.image.render.Canvas.new(board.image.render.Grid { cols: 35, cell_w: 16, cell_h: 34 }, size, draw.theme.Theme.dark())
+            let c = board.image.render.Canvas.new(
+                board.image.render.Grid { cols: 35, cell_w: 16, cell_h: 34 }, size, draw.theme.Theme.dark()
+            )
             let room = c.right() - 16.0
             for n in 0..keys.len() + 1 {
                 let some: Vec<(str, str)> = [keys[i].clone() for i in 0..n]
@@ -208,7 +216,9 @@ test "the rule over the bottom rows stays put when a message comes" {
         let (c, t) = (canvas(.Medium), draw.theme.Theme.dark())
         let fonts = draw.font.Fonts.builtin()
         let quiet = foot(keys_on(2), 3, c, mut fonts)?
-        let f = board.ui.bottom.Foot { lines: [(1, .Msg { text: "Accepted BP-1.", tone: .Green }), (2, .Keys { keys: accept() })] }
+        let f = board.ui.bottom.Foot {
+            lines: [(1, .Msg { text: "Accepted BP-1.", tone: .Green }), (2, .Keys { keys: accept() })]
+        }
         let said = foot(f, 3, c, mut fonts)?
         let (a, b) = (rows_with(quiet, t.rule()), rows_with(said, t.rule()))
         // above the message's row, there or not

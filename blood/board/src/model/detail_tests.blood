@@ -56,7 +56,9 @@ test "auto accept says when a task differs or waits" {
     provide { bp.Testing } {
         let on = board.model.testing.config("{\"auto_accept\": true}")
         let off = board.model.testing.config("{\"auto_accept\": false}")
-        let t = task("BP-1", "ready").with(js(r#"{"pr": "https://github.com/me/repo/pull/4", "review": {"round": 1, "verdict": "approved"}}"#))
+        let t = task("BP-1", "ready").with(
+            js(r#"{"pr": "https://github.com/me/repo/pull/4", "review": {"round": 1, "verdict": "approved"}}"#)
+        )
         assert full(t, on) == "PR #4, approved by review."
         let held = t.clone().with(js(r#"{"auto_accept": false}"#))
         assert full(held, on) == "PR #4, approved by review. Kept for you: no auto-accept."
@@ -257,7 +259,9 @@ test "a working task says what its agent is doing" {
         assert doing_now(at_work(10, doing("working", "Reading", 11 * 60)), now()) == "" // before its status
         assert doing_now(at_work(60, doing("working", "Reading", 31 * 60)), now()) == ""
         let reading = at_work(10, doing("working", "Reading", 5))
-        assert doing_now(reading.clone().with(js("{\"stuck\": {\"who\": \"worker\", \"since\": \"${minutes_ago(25)}\"}}")), now()) == ""
+        assert doing_now(
+            reading.clone().with(js("{\"stuck\": {\"who\": \"worker\", \"since\": \"${minutes_ago(25)}\"}}")), now()
+        ) == ""
         assert doing_now(reading.with(js(r#"{"note": "Paused."}"#)), now()) == ""
     }
 }
@@ -271,10 +275,16 @@ test "the board reads the doing of the agent a task waits on" {
         std.sys.Fs.make_dir_all("${env.dir}/state/doing")?
         let review = r#"{"round": 1, "block": "block:rev"}"#
         for t in [("BP-1", "working"), ("BP-2", "review"), ("BP-3", "ready")] {
-            let had = "{\"id\": \"${t.0}\", \"status\": \"${t.1}\", \"block\": \"block:w${t.0[3..]}\", \"review\": $review}"
+            let had = std.text.join([
+                "{\"id\": \"${t.0}\", \"status\": \"${t.1}\", \"block\": \"block:w${t.0[3..]}\", \"review\": ",
+                "$review}",
+            ], "")
             std.sys.write_text("$dir/tasks/${t.0}.json", had)?
         }
-        for s in [("block_w1", "Worker one"), ("block_w2", "Worker two"), ("block_rev", "Reviewing"), ("block_w3", "Worker three")] {
+        for s in [
+            ("block_w1", "Worker one"), ("block_w2", "Worker two"), ("block_rev", "Reviewing"),
+            ("block_w3", "Worker three")
+        ] {
             let had = "{\"state\": \"working\", \"text\": \"${s.1}\", \"at\": 1}"
             std.sys.write_text("${env.dir}/state/doing/${s.0}.json", had)?
         }
@@ -317,7 +327,8 @@ test "a limited task says when it resets" {
         let t = lim("working", "worker", "null")
         assert task_detail(t, cfg, at) == "Usage limit, reset time unknown. t tells it to continue."
         let t = lim("review", "reviewer", three)
-        assert task_detail(t, cfg, at) == "Reviewer stopped at the usage limit, resets 3:00 PM. Continues by itself then."
+        let want = "Reviewer stopped at the usage limit, resets 3:00 PM. Continues by itself then."
+        assert task_detail(t, cfg, at) == want
         let t = lim("review", "reviewer", "null")
         assert task_detail(t, cfg, at) == "Reviewer stopped at the usage limit, reset time unknown. ⏎ opens it."
         // a worker's limit says nothing about a task that has moved on

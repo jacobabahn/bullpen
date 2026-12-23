@@ -9,7 +9,9 @@ priv const SEL: u32 = FIRST + 3
 
 priv fn task(id: str, status: str, more: str) -> board.model.Task { board.model.testing.task_with(id, status, more) }
 
-priv fn asked(n: u64) -> board.image.testing.Look needs { bp.Sys } { board.image.testing.asked_of(board.image.testing.tasks(n)) }
+priv fn asked(n: u64) -> board.image.testing.Look needs { bp.Sys } {
+    board.image.testing.asked_of(board.image.testing.tasks(n))
+}
 
 test "the board asks the terminal once before drawing an image and draws text meanwhile" {
     provide { bp.Testing } {
@@ -26,7 +28,7 @@ test "the board is sent as images placed in their cells and its rows left blank"
         let out = l.frame()
         let s = board.ui.testing.screen(mut l.a, 40, 12)
         for row in s { assert row.is_empty() } // the top line, the rows and the keys are the images'
-        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let v = l.a.r#view.clone() ?? bp.never("a view")
         assert v.row0 == 0 && v.row == 3 && v.col == 0 && v.cols == 39 && v.rows_n == 6 && v.foot_n == 3
         // the header's three rows (the top line and the status bar) and the three under the
         // list, 39 columns of 10 pixels
@@ -67,7 +69,7 @@ test "a change sends only the images it changes and places each before the old o
         l.a.msg = board.app.failed("Couldn't accept BP-2.")
         let out = l.frame_in(40, 40)
         assert board.image.testing.sent(out).len() == 1
-        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let v = l.a.r#view.clone() ?? bp.never("a view")
         for p in board.image.testing.placed(out) { assert p.row == (v.row + v.rows_n + 1).to_u32() }
         assert !out.contains(draw.kitty.delete(HEAD)) && !out.contains(draw.kitty.delete(LIST))
     }
@@ -118,7 +120,7 @@ test "the list scrolls by its rows heights to keep the selection in view" {
         assert l.a.page < text.page
         l.sel("BP-20")
         let _ = l.frame()
-        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let v = l.a.r#view.clone() ?? bp.never("a view")
         let at: u64 = 0
         while !v.rows.rows[at].is_selected() { at += 1 }
         assert l.a.top > 0 && l.a.top <= at
@@ -160,7 +162,7 @@ priv fn height_at(size: str) -> u32 needs { bp.Sys } {
     l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_text_size\": \"$size\"}"))
     let _ = l.asked()
     let _ = l.frame()
-    let v = l.a.r#view.clone() ?? bp.todo("a view")
+    let v = l.a.r#view.clone() ?? bp.never("a view")
     let c = canvas(39, board.image.testing.cell(10, 20), l.a.cfg.text_size, l.p.theme)
     let laid = board.image.render.lay(v.rows, c, draw.font.Fonts.builtin())
     laid.tall(0, laid.heights.len())
@@ -399,7 +401,8 @@ test "answers that came late keep the colours they didnt say" {
         late.said.fg = .Some(draw.theme.Rgb { r: 7, g: 8, b: 9 })
         l.p.asking = .Some(false)
         l.p.answered(late)
-        assert l.p.theme.fg == draw.theme.Rgb { r: 7, g: 8, b: 9 } && l.p.theme.bg == draw.theme.Rgb { r: 4, g: 5, b: 6 }
+        assert l.p.theme.fg == draw.theme.Rgb { r: 7, g: 8, b: 9 }
+        assert l.p.theme.bg == draw.theme.Rgb { r: 4, g: 5, b: 6 }
         assert l.p.cell == .Some(board.image.testing.cell(10, 20))
     }
 }
@@ -435,7 +438,9 @@ test "a reload waits until the answers are read and a failed one leaves the imag
 test "a selected tasks sub agent changing sends its block not the list" {
     provide { bp.Testing } {
         let l = board.image.testing.look_of(board.image.testing.mixed())
-        l.a.tasks[2].agents = [board.model.testing.sub("Read the code", "Reading render.rs", board.mission.testing.ago(4))]
+        l.a.tasks[2].agents = [
+            board.model.testing.sub("Read the code", "Reading render.rs", board.mission.testing.ago(4))
+        ]
         l.sel("BP-3")
         let _ = l.asked()
         l.p.cell = .Some(board.image.testing.cell(16, 34))

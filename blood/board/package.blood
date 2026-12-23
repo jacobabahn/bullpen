@@ -3,7 +3,12 @@ Package {
     name: "board"
     src: "src"
     entry: "board.main"
-    ffi: Ffi {}
+    ffi: Ffi {
+        common: Link {
+            c_sources: ["guard.c"]
+            c_flags: ["-std=c23"]
+        }
+    }
     deps: [
         Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
         Dep { name: "draw", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }

@@ -77,6 +77,8 @@ test "a board with no tasks still shows the later line" {
         let a = app([], 0, .Grouped)
         a.later = [item("L1", "kept", false)]
         let s = screen(mut a, 50, 20)
-        assert s[2..6] == [" No tasks yet.", " Tell the coordinator what you want done.", "", " Later · 1 · next: Idea L1"]
+        assert s[2..6] == [
+            " No tasks yet.", " Tell the coordinator what you want done.", "", " Later · 1 · next: Idea L1"
+        ]
     }
 }

@@ -66,9 +66,10 @@ pub fn io_text(e: std.sys.IoError) -> str {
 /// The Fail for an io error: `catch { e => fail bp.io(e) }`.
 pub fn io(e: std.sys.IoError) -> Fail { .Said { msg: io_text(e) } }
 
-/// The body of a function whose signature is written and whose port isn't: it traps when
-/// called. Goes away with the last of them.
-pub fn todo<T: ?Discard>(what: str) -> T {
-    assert what.is_empty()
-    todo<T>("")
+/// The Rust's `unwrap` and `expect`, for what can't happen: `x ?? bp.never("a kept image")`. If it
+/// does, it traps. A trap has no words of ours: as a contract that never holds, it names the caller.
+pub fn never<T: ?Discard>(what: str) -> T
+    requires what.is_empty()
+{
+    never<T>("no $what")
 }

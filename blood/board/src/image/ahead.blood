@@ -27,14 +27,18 @@ pub fn Picture.plan_ahead(mut p: Picture, v: Option<View>) {
 /// While the board waits for a key: draw what one key would want next (j's first)
 /// and send it, unplaced. True while there's more to draw; the board looks for a key
 /// between each. `area` is the board's, in cells.
-pub fn Picture.ahead(mut p: Picture, mut a: board.app.App, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
+pub fn Picture.ahead(mut p: Picture, mut a: board.app.App, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool
+    needs { bp.Sys }
+{
     let key = p.next_ahead(a) ?? { return false }
     let v: Option<View> = if key == FAR { .None } else { moved(mut a, key, area) }
     p.draw_ahead(key, v, a.style(), mut out)
 }
 
 /// `ahead`, for mission control.
-pub fn Picture.ahead_mission(mut p: Picture, mut m: board.mission.Mission, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool
+pub fn Picture.ahead_mission(
+    mut p: Picture, mut m: board.mission.Mission, area: board.screen.Rect, mut out: std.bytes.Bytes
+) -> bool
     needs { bp.Sys }
 {
     let key = p.next_ahead(m) ?? { return false }
@@ -55,7 +59,9 @@ priv fn Picture.next_ahead<H: Host>(mut p: Picture, h: H) -> Option<u32> {
 }
 
 /// Draw ahead for one key, whose view is `v`. A key that comes anyway draws what this couldn't.
-priv fn Picture.draw_ahead(mut p: Picture, key: u32, v: Option<View>, t: Type, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
+priv fn Picture.draw_ahead(mut p: Picture, key: u32, v: Option<View>, t: Type, mut out: std.bytes.Bytes) -> bool
+    needs { bp.Sys }
+{
     if key == FAR {
         let _ = try p.far(t)
     } else if v is .Some(next) {

@@ -5,7 +5,10 @@ namespace board.ui.list
 
 /// The header, the list and its scroll marks. Keeps the selected task in view, and
 /// sets `a.top` and `a.page`; with the image look, hands them to image/ instead.
-pub fn draw_list(mut buf: board.screen.Buffer, area: board.screen.Rect, mut a: board.app.App, s: board.ui.Sizes, now: bp.timeutil.Stamp)
+pub fn draw_list(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, mut a: board.app.App, s: board.ui.Sizes,
+    now: bp.timeutil.Stamp
+)
     needs { bp.Sys }
 {
     let w = s.w
@@ -238,10 +241,14 @@ pub fn head(a: board.app.App, groups: [board.model.Group], w: u64) -> Head {
     let (needs_n, ready) = board.model.acts(a.tasks, groups)
     let named = board.model.width(name) + 3
     let auto = left(a, hidden, true)
-    let right = board.model.top_right(needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto)))
+    let right = board.model.top_right(
+        needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto))
+    )
     if !right.whole && !hidden.is_empty() {
         auto = left(a, hidden, false)
-        right = board.model.top_right(needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto)))
+        right = board.model.top_right(
+            needs_n, ready, a.others.counts, w.saturating_sub(named + board.model.width(auto))
+        )
     }
     let others_amber = false
     for c in a.others.counts { if c.needs > 0 { others_amber = true } }
@@ -348,7 +355,9 @@ pub fn draw_panel(
     for j in 0..lines.len() { board.ui.put(mut buf, area, yb + 2 + j, 1, lines[j]) }
 }
 
-priv fn panel_agents(t: board.model.Task, room: u64, w: u64, now: bp.timeutil.Stamp) -> Vec<board.screen.Line> needs { bp.Sys } {
+priv fn panel_agents(t: board.model.Task, room: u64, w: u64, now: bp.timeutil.Stamp) -> Vec<board.screen.Line>
+    needs { bp.Sys }
+{
     if t.status != "working" || room == 0 { return [] }
     let shown = if t.agents.len() > room { room - 1 } else { t.agents.len() }
     let out: Vec<board.screen.Line> = []
@@ -410,11 +419,15 @@ priv fn title_line(t: board.ui.rows.TaskRow, w: u64, idw: u64, narrow: bool) -> 
     }
     // the ID's padding goes with the title, so only the ID itself is reversed
     let id_pad = " ".repeat(idw.saturating_sub(board.model.width(t.id)))
-    let spans: Vec<board.screen.Span> = [board.screen.span(t.id, id_style), board.screen.span("$id_pad$middle", title_style)]
+    let spans: Vec<board.screen.Span> = [
+        board.screen.span(t.id, id_style), board.screen.span("$id_pad$middle", title_style)
+    ]
     if t.risk is .Some(level) {
         let style = board.ui.risk_style(level)
         spans.push(board.screen.span(level, if t.selected { style.on(board.ui.TINT) } else { style }))
-        if !age.is_empty() { spans.push(board.screen.span("  ", if t.selected { tint } else { board.screen.Style.new() })) }
+        if !age.is_empty() {
+            spans.push(board.screen.span("  ", if t.selected { tint } else { board.screen.Style.new() }))
+        }
     }
     spans.push(board.screen.span(right_in(age, slot), aged))
     board.screen.line(move spans)
@@ -435,6 +448,8 @@ priv fn agent_line(g: board.ui.rows.AgentRow, w: u64) -> board.screen.Line {
     let words = if g.doing.is_empty() { g.role.clone() } else { "${g.role} · ${g.doing}" }
     let text = board.model.pad(board.model.fit("↳ $words", room), room)
     let quiet = if g.selected { board.screen.Style.new().on(board.ui.TINT) } else { board.ui.dim() }
-    let spans: Vec<board.screen.Span> = [board.screen.span(text, quiet), board.screen.span(right_in(g.age, w - room), quiet)]
+    let spans: Vec<board.screen.Span> = [
+        board.screen.span(text, quiet), board.screen.span(right_in(g.age, w - room), quiet)
+    ]
     board.screen.line(move spans)
 }

@@ -48,7 +48,6 @@ pub fn Point64.axis_coord(p: Point64, axis: SearchAxis) -> f64 {
 pub trait Scalar64 {
     fn bound(x: Self, min: Self, max: Self) -> Self;
     fn between(x: Self, a: f64, b: f64) -> bool;
-    fn precisely_zero(x: Self) -> bool;
     fn approximately_zero_or_more(x: Self) -> bool;
     fn approximately_one_or_less(x: Self) -> bool;
     fn approximately_zero(x: Self) -> bool;
@@ -68,10 +67,6 @@ impl Scalar64 for f64 {
 
     fn between(x: Self, a: f64, b: f64) -> bool {
         (a - x) * (b - x) <= 0.0
-    }
-
-    fn precisely_zero(x: Self) -> bool {
-        x.abs() < DBL_EPSILON_ERR
     }
 
     fn approximately_zero_or_more(x: Self) -> bool {

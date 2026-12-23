@@ -172,14 +172,6 @@ pub fn Buffer.row(b: Buffer, y: u16) -> str {
     out.to_str() ?? ""
 }
 
-/// Another symbol in the cell, its style kept.
-pub fn Buffer.set_symbol(mut b: Buffer, x: u16, y: u16, symbol: str) {
-    let i = b.at(x, y)
-    let sym = b.keep(symbol)
-    b.cells[i].sym = sym
-    b.cells[i].wide = columns(symbol).to_u8()
-}
-
 priv fn Buffer.keep(mut b: Buffer, symbol: str) -> u32 {
     if symbol.is_empty() { return 32 }
     let d = std.text.decode_char(symbol, 0)

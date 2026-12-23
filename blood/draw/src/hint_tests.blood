@@ -5,7 +5,7 @@ priv fn code_px(cw: f32) -> f32 { cw / 0.6 }
 
 /// Text drawn white from (x, 40) on a clear image 400 wide; its alpha.
 priv fn drawn(mut f: draw.font.Fonts, text: str, weight: draw.font.Weight, px: f32, x: f32) -> Vec<u8> {
-    let pm = draw.skia.Pixmap.new(400, 80) ?? bp.todo("a pixmap")
+    let pm = draw.skia.Pixmap.new(400, 80) ?? bp.never("a pixmap")
     let _ = f.draw(mut pm, text, weight, px, x, 40.0, [255, 255, 255, 255])
     [pm.data[i * 4 + 3] for i in 0u64..400 * 80]
 }
@@ -82,7 +82,7 @@ priv fn furthest(face: draw.ttf.Face, px: f32) -> f32 {
     let scale = px / upem
     let most: f32 = 0.0
     for c in 0x21u32..0x7f {
-        let o = Outline.of(face, face.glyph_index(c) ?? 0) ?? bp.todo("an outline")
+        let o = Outline.of(face, face.glyph_index(c) ?? 0) ?? bp.never("an outline")
         for dx in [0.0f32, 0.25, 0.5, 0.75] {
             let g = o.fitted(scale, upem, dx, blues(face))
             for ps in o.contours() {
@@ -102,7 +102,9 @@ test "no point of a letter moves a pixel and a half" {
     provide { bp.Sys } {
         for f in [draw.fonts.File.Mono, draw.fonts.File.Regular, draw.fonts.File.Semibold] {
             let face = draw.ttf.Face.parse(draw.fonts.bytes(f), 0)?
-            let sizes: [f32; 3] = if f == .Mono { [code_px(8.0), code_px(16.0), code_px(19.0)] } else { [13.6, 27.2, 29.6] }
+            let sizes: [f32; 3] = if f == .Mono { [code_px(8.0), code_px(16.0), code_px(19.0)] } else {
+                [13.6, 27.2, 29.6]
+            }
             for px in sizes { assert furthest(face, px) < 1.5 }
         }
     }
@@ -165,7 +167,9 @@ test "the code font's bold has its stems solid too" {
 
 test "heavier moves each edge out by half" {
     // a clockwise square (TrueType's way round), 100 across, made 20 heavier
-    let cmds: Vec<Cmd> = [.Move(p(0.0, 0.0)), .Line(p(0.0, 100.0)), .Line(p(100.0, 100.0)), .Line(p(100.0, 0.0)), .Close]
+    let cmds: Vec<Cmd> = [
+        .Move(p(0.0, 0.0)), .Line(p(0.0, 100.0)), .Line(p(100.0, 100.0)), .Line(p(100.0, 0.0)), .Close
+    ]
     let ps = Outline { cmds }.heavier(20.0).points()
     assert ps.len() == 1
     assert ps[0] == [p(-10.0, -10.0), p(-10.0, 110.0), p(110.0, 110.0), p(110.0, -10.0)]

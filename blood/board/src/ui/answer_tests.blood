@@ -123,7 +123,10 @@ test "a short pane drops the screen first and keeps the card" {
             "",
         ]
         let s = screen(mut a, 44, 8)
-        assert s[3..7] == [" 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…", " live · ⏎ opens its pane · esc returns"]
+        assert s[3..7] == [
+            " 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…",
+            " live · ⏎ opens its pane · esc returns"
+        ]
     }
 }
 
@@ -133,7 +136,10 @@ test "a question not on its screen shows the screen then the question" {
         let s = screen(mut a, 44, 14)
         assert s[0] == " ● BP-1 needs your answer"
         assert s[3..5] == [" line 1", " line 2"]
-        assert s[8..12] == [" Go on?", " 1  Yes", " 2  Yes, and don't ask again for cargo tes…", " 3  No, and tell Claude what to do differe…"]
+        assert s[8..12] == [
+            " Go on?", " 1  Yes", " 2  Yes, and don't ask again for cargo tes…",
+            " 3  No, and tell Claude what to do differe…"
+        ]
     }
 }
 

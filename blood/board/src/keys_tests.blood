@@ -21,7 +21,9 @@ test "an esc is a key when nothing waits behind it" {
 }
 
 test "arrows, pages, modifiers and what isn't pressed" {
-    assert read("\x1b[A\x1bOB\x1b[5~\x1b[6~") == [.Key(key(.Up)), .Key(key(.Down)), .Key(key(.PageUp)), .Key(key(.PageDown))]
+    assert read("\x1b[A\x1bOB\x1b[5~\x1b[6~") == [
+        .Key(key(.Up)), .Key(key(.Down)), .Key(key(.PageUp)), .Key(key(.PageDown))
+    ]
     assert read("\x1b[1;5D\x1b[3;3~") == [.Key(with(.Left, CONTROL)), .Key(with(.Delete, ALT))]
     assert read("\x1b[1;1:3A").is_empty()
     assert read("\x1b[Z\x1b[15~") == [.Key(with(.BackTab, SHIFT)), .Key(key(.F { n: 5 }))]

@@ -38,7 +38,9 @@ priv const TITLE_LINE: f32 = 1.32
 
 /// How many cells high the page is, at most `most`. Measured once for a page and a
 /// canvas (kept in `measured` for the last few), since every frame asks.
-pub fn rows(p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Fonts, mut measured: Map<u64, f32>, most: u16) -> u16 {
+pub fn rows(
+    p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Fonts, mut measured: Map<u64, f32>, most: u16
+) -> u16 {
     let key = std.Hash.hash((std.Hash.hash(p), std.Hash.hash(c.grid), std.Hash.hash(c.theme), c.m.title.to_bits()))
     let known: Option<f32> = if (try measured.get(key)) is .Ok(h) { .Some(h) } else { .None }
     let h = known ?? {
@@ -60,9 +62,13 @@ priv fn measure(p: Page, c: board.image.render.Canvas, mut fonts: draw.font.Font
 }
 
 /// The page drawn, `rows` cells high (what doesn't fit is left out).
-pub fn draw_page(p: Page, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+pub fn draw_page(
+    p: Page, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap fails { bp.Fail } {
     let (w, h) = (c.grid.width(), rows.to_u32() * c.grid.cell_h)
-    let pm = draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
+    let pm = draw.skia.Pixmap.new(
+        std.num.max(w, 1), std.num.max(h, 1)
+    ) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
     let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
     let _ = page(mut d, p, h.to_f32())
     d.done(mut fonts)
@@ -95,7 +101,9 @@ priv fn page(mut d: board.image.render.Draw, p: Page, bottom: f32) -> f32 {
     let mr = d.mark_r()
     d.mark(p.mark, l + mr, y + m.line / 2.0, 0.0)
     let color = theme.text()
-    if theme.status(p.status) is .Some(c) { color = draw.theme.solid(draw.theme.lit(draw.theme.Rgb { r: c[0], g: c[1], b: c[2] })) }
+    if theme.status(p.status) is .Some(c) {
+        color = draw.theme.solid(draw.theme.lit(draw.theme.Rgb { r: c[0], g: c[1], b: c[2] }))
+    }
     let x = l + 2.0 * mr + 0.6 * m.title
     let end = d.text_in(m.detail, p.words, .Bold, x, y, right - x, color)
     if !p.age.is_empty() { let _ = d.text_in(m.detail, "  ·  ${p.age}", .Regular, end, y, right - end, theme.dim()) }

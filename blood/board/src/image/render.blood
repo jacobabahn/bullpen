@@ -200,7 +200,9 @@ pub fn Cut.rows(first: u64, past: u64, h: u32) -> Cut { Cut { first, past, h } }
 
 /// Draw the rows `cut` says, one under the other, as `laid` lays them out, as an image
 /// the grid's columns wide and `cut.h` pixels high, with the scroll marks.
-pub fn render(rows: board.ui.rows.Rows, laid: Laid, cut: Cut, c: Canvas, mut fonts: draw.font.Fonts) -> Sheet fails { bp.Fail } {
+pub fn render(
+    rows: board.ui.rows.Rows, laid: Laid, cut: Cut, c: Canvas, mut fonts: draw.font.Fonts
+) -> Sheet fails { bp.Fail } {
     let n = rows.rows.len()
     let (first, past) = (std.num.min(cut.first, n), std.num.min(cut.past, n))
     let (width, height) = (std.num.max(c.grid.width(), 1), std.num.max(cut.h, 1))
@@ -388,7 +390,9 @@ pub fn Draw.text(mut d: Draw, s: str, weight: draw.font.Weight, x: f32, y: f32, 
 
 /// Text in type `px` on the baseline of the line being drawn (its type's), whose top
 /// is y: an ID or an age beside a title.
-pub fn Draw.text_in(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, max: f32, color: [u8; 4]) -> f32 {
+pub fn Draw.text_in(
+    mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, max: f32, color: [u8; 4]
+) -> f32 {
     let cut = d.fonts.fit(s, weight, px, max.max(0.0))
     let base = d.baseline(y) - d.shift
     d.fonts.draw(mut d.pm, cut, weight, px, x, base, color)
@@ -414,13 +418,17 @@ pub fn Draw.rounded_edge(mut d: Draw, x: f32, y: f32, w: f32, h: f32, r: f32, lw
 }
 
 /// Text in type `px` centred in a box `h` high whose top is y; returns where it ends.
-pub fn Draw.boxed(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, h: f32, color: [u8; 4]) -> f32 {
+pub fn Draw.boxed(
+    mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, y: f32, h: f32, color: [u8; 4]
+) -> f32 {
     let base = y + ((h + d.fonts.cap_height(px)) / 2.0).round() - d.shift
     d.fonts.draw(mut d.pm, s, weight, px, x, base, color)
 }
 
 /// Text in type `px` on the baseline `base`; returns where it ends.
-pub fn Draw.on_baseline(mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, base: f32, color: [u8; 4]) -> f32 {
+pub fn Draw.on_baseline(
+    mut d: Draw, px: f32, s: str, weight: draw.font.Weight, x: f32, base: f32, color: [u8; 4]
+) -> f32 {
     d.fonts.draw(mut d.pm, s, weight, px, x, base - d.shift, color)
 }
 

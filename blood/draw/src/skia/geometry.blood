@@ -8,14 +8,9 @@ pub const FLOAT_PI: f32 = 3.14159265
 
 /// f32 scalar helpers from tiny-skia-path's scalar.rs, with NormalizedF32 and friends as f32.
 pub fn half(x: f32) -> f32 { x * 0.5 }
-pub fn ave(a: f32, b: f32) -> f32 { (a + b) * 0.5 }
 pub fn sqr(x: f32) -> f32 { x * x }
 pub fn invert(x: f32) -> f32 { 1.0 / x }
 pub fn bound(x: f32, min: f32, max: f32) -> f32 { std.f32.max(std.f32.min(max, x), min) }
-pub fn is_nearly_equal(a: f32, b: f32) -> bool { (a - b).abs() <= SCALAR_NEARLY_ZERO }
-pub fn is_nearly_equal_within_tolerance(a: f32, b: f32, tolerance: f32) -> bool {
-    (a - b).abs() <= tolerance
-}
 pub fn is_nearly_zero(x: f32) -> bool { is_nearly_zero_within_tolerance(x, SCALAR_NEARLY_ZERO) }
 pub fn is_nearly_zero_within_tolerance(x: f32, tolerance: f32) -> bool { x.abs() <= tolerance }
 
@@ -553,23 +548,6 @@ pub fn Transform.pre_concat(t: Transform, other: Transform) -> Transform { conca
 pub fn Transform.post_concat(t: Transform, other: Transform) -> Transform { concat(other, t) }
 pub fn Transform.pre_scale(t: Transform, sx: f32, sy: f32) -> Transform {
     t.pre_concat(Transform.from_scale(sx, sy))
-}
-
-pub fn Transform.map_point(t: Transform, mut point: draw.skia.Point) {
-    if t.is_identity() {
-        return
-    } else if t.is_translate() {
-        point.x += t.tx
-        point.y += t.ty
-    } else if t.is_scale_translate() {
-        point.x = point.x * t.sx + t.tx
-        point.y = point.y * t.sy + t.ty
-    } else {
-        let x = point.x * t.sx + point.y * t.kx + t.tx
-        let y = point.x * t.ky + point.y * t.sy + t.ty
-        point.x = x
-        point.y = y
-    }
 }
 
 pub fn Transform.map_points(t: Transform, mut points: [draw.skia.Point]) {

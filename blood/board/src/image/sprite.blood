@@ -84,7 +84,9 @@ priv fn ceil_div(a: u32, b: u32) -> u32 {
 
 /// Draw a sprite: a mark's frames one under the other, each a tile `cols` cells wide; or
 /// the two scroll marks, a cell each.
-pub fn draw_sprite(s: Sprite, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+pub fn draw_sprite(
+    s: Sprite, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap fails { bp.Fail } {
     let (cw, ch) = (c.grid.cell_w, c.grid.cell_h)
     match s {
         .Mark(mark) => {

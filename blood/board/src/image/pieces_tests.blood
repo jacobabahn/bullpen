@@ -10,7 +10,9 @@ priv const LONG: str = "A title long enough that the selected task's wraps to a 
 priv const SIZES: [board.model.TextSize; 3] = [.Small, .Medium, .Large]
 
 priv fn canvas(size: board.model.TextSize) -> board.image.render.Canvas {
-    board.image.render.Canvas.new(board.image.render.Grid { cols: 39, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark())
+    board.image.render.Canvas.new(
+        board.image.render.Grid { cols: 39, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark()
+    )
 }
 
 priv fn more(text: str) -> bp.json.Value { board.model.testing.json(text) }
@@ -39,14 +41,14 @@ priv fn view_of(mut a: board.app.App, sel: str) -> board.image.View needs { bp.S
     a.sel = .Some("$sel")
     a.image = true
     let _ = board.ui.testing.screen(mut a, W, H)
-    a.r#view.clone() ?? bp.todo("a view")
+    a.r#view.clone() ?? bp.never("a view")
 }
 
 priv fn bares(rows: board.ui.rows.Rows, b: Bare) -> Vec<bool> { [b.is(r) for r in rows.rows] }
 
 priv fn part(pm: draw.skia.Pixmap, y: u32, w: u32, h: u32) -> draw.skia.Pixmap {
-    let r = draw.skia.IntRect.from_xywh(0, y.to_i32(), w, h) ?? bp.todo("a rectangle")
-    pm.clone_rect(r) ?? bp.todo("a part of the image")
+    let r = draw.skia.IntRect.from_xywh(0, y.to_i32(), w, h) ?? bp.never("a rectangle")
+    pm.clone_rect(r) ?? bp.never("a part of the image")
 }
 
 /// The list as the terminal shows it: the base image's crops, the selected block's
@@ -56,23 +58,27 @@ priv fn put_together(v: board.image.View, p: Plan, c: board.image.render.Canvas,
     let fonts = draw.font.Fonts.builtin()
     let ch = c.grid.cell_h
     let b = Bare { motion }
-    let pm = draw.skia.Pixmap.new(c.grid.width(), v.rows_n.to_u32() * ch) ?? bp.todo("an image")
+    let pm = draw.skia.Pixmap.new(c.grid.width(), v.rows_n.to_u32() * ch) ?? bp.never("an image")
     let rows = if p.whole { v.rows.clone() } else { v.base.clone() }
-    let cut = board.image.render.Cut { first: p.first, past: p.past, at: p.win_at, y: p.win_y, h: p.win_h, bare: bares(rows, b) }
+    let cut = board.image.render.Cut {
+        first: p.first, past: p.past, at: p.win_at, y: p.win_y, h: p.win_h, bare: bares(rows, b)
+    }
     let base = board.image.render.render(rows, p.laid, cut, c, mut fonts)?.pixmap
     for k in p.crops { pm.draw_pixmap(0, (k.at.to_u32() * ch).to_i32(), part(base, k.from, base.w, k.n.to_u32() * ch)) }
     for cells in [p.sel, p.tail, p.cap] {
         if cells is .Some(k) {
             let y = k.at.to_u32() * ch
-            let cut = board.image.render.Cut { first: p.top, past: p.end, at: p.at(), y, h: k.n.to_u32() * ch, bare: bares(v.rows, b) }
+            let cut = board.image.render.Cut {
+                first: p.top, past: p.end, at: p.at(), y, h: k.n.to_u32() * ch, bare: bares(v.rows, b)
+            }
             pm.draw_pixmap(0, y.to_i32(), board.image.render.render(v.rows, p.laid, cut, c, mut fonts)?.pixmap)
         }
     }
     for i in p.top..p.end {
         if !b.is(v.rows.rows[i]) { continue }
-        let mark = sprite_mark(v.rows.rows[i]) ?? bp.todo("a mark")
+        let mark = sprite_mark(v.rows.rows[i]) ?? bp.never("a mark")
         let strip = board.image.sprite.draw_sprite(.Mark(mark), c, mut fonts)?
-        let at = board.image.sprite.at(c, mark_y(p, i, c), 0, v.rows_n) ?? bp.todo("a place")
+        let at = board.image.sprite.at(c, mark_y(p, i, c), 0, v.rows_n) ?? bp.never("a place")
         let w = board.image.sprite.cols(c).to_u32() * c.grid.cell_w
         pm.draw_pixmap(0, (at.row.to_u32() * ch).to_i32(), part(strip, at.crop_y, w, at.crop_h))
     }
@@ -80,7 +86,9 @@ priv fn put_together(v: board.image.View, p: Plan, c: board.image.render.Canvas,
 }
 
 /// The list drawn whole, as one image: what the pieces must come to.
-priv fn whole(v: board.image.View, p: Plan, c: board.image.render.Canvas) -> draw.skia.Pixmap needs { bp.Sys } fails { bp.Fail } {
+priv fn whole(v: board.image.View, p: Plan, c: board.image.render.Canvas) -> draw.skia.Pixmap
+    needs { bp.Sys } fails { bp.Fail }
+{
     let fonts = draw.font.Fonts.builtin()
     let cut = board.image.render.Cut { first: p.top, past: p.end, at: p.at(), h: v.rows_n.to_u32() * c.grid.cell_h }
     board.image.render.render(v.rows, p.laid, cut, c, mut fonts)?.pixmap
@@ -120,7 +128,9 @@ test "the pieces are the whole list in a window scrolled within and past" {
         let a = board_with()
         let prev: Option<Window> = .None
         let (moved, kept) = (false, false)
-        for sel in ["BP-1", "BP-4", "BP-2", "BP-6", "BP-5", "BP-3", "BP-7", "BP-8", "BP-9", "BP-7", "BP-5", "BP-4", "BP-1"] {
+        for sel in [
+            "BP-1", "BP-4", "BP-2", "BP-6", "BP-5", "BP-3", "BP-7", "BP-8", "BP-9", "BP-7", "BP-5", "BP-4", "BP-1"
+        ] {
             let v = view_of(mut a, sel)
             let p = plan(v, c, fonts, prev)
             a.top = p.top
@@ -173,7 +183,7 @@ test "moving the selection keeps the base image and moves its crops" {
         assert a.crops != b.crops
         assert a.sel != b.sel
         // the block's image is a few cells; the crops and it cover the list's cells once each
-        let sel = b.sel ?? bp.todo("a selected block")
+        let sel = b.sel ?? bp.never("a selected block")
         assert sel.n < v.rows_n / 2 + 4
         let covered: Vec<u64> = [0 for _ in 0..v.rows_n.to_u64()]
         let pieces: Vec<Cells> = [Cells { at: k.at, n: k.n } for k in b.crops]
@@ -200,9 +210,9 @@ test "moving the selection moves no row" {
                 assert a.laid == b.laid
                 if a.top == b.top { assert a.end == b.end && a.ys == b.ys }
                 // the block's image is over the cells its rows are in, and no more
-                let (s0, s1) = block(v.rows, v.base) ?? bp.todo("a selected block")
+                let (s0, s1) = block(v.rows, v.base) ?? bp.never("a selected block")
                 let ch = c.grid.cell_h
-                let k = b.sel ?? bp.todo("a selected block")
+                let k = b.sel ?? bp.never("a selected block")
                 assert k.at.to_u32() == b.y(s0) / ch
                 assert (k.at + k.n).to_u32() == (b.y(s0) + b.laid.tall(s0, s1) + ch - 1) / ch
             }

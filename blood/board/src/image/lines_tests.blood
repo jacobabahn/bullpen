@@ -41,7 +41,9 @@ priv struct Apart { x0: u32, x1: u32, y0: u32, y1: u32, n: u64 }
 priv fn apart(a: Sheet, b: Sheet) -> Option<Apart> {
     assert a.pixmap.w == b.pixmap.w && a.pixmap.h == b.pixmap.h
     let d = Apart { x0: a.pixmap.w, x1: 0, y0: a.pixmap.h, y1: 0, n: 0 }
-    for y in 0..a.pixmap.h { for x in 0..a.pixmap.w { if a.pixmap.pixel(x, y) != b.pixmap.pixel(x, y) { grow(mut d, x, y) } } }
+    for y in 0..a.pixmap.h {
+        for x in 0..a.pixmap.w { if a.pixmap.pixel(x, y) != b.pixmap.pixel(x, y) { grow(mut d, x, y) } }
+    }
     if d.n == 0 { .None } else { .Some(d) }
 }
 
@@ -56,7 +58,9 @@ priv fn grow(mut d: Apart, x: u32, y: u32) {
 test "a risk is a tick of its colour and its word dim after its tasks stat line at every width" {
     provide { bp.Sys } {
         let red = draw.theme.solid(draw.theme.Theme.dark().red)
-        let t = board.ui.rows.TaskRow { risk: .Some("high"), title: "Accept: merge a stack of ready tasks", ..a_task("BP-1") }
+        let t = board.ui.rows.TaskRow {
+            risk: .Some("high"), title: "Accept: merge a stack of ready tasks", ..a_task("BP-1")
+        }
         let r = listed([
             .Task(t.clone()), .Detail(says("PR #212, approved by full review.")),
             .Detail(stat_of("14 files, +612 −148 · Not toured yet", "high")),
@@ -66,7 +70,9 @@ test "a risk is a tick of its colour and its word dim after its tasks stat line 
             let c = at_2x(cols, .Medium)
             let (laid, s) = sheet_of(r, c)?
             let d = Apart { x0: s.pixmap.w, x1: 0, y0: s.pixmap.h, y1: 0, n: 0 }
-            for y in 0..s.pixmap.h { for x in 0..s.pixmap.w { if s.pixmap.straight(x, y) == red { grow(mut d, x, y) } } }
+            for y in 0..s.pixmap.h {
+                for x in 0..s.pixmap.w { if s.pixmap.straight(x, y) == red { grow(mut d, x, y) } }
+            }
             // the tick alone is red, a few pixels across and as tall as a capital, on the
             // stat line: never the title's row
             let across = d.x1 - d.x0 + 1
@@ -76,7 +82,9 @@ test "a risk is a tick of its colour and its word dim after its tasks stat line 
             assert d.y0 >= stat_top
             // after the line's words, with nothing round it: clear before it, where a pill's
             // end would be
-            for y in stat_top..s.pixmap.h { for x in (d.x0.to_f32() - 0.45 * c.m.label).to_u32()..d.x0 { assert s.pixmap.pixel(x, y)[3] == 0 } }
+            for y in stat_top..s.pixmap.h {
+                for x in (d.x0.to_f32() - 0.45 * c.m.label).to_u32()..d.x0 { assert s.pixmap.pixel(x, y)[3] == 0 }
+            }
             let g = Geo { c, idw: laid.idw }
             let last = laid.lines[2][laid.lines[2].len() - 1].clone()
             assert d.x0.to_f32() >= g.body_x() + f.width(last, .Regular, c.m.body)
@@ -97,7 +105,9 @@ test "a stat line that hasnt room for its risk breaks at its dot and sets its fi
         assert lines == [draw.font.tabular("14 files, +612 −148"), "Not toured yet"]
         assert f.width(lines[1], .Regular, c.m.body) + g.risk_room("medium", f) <= g.detail_room()
         // set apart from the words over it by a gap, but not when it's a task's first line
-        let laid = lay(listed([.Task(a_task("BP-1")), .Detail(says("PR #212, approved.")), .Detail(stat.clone())]), c, f)
+        let laid = lay(
+            listed([.Task(a_task("BP-1")), .Detail(says("PR #212, approved.")), .Detail(stat.clone())]), c, f
+        )
         assert laid.heights[2].to_f32() == 2.0 * c.m.body_line + (STAT_GAP * c.m.body_line).round() + c.m.below
         assert g.stat_gap(listed([.Task(a_task("BP-1")), .Detail(stat.clone())]), 1) == 0.0
         // a short one in the same group breaks at its dot too, so the group's facts take one shape
@@ -123,7 +133,9 @@ test "the selected tasks key is in a cap at its cards lower right" {
         for size in [board.model.TextSize.Small, .Medium, .Large] {
             let c = small_cells(size)
             let short = board.ui.rows.DetailRow { selected: true, ..says("a short line") }
-            let (laid, s) = sheet_of(listed([keyed(.Some(("a", "accept"))), .Detail(short.clone()), .Task(a_task("BP-2"))]), c)?
+            let (laid, s) = sheet_of(
+                listed([keyed(.Some(("a", "accept"))), .Detail(short.clone()), .Task(a_task("BP-2"))]), c
+            )?
             let (without, bare) = sheet_of(listed([keyed(.None), .Detail(short), .Task(a_task("BP-2"))]), c)?
             // the key takes no room of the line's: the layout is the same with it or without
             assert laid == without
@@ -131,7 +143,7 @@ test "the selected tasks key is in a cap at its cards lower right" {
             // on the block's last line, at the right; nothing else on the title's lines
             let (top, bottom) = (laid.heights[0], laid.tall(0, 2) - c.m.below.to_u32())
             let left = (c.right() - w + 0.8 * c.m.label).to_u32()
-            let d = apart(s, bare) ?? bp.todo("a key")
+            let d = apart(s, bare) ?? bp.never("a key")
             assert d.x0 + 1 >= left && d.x1 <= c.right().to_u32()
             // (its cap may reach a pixel into the gap over its line)
             assert d.y0 + 2 >= top && d.y1 >= bottom - c.m.body_line.to_u32()
@@ -148,9 +160,13 @@ test "the selected tasks key is left of its risks chip on its last line" {
         let c = at_2x(60, .Medium)
         let sheets: Vec<Sheet> = []
         let laid: Vec<Laid> = []
-        let cases: Vec<(Option<(str, str)>, Option<str>)> = [(.Some(("⏎", "open")), .Some("low")), (.None, .Some("low")), (.None, .None)]
+        let cases: Vec<(Option<(str, str)>, Option<str>)> = [
+            (.Some(("⏎", "open")), .Some("low")), (.None, .Some("low")), (.None, .None)
+        ]
         for k in cases {
-            let stat = board.ui.rows.DetailRow { risk: k.1.clone(), stat: true, selected: true, ..says("3 files, +12 −10") }
+            let stat = board.ui.rows.DetailRow {
+                risk: k.1.clone(), stat: true, selected: true, ..says("3 files, +12 −10")
+            }
             let (l, s) = sheet_of(listed([keyed(k.0), .Detail(says("Approved.")), .Detail(stat)]), c)?
             laid.push(l)
             sheets.push(s)
@@ -159,8 +175,8 @@ test "the selected tasks key is left of its risks chip on its last line" {
         // and the card's room under it), left of the chip
         let from = laid[0].tall(0, 2)
         let to = laid[0].tall(0, 3) - c.m.below.to_u32()
-        let chip = apart(sheets[1], sheets[2]) ?? bp.todo("a chip")
-        let key = apart(sheets[0], sheets[1]) ?? bp.todo("a key")
+        let chip = apart(sheets[1], sheets[2]) ?? bp.never("a chip")
+        let key = apart(sheets[0], sheets[1]) ?? bp.never("a key")
         assert key.x1 < chip.x0
         assert key.y0 + 4 >= from && key.y1 < to + 4
     }
@@ -183,7 +199,7 @@ test "a short last line keeps its room beside the key and a task with no key has
         assert laid.lines[2] == [draw.font.tabular("3 files, +4 −1")]
         // only the last line has it
         let bottom = laid.tall(0, 3) - c.m.below.to_u32()
-        let d = apart(sheets[0], sheets[1]) ?? bp.todo("a key")
+        let d = apart(sheets[0], sheets[1]) ?? bp.never("a key")
         assert d.x0 >= 250 && d.y0 >= bottom - 25 && d.y0 < bottom
     }
 }
@@ -198,7 +214,9 @@ test "the key is on the last line only where it fits as it is" {
         let laid: Vec<Laid> = []
         // a short last line has the key after it; a full one is left whole, with no key
         for (last, fits) in [("short", true), (full.clone(), false)] {
-            let row: board.ui.rows.Row = .Detail(board.ui.rows.DetailRow { text: "$full $last", lines: 2, selected: true })
+            let row: board.ui.rows.Row = .Detail(
+                board.ui.rows.DetailRow { text: "$full $last", lines: 2, selected: true }
+            )
             let l = lay(listed([keyed(.Some(("a", "accept"))), row.clone()]), c, f)
             assert l.lines[1].len() == 2
             assert g.key_fits(row, l.lines[1], "a", "accept", f) == fits
@@ -221,7 +239,9 @@ test "a tasks lines start at its titles left edge with its id in a gutter" {
             // the first inked column of the detail's row is where the title starts (nothing
             // under the ID), or on a board under 44 columns where the ID does
             let first = s.pixmap.w
-            for y in laid.heights[0]..laid.tall(0, 2) { for x in 0..first { if s.pixmap.pixel(x, y)[3] > 0 { first = std.num.min(first, x) } } }
+            for y in laid.heights[0]..laid.tall(0, 2) {
+                for x in 0..first { if s.pixmap.pixel(x, y)[3] > 0 { first = std.num.min(first, x) } }
+            }
             let x = if cols < 43 { g.text_x() } else { g.title_x() }
             assert (first.to_f32() - x).abs() <= 3.0
             assert g.title_x() > g.text_x() + laid.idw && g.detail_room() == c.right() - x
@@ -315,7 +335,9 @@ test "a cut is at a words end with no comma before its ellipsis" {
 test "a title wraps at its spaces and its last line is cut" {
     provide { bp.Sys } {
         let f = draw.font.Fonts.builtin()
-        let lines = f.wrap("one two three four five six seven eight nine ten eleven twelve", .Regular, 12.0, 60.0, 90.0, 3)
+        let lines = f.wrap(
+            "one two three four five six seven eight nine ten eleven twelve", .Regular, 12.0, 60.0, 90.0, 3
+        )
         assert lines.len() == 3 && f.width(lines[0], .Regular, 12.0) <= 60.0
         for k in 1..3 { assert f.width(lines[k], .Regular, 12.0) <= 90.0 }
         assert lines[2].ends_with("…") && !lines[0].ends_with("…")

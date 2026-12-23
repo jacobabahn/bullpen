@@ -9,7 +9,9 @@ pub struct Look {
 }
 
 /// A terminal's answer: it draws images (or not), with a cell 10 by 20 pixels.
-pub fn answer(graphics: bool) -> draw.answers.Answers { draw.answers.Answers { graphics, done: true, cell: .Some(cell(10, 20)) } }
+pub fn answer(graphics: bool) -> draw.answers.Answers {
+    draw.answers.Answers { graphics, done: true, cell: .Some(cell(10, 20)) }
+}
 
 pub fn cell(w: u32, h: u32) -> draw.cut.Cell { draw.cut.Cell { w, h } }
 
@@ -42,7 +44,9 @@ priv fn titled(t: str) -> bp.json.Value { board.model.testing.json("{\"title\": 
 pub fn mixed() -> Vec<board.model.Task> {
     [
         board.ui.testing.asking("BP-1"),
-        board.ui.testing.ready("BP-2").with(board.model.testing.json("{\"title\": \"$LONG\", \"diffstat\": \"3 files, +13 −16\"}")),
+        board.ui.testing.ready("BP-2").with(
+            board.model.testing.json("{\"title\": \"$LONG\", \"diffstat\": \"3 files, +13 −16\"}")
+        ),
         board.model.testing.task("BP-3", "working").with(titled("Working on it")),
         board.ui.testing.ready("BP-4"),
         board.model.testing.task("BP-5", "review").with(titled(LONG)),

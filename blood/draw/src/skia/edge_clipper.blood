@@ -2,9 +2,6 @@
 /// edge builder turns into fixed-point edges.
 namespace draw.skia.edge_clipper
 
-/// Max curvature in X and Y splits a cubic into 9 pieces, line + cubic.
-pub const MAX_VERBS: u64 = 18
-
 @derive(Copy)
 pub struct ClippedEdges {
     pub edges: [draw.skia.edge.PathEdge; 18],

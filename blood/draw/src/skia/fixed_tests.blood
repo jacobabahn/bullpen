@@ -11,21 +11,10 @@ test "bound keeps the value between the bounds and puts NaN at the max" {
 }
 
 test "fixed point conversions and divisions match the arithmetic" {
-    assert fdot6_from_f32(1.5) == 96
-    assert fdot6_floor(96) == 1
-    assert fdot6_ceil(96) == 2
     assert fdot6_round(96) == 2
     assert fdot6_to_fdot16(64) == 65536
     assert fdot6_div(64, 64) == 65536
-    assert fdot16_from_f32(1.0) == 65536
     assert fdot16_mul(65536, 32768) == 32768
     assert fdot16_div(64, 64) == 65536
     assert fdot16_fast_div(64, 64) == 65536
-    assert fdot16_floor_to_i32(65536 + 32768) == 1
-    assert fdot16_ceil_to_i32(65536 + 1) == 2
-    assert fdot16_round_to_i32(65536 + 32768) == 2
-    assert fdot8_from_fdot16(65536) == 256
-    assert fdot6_small_scale(255, 64) == 255
-    assert fdot6_can_convert_to_fdot16(32)
-    assert !fdot6_can_convert_to_fdot16(2097152)
 }

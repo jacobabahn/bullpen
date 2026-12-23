@@ -191,7 +191,9 @@ pub fn Picture.drawing<H: Host>(p: Picture, h: H) -> bool { h.look() is .Image &
 /// After a frame: ask the terminal what the image look needs, then send, place,
 /// move or delete the images as the frame's view says. Returns true when the board
 /// should draw again at once (the list went back to text).
-pub fn Picture.show<H: Host>(mut p: Picture, mut h: H, gate: board.image.term.Gate, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
+pub fn Picture.show<H: Host>(mut p: Picture, mut h: H, gate: board.image.term.Gate, mut out: std.bytes.Bytes) -> bool
+    needs { bp.Sys }
+{
     // the time first: `tick` reads it whether or not the images are drawn
     p.ms = p.still ?? (board.clock.ms() - h.started())
     if !(h.look() is .Image) {
@@ -282,8 +284,12 @@ pub fn Picture.cell_now(p: Picture) -> Option<draw.cut.Cell> needs { bp.Sys } {
 /// Send each image if what it shows changed, and place it. The list scrolls from the
 /// row shown first last frame, by its rows' heights, to keep the selection in view:
 /// returns the row it starts at and the tasks a page has.
-priv fn Picture.draw_frame(mut p: Picture, v: View, t: Type, mut out: std.bytes.Bytes) -> (u64, u64) needs { bp.Sys } fails { bp.Fail } {
-    let cell = p.cell_now() ?? { fail bp.said("Drawing the list as text: the terminal doesn't say its cell size in pixels.") }
+priv fn Picture.draw_frame(mut p: Picture, v: View, t: Type, mut out: std.bytes.Bytes) -> (u64, u64)
+    needs { bp.Sys } fails { bp.Fail }
+{
+    let cell = p.cell_now() ?? {
+        fail bp.said("Drawing the list as text: the terminal doesn't say its cell size in pixels.")
+    }
     let cs = canvases(v, cell, t.size, p.theme)
     p.fonts.load(t.font)?
     p.settle(v.rows, t.motion)
@@ -312,7 +318,9 @@ pub fn Picture.window_shown(p: Picture) -> Option<board.image.pieces.Window> {
 pub fn Picture.ready(mut p: Picture, r: board.image.worker.Ready, mut out: std.bytes.Bytes) {
     let wanted = p.worker.done(r.key)
     if wanted && p.on && r.png is .Ok(png) {
-        p.screen.preload([board.image.shown.Want { slot: .List, key: r.key, png: .Some(png.clone()), places: [] }], mut out)
+        p.screen.preload(
+            [board.image.shown.Want { slot: .List, key: r.key, png: .Some(png.clone()), places: [] }], mut out
+        )
     }
 }
 
@@ -408,20 +416,32 @@ pub fn Picture.wants(
         let png: Option<draw.cut.Pngs> = if p.screen.has(.Side, k) {
             .None
         } else {
-            let pm = try { board.image.page.draw_page(side.page, rows, c, mut p.fonts.fonts)? } catch { e => fail as_text(e) }
+            let pm = try {
+                board.image.page.draw_page(side.page, rows, c, mut p.fonts.fonts)?
+            } catch {
+                e => fail as_text(e)
+            }
             .Some(board.image.list.encoded(pm, c)?)
         }
-        wants.push(board.image.shown.Want { slot: .Side, key: k, png, places: [whole(v.col + side.col, c, v.row, rows)] })
+        wants.push(
+            board.image.shown.Want { slot: .Side, key: k, png, places: [whole(v.col + side.col, c, v.row, rows)] }
+        )
     }
     if foot_n > 0 && v.foot is .Some(foot) {
         let k = board.image.list.key(.Foot, f, shows((foot.clone(), foot_n, full.grid)))
         let png: Option<draw.cut.Pngs> = if p.screen.has(.Foot, k) {
             .None
         } else {
-            let pm = try { board.image.frame.foot(foot, foot_n, full, mut p.fonts.fonts)? } catch { e => fail as_text(e) }
+            let pm = try {
+                board.image.frame.foot(foot, foot_n, full, mut p.fonts.fonts)?
+            } catch {
+                e => fail as_text(e)
+            }
             .Some(board.image.list.encoded(pm, full)?)
         }
-        wants.push(board.image.shown.Want { slot: .Foot, key: k, png, places: [whole(v.col, full, v.row + v.rows_n, foot_n)] })
+        wants.push(
+            board.image.shown.Want { slot: .Foot, key: k, png, places: [whole(v.col, full, v.row + v.rows_n, foot_n)] }
+        )
     }
     for w in sprites { wants.push(w.clone()) }
     Wants { wants, plan, list: image, jobs: jobs ?? [] }
@@ -464,7 +484,8 @@ priv fn Picture.settle(mut p: Picture, rows: board.ui.rows.Rows, motion: bool) {
 priv fn whole(col: u16, c: board.image.render.Canvas, row: u16, rows: u16) -> draw.kitty.Place {
     let crop_h = rows.to_u32() * c.grid.cell_h
     draw.kitty.Place {
-        id: 0, p: 1, col, row, crop_x: 0, crop_y: 0, crop_w: c.grid.width(), crop_h, cols: c.grid.cols.to_u16(), rows, z: 0,
+        id: 0, p: 1, col, row, crop_x: 0, crop_y: 0, crop_w: c.grid.width(), crop_h, cols: c.grid.cols.to_u16(), rows,
+        z: 0,
     }
 }
 
@@ -484,15 +505,21 @@ pub fn canvases(v: View, cell: draw.cut.Cell, size: board.model.TextSize, theme:
     } else {
         .None
     }
-    Canvases { list: canvas(v.cols.to_u64(), cell, size, theme), full: canvas(v.full.to_u64(), cell, size, theme), side }
+    Canvases {
+        list: canvas(v.cols.to_u64(), cell, size, theme), full: canvas(v.full.to_u64(), cell, size, theme), side
+    }
 }
 
-priv fn canvas(cols: u64, cell: draw.cut.Cell, size: board.model.TextSize, theme: draw.theme.Theme) -> board.image.render.Canvas {
+priv fn canvas(
+    cols: u64, cell: draw.cut.Cell, size: board.model.TextSize, theme: draw.theme.Theme
+) -> board.image.render.Canvas {
     board.image.render.Canvas.new(board.image.render.Grid { cols, cell_w: cell.w, cell_h: cell.h }, size, theme)
 }
 
 /// The board as the image look draws it, `cols` columns wide, to a PNG file (`--render`).
-pub fn render_board(mut a: board.app.App, cols: u64, theme: draw.theme.Theme, path: str) needs { bp.Sys } fails { bp.Fail } {
+pub fn render_board(mut a: board.app.App, cols: u64, theme: draw.theme.Theme, path: str)
+    needs { bp.Sys } fails { bp.Fail }
+{
     a.settle()
     a.image = true
     let v = board.ui.whole(a, cols + 1, bp.timeutil.now())

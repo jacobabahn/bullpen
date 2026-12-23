@@ -58,7 +58,7 @@ test "the image look leaves every cell blank and places the header, list, page a
         let p = picture(10, 20)
         let out = frame(mut m, mut p, 160, 50)
         assert board.mission.testing.screen(mut m, 160, 50).all(|l| l.is_empty())
-        let v = m.r#view.clone() ?? bp.todo("a view")
+        let v = m.r#view.clone() ?? bp.never("a view")
         // the header has a line of the bar; the keys and a message row under the list
         assert v.row0 == 0 && v.row == 3 && v.foot_n == 2 && v.full == 159 && v.cols == 71
         assert v.side is .Some(side) && side.col == 72 && side.cols == 87
@@ -114,8 +114,8 @@ priv fn enter_names(m: board.mission.Mission) -> str needs { bp.Sys } {
     let now = board.model.now()
     let card = ""
     for r in list(m, true, now).rows { if r is .Task(t) && t.key is .Some(k) { card = k.1.clone() } }
-    let p = page(m, now) ?? bp.todo("a page")
-    let f = foot(m, 1, []) ?? bp.todo("keys")
+    let p = page(m, now) ?? bp.never("a page")
+    let f = foot(m, 1, []) ?? bp.never("keys")
     let keys = if f.lines[0].1 is .Mission { task, .. } { enter_in(task) } else { "no keys" }
     "$card ${enter_in(p.keys)} $keys"
 }
@@ -168,14 +168,21 @@ test "a narrow pane has no page and wraps the fleet's bar rather than cut a name
         m.look = .Image
         let p = picture(10, 20)
         let _ = frame(mut m, mut p, 50, 40)
-        let v = m.r#view.clone() ?? bp.todo("a view")
-        let f = v.fleet.clone() ?? bp.todo("a header")
+        let v = m.r#view.clone() ?? bp.never("a view")
+        let f = v.fleet.clone() ?? bp.never("a header")
         assert v.side is .None && f.lines.len() >= 2 && f.name == "Mission"
         assert v.row == board.image.fleet.rows(f.lines.len())
     }
 }
 
-test "every image is under the terminal's limit" {
+/// What a placement's keys say after `key`.
+priv fn field(c: str, key: str) -> u64 {
+    let at = c.split(key)
+    if at.len() < 2 { return 0 }
+    (std.num.parse_i64(at[1].split(",")[0].split(";")[0].split("H")[0]) ?? 0).to_u64()
+}
+
+test "every image is under the terminal's limit and cut up covers its cells once" {
     provide { bp.Testing } {
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
@@ -194,9 +201,24 @@ test "every image is under the terminal's limit" {
         m.cfg = board.model.testing.config("{\"board_text_size\": \"large\"}")
         m.look = .Image
         let p = picture(19, 37)
-        let sizes = draw.cut.uploaded(frame(mut m, mut p, 211, 65))
+        let out = frame(mut m, mut p, 211, 65)
+        let sizes = draw.cut.uploaded(out)
         assert sizes.len() >= 4
         for s in sizes { assert draw.cut.fits(s.0, s.1) }
+        // the list's rows and the page's each covered once at most by what's placed under the marks
+        let side = if m.r#view is .Some(v) && v.side is .Some(s) { s.col.to_u64() } else { 0 }
+        assert side > 0
+        let list: [u64; 65] = [0u64; 65]
+        let page: [u64; 65] = [0u64; 65]
+        for c in out.split("\x1b7\x1b[") {
+            if c.contains(",z=") || !c.contains("\x1b_G") || !c.contains("r=") { continue }
+            let row = field(";$c", ";")
+            let col = field(c, ";")
+            if row == 0 || col == 0 { continue }
+            for r in row - 1..row - 1 + field(c, ",r=") { if col > side { page[r] += 1 } else { list[r] += 1 } }
+        }
+        assert list.any(|k| k == 1) && page.any(|k| k == 1)
+        assert list.all(|k| k <= 1) && page.all(|k| k <= 1)
     }
 }
 
@@ -266,7 +288,7 @@ test "a peek over mission control is text and takes the images off the screen" {
         let m = fleet(env.state())?
         let p = picture(10, 20)
         let _ = frame(mut m, mut p, 160, 50)
-        let i = m.active() ?? bp.todo("a board")
+        let i = m.active() ?? bp.never("a board")
         m.boards[i].mode = .Overlay { title: "BP-1", lines: ["its screen"], peek: .Some("BP-1") }
         let out = frame(mut m, mut p, 160, 50)
         assert m.r#view is .None && sent(out) == 0 && out.contains("a=d,d=i,")
@@ -289,11 +311,11 @@ test "the chief's asks are items that ask, first, with a chip, a page and i to a
         assert rows[2] == .ItemDetail { text: why, lines: 2, selected: true }
         assert list(m, false, now).rows.all(|r| !r.is_selected())
         assert header(m, 160, .Wide, now).chips[0] == chip("1 ask from the chief", "?1", "needs")
-        let p = page(m, now) ?? bp.todo("a page")
+        let p = page(m, now) ?? bp.never("a page")
         assert p.id == "A1" && p.title == "The chief asks: accept BP-2" && p.words == "asks you"
         assert p.keys == [("i", "answer")]
         assert p.lines.any(|l| l.0 == "A yes runs, as you: bullpen accept BP-2")
-        let f = foot(m, 1, []) ?? bp.todo("keys")
+        let f = foot(m, 1, []) ?? bp.never("keys")
         assert f.lines[0].1 is .Mission { task, .. } && task == [("i", "answer")]
         press(mut m, "i")
         assert foot(m, 1, []) is .None && !m.at_rest()

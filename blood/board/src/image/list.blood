@@ -102,7 +102,9 @@ pub fn job(f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64) ->
 
 /// A placement in the list's block: on its cell row `row`, `rows` high, of the image's
 /// pixels from `crop_y`, the list's whole width.
-priv fn across(f: Frame, v: board.image.View, p: u32, cells: board.image.pieces.Cells, crop_y: u32) -> draw.kitty.Place {
+priv fn across(
+    f: Frame, v: board.image.View, p: u32, cells: board.image.pieces.Cells, crop_y: u32
+) -> draw.kitty.Place {
     draw.kitty.Place {
         id: 0, p, col: v.col, row: v.row + cells.at, crop_x: 0, crop_y, crop_w: f.c.grid.width(),
         crop_h: cells.n.to_u32() * f.c.grid.cell_h, cols: v.cols, rows: cells.n, z: 0,
@@ -111,7 +113,8 @@ priv fn across(f: Frame, v: board.image.View, p: u32, cells: board.image.pieces.
 
 /// The part of the rows that `cut` says, drawn, as PNGs.
 priv fn drawn(
-    f: Frame, rows: board.ui.rows.Rows, p: board.image.pieces.Plan, cut: board.image.render.Cut, mut fonts: draw.font.Fonts,
+    f: Frame, rows: board.ui.rows.Rows, p: board.image.pieces.Plan, cut: board.image.render.Cut,
+    mut fonts: draw.font.Fonts,
 ) -> draw.cut.Pngs fails { bp.Fail } {
     let sheet = try { board.image.render.render(rows, p.laid, cut, f.c, mut fonts)? } catch { e => fail as_text(e) }
     encoded(sheet.pixmap, f.c)?
@@ -124,7 +127,8 @@ priv fn as_text(e: bp.Fail) -> bp.Fail { bp.said("Drawing the list as text: $e."
 /// (list_image's, or one drawn before that still does). With `jobs`, a base image to draw is left
 /// to the worker's thread (worker.blood) instead.
 pub fn wants(
-    f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64, screen: board.image.shown.Screen, mut fonts: draw.font.Fonts,
+    f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64, screen: board.image.shown.Screen,
+    mut fonts: draw.font.Fonts,
     mut jobs: Option<Vec<board.image.worker.Job>>,
 ) -> Vec<board.image.shown.Want> fails { bp.Fail } {
     let ch = f.c.grid.cell_h
@@ -179,13 +183,16 @@ pub fn wants(
             crop_w: cols.to_u32() * f.c.grid.cell_w, crop_h: at.crop_h, cols, rows: at.rows, z: 1,
         })
     }
-    for m in 0..marks.len() { wants.push(sprite_want(f, .Mark(marks[m].clone()), placed[m].clone(), screen, mut fonts)?) }
+    for m in 0..marks.len() {
+        wants.push(sprite_want(f, .Mark(marks[m].clone()), placed[m].clone(), screen, mut fonts)?)
+    }
     wants
 }
 
 /// A piece of the list drawn from the rows as they are, over its cells.
 priv fn piece(
-    mut wants: Vec<board.image.shown.Want>, slot: board.image.shown.Slot, cells: Option<board.image.pieces.Cells>, f: Frame,
+    mut wants: Vec<board.image.shown.Want>, slot: board.image.shown.Slot, cells: Option<board.image.pieces.Cells>,
+    f: Frame,
     v: board.image.View, p: board.image.pieces.Plan, screen: board.image.shown.Screen, mut fonts: draw.font.Fonts,
 ) fails { bp.Fail } {
     let cells = cells ?? { return }
@@ -199,7 +206,8 @@ priv fn piece(
     if !screen.has(slot, k) {
         let ch = f.c.grid.cell_h
         let cut = board.image.render.Cut {
-            first: p.top, past: p.end, at: p.at(), y: cells.at.to_u32() * ch, h: cells.n.to_u32() * ch, bare: bares(f, v.rows),
+            first: p.top, past: p.end, at: p.at(), y: cells.at.to_u32() * ch, h: cells.n.to_u32() * ch,
+            bare: bares(f, v.rows),
         }
         png = .Some(drawn(f, v.rows, p, cut, mut fonts)?)
     }
@@ -210,7 +218,9 @@ priv fn piece(
 priv fn chevron(f: Frame, v: board.image.View, n: u32, row: u16) -> draw.kitty.Place {
     let ch = f.c.grid.cell_h
     draw.kitty.Place {
-        id: 0, p: n, col: v.col + (if v.cols > 0 { v.cols - 1 } else { 0 }), row: v.row + row, crop_x: 0, crop_y: (n - 1) * ch,
+        id: 0, p: n, col: v.col + (
+            if v.cols > 0 { v.cols - 1 } else { 0 }
+        ), row: v.row + row, crop_x: 0, crop_y: (n - 1) * ch,
         crop_w: f.c.grid.cell_w, crop_h: ch, cols: 1, rows: 1, z: 1,
     }
 }

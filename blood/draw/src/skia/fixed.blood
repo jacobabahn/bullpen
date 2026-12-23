@@ -2,11 +2,6 @@
 /// coverage and 16.16 edges, with Rust's wrapping shifts and bounds.
 namespace draw.skia.fixed
 
-pub const FDOT6_ONE: i32 = 64
-pub const FDOT16_HALF: i32 = 32768
-pub const FDOT16_ONE: i32 = 65536
-pub const LENGTH_U32_ONE: u32 = 1
-
 /// `value << shift` with Rust's wrapping shift on the bit pattern.
 @inline
 @overflow(wrap)
@@ -27,46 +22,11 @@ pub fn bound<T: std.Ord + std.Copy>(min: T, value: T, max: T) -> T {
     std.num.max(std.num.min(move max, move value), move min)
 }
 
-/// Skia's approximate `x^y`.
-pub fn approx_powf(x: f32, y: f32) -> f32 {
-    if x == 0.0 || x == 1.0 { return x }
-    let e = x.to_bits().to_f32() * (1.0 / 8388608.0)
-    let m = std.f32.from_bits((x.to_bits() & 0x007fffff) | 0x3f000000)
-    let log2_x = e - 124.225514990 - 1.498030302 * m - 1.725879990 / (0.3520887068 + m)
-    let v = log2_x * y
-    let f = v - v.floor()
-    let a = v + 121.274057500
-    a -= f * 1.490129070
-    a += 27.728023300 / (4.84252568 - f)
-    a *= 8388608.0
-    if a < std.f32.INF.to_f32() {
-        if a > 0.0 { std.f32.from_bits(a.round().to_u32()) } else { 0.0 }
-    } else {
-        std.f32.INFINITY
-    }
-}
-
 @inline
 @overflow(wrap)
 priv fn abs32(x: i32) -> i32 {
     if x < 0 { -x } else { x }
 }
-
-/// `n` as 26.6 fixed point.
-@inline
-@overflow(wrap)
-pub fn fdot6_from_i32(n: i32) -> i32 { left_shift(n, 6) }
-
-/// `n` as 26.6 fixed point, truncated and saturated.
-pub fn fdot6_from_f32(n: f32) -> i32 { (n * 64.0).to_i32() }
-
-@inline
-@overflow(wrap)
-pub fn fdot6_floor(n: i32) -> i32 { n >> 6 }
-
-@inline
-@overflow(wrap)
-pub fn fdot6_ceil(n: i32) -> i32 { (n + 63) >> 6 }
 
 @inline
 @overflow(wrap)
@@ -86,46 +46,12 @@ pub fn fdot6_div(a: i32, b: i32) -> i32 {
     }
 }
 
-/// Whether `n` converts to 16.16 without losing bits.
-pub fn fdot6_can_convert_to_fdot16(n: i32) -> bool {
-    let max_dot6 = std.i32.MAX >> 10
-    abs32(n) <= max_dot6
-}
-
-/// `value * dot6 / 64`, truncated.
-@overflow(wrap)
-pub fn fdot6_small_scale(value: u8, dot6: i32) -> u8 {
-    ((value.to_i32() * dot6) >> 6).to_u8()
-}
-
-/// 16.16 to 24.8, rounded.
-@inline
-@overflow(wrap)
-pub fn fdot8_from_fdot16(x: i32) -> i32 { (x + 0x80) >> 8 }
-
 priv fn saturate_i32_from_f32(x0: f32) -> i32 {
     let x = x0
     x = if x < 2147483520.0 { x } else { 2147483520.0 }
     x = if x > -2147483520.0 { x } else { -2147483520.0 }
     x.to_i32()
 }
-
-/// `x` as 16.16 fixed point, saturated.
-pub fn fdot16_from_f32(x: f32) -> i32 {
-    saturate_i32_from_f32(x * 65536.0)
-}
-
-@inline
-@overflow(wrap)
-pub fn fdot16_floor_to_i32(x: i32) -> i32 { x >> 16 }
-
-@inline
-@overflow(wrap)
-pub fn fdot16_ceil_to_i32(x: i32) -> i32 { (x + 65536 - 1) >> 16 }
-
-@inline
-@overflow(wrap)
-pub fn fdot16_round_to_i32(x: i32) -> i32 { (x + 32768) >> 16 }
 
 /// 16.16 times 16.16, wrapping to 32 bits.
 @inline

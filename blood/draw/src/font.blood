@@ -57,7 +57,7 @@ priv fn figured(move face: draw.ttf.Face) -> Figured {
 }
 
 priv fn built_in(f: draw.fonts.File) -> Figured needs { bp.Sys } {
-    let face = draw.ttf.Face.parse(draw.fonts.bytes(f), 0) ?? bp.todo("the built-in font parses")
+    let face = draw.ttf.Face.parse(draw.fonts.bytes(f), 0) ?? bp.never("the built-in font parses")
     figured(face)
 }
 

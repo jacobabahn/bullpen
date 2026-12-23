@@ -33,7 +33,7 @@ priv fn sample(state: str) needs { bp.Sys } fails { std.sys.IoError } {
 priv fn has(s: [str], text: str) -> bool { s.any(|l| l.contains(text)) }
 
 /// The line this is on.
-priv fn at(s: [str], text: str) -> u64 { s.find_index(|l| l.contains(text)) ?? bp.todo("no $text on the screen") }
+priv fn at(s: [str], text: str) -> u64 { s.find_index(|l| l.contains(text)) ?? bp.never("no $text on the screen") }
 
 priv fn line_with(s: [str], text: str) -> str { "${s[at(s, text)]}" }
 
@@ -196,7 +196,7 @@ priv fn ink(f: board.screen.Frame, on: str, word: str) -> board.screen.Color {
         for i in x..std.num.min(x + 30, f.buf.area.width) { said.push(f.buf.symbol(i, y)) }
         if said.starts_with(word) { return f.buf.cell(x, y).fg }
     }
-    bp.todo("no $word")
+    bp.never("no $word")
 }
 
 test "a coordinator says whether it is working, idle or blocked, and blocked stands out" {

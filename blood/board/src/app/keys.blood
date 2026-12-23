@@ -17,7 +17,8 @@ priv fn acts_on_task(code: board.keys.Code, ch: Option<u32>) -> bool {
 priv fn peek_key(code: board.keys.Code) -> Option<bool> {
     match code {
         .Esc | .Char { c: 'q' } => .Some(false)
-        .Enter | .Char { c: 't' } | .Char { c: 'i' } | .Char { c: 'a' } | .Char { c: 'd' } | .Char { c: 'v' } => .Some(true)
+        .Enter => .Some(true)
+        .Char { c: 't' } | .Char { c: 'i' } | .Char { c: 'a' } | .Char { c: 'd' } | .Char { c: 'v' } => .Some(true)
         _ => .None
     }
 }
@@ -60,7 +61,9 @@ priv fn App.answer(mut a: App, t: board.model.Task) {
         }
         .Some(.Ask) => a.mode = .Tell { id: t.id.clone(), text: board.edit.LineEdit {}, reply: true }
         .None => {
-            a.msg = info(if t.needs_you() { "${t.id} asks nothing here: ⏎ opens it." } else { "${t.id} doesn't need you." })
+            a.msg = info(
+                if t.needs_you() { "${t.id} asks nothing here: ⏎ opens it." } else { "${t.id} doesn't need you." }
+            )
         }
     }
 }
@@ -95,7 +98,9 @@ priv fn App.answer_key(mut a: App, code: board.keys.Code) needs { bp.Sys } {
 }
 
 /// A key on a prompt that takes several options: an option's key checks or unchecks it, s sends them.
-priv fn App.several_key(mut a: App, id: str, p: board.model.Prompt, pid: str, c: u32, move picked: Vec<str>) needs { bp.Sys } {
+priv fn App.several_key(mut a: App, id: str, p: board.model.Prompt, pid: str, c: u32, move picked: Vec<str>)
+    needs { bp.Sys }
+{
     if c == 's' {
         let keys: Vec<str> = []
         let labels: Vec<str> = []
@@ -127,7 +132,13 @@ priv fn App.several_key(mut a: App, id: str, p: board.model.Prompt, pid: str, c:
 /// opens when it's done; a stale one asks first.
 priv fn App.tour(mut a: App, t: board.model.Task) needs { bp.Sys } {
     if !t.tourable() {
-        a.msg = info(if t.status == "finished" { "${t.id} has no code to tour." } else { "${t.id} gets a tour once it's in review." })
+        a.msg = info(
+            if t.status == "finished" {
+                "${t.id} has no code to tour."
+            } else {
+                "${t.id} gets a tour once it's in review."
+            }
+        )
         return
     }
     if !t.tour_writing() {
@@ -300,14 +311,20 @@ priv fn App.board_key(mut a: App, k: board.keys.Key) -> bool needs { bp.Sys } {
             a.cfg.layout = layout
             a.top = 0
             let (ok, out) = a.bp(["config", "--board-layout", layout.name()])
-            a.msg = if ok { info(if layout is .Grouped { "Grouped layout." } else { "Compact layout." }) } else { failed(out) }
+            a.msg = if ok {
+                info(if layout is .Grouped { "Grouped layout." } else { "Compact layout." })
+            } else {
+                failed(out)
+            }
         }
         "I" => a.switch_look()
         "f" => {
             a.closed = !a.closed
             a.top = 0
             // a failure stays while you look around
-            if a.msg.kind != .Failed { a.msg = info(if a.closed { "Showing closed tasks too." } else { "Hiding closed tasks." }) }
+            if a.msg.kind != .Failed {
+                a.msg = info(if a.closed { "Showing closed tasks too." } else { "Hiding closed tasks." })
+            }
         }
         "o" => a.toggle_others()
         "c" => {

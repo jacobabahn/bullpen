@@ -98,11 +98,6 @@ pub fn u8_at(d: [u8], off: u64) -> Option<u8> {
 }
 
 @inline
-pub fn i8_at(d: [u8], off: u64) -> Option<i8> {
-    .Some(u8_at(d, off)?.to_i8())
-}
-
-@inline
 pub fn u16_at(d: [u8], off: u64) -> Option<u16> {
     if off > d.len() || d.len() - off < 2 { return .None }
     .Some((d[off].to_u16() << 8) | d[off + 1].to_u16())
@@ -166,12 +161,6 @@ pub fn Stream.read_i16(mut s: Stream, d: [u8]) -> Option<i16> {
     .Some(v)
 }
 
-pub fn Stream.read_u24(mut s: Stream, d: [u8]) -> Option<u32> {
-    let v = u24_at(d, s.pos)?
-    s.pos += 3
-    .Some(v)
-}
-
 pub fn Stream.read_u32(mut s: Stream, d: [u8]) -> Option<u32> {
     let v = u32_at(d, s.pos)?
     s.pos += 4
@@ -193,12 +182,6 @@ pub fn Stream.read_bytes(mut s: Stream, d: [u8], n: u64) -> Option<u64> {
 
 pub fn Stream.tail(s: Stream, d: [u8]) -> Option<u64> {
     if s.pos <= d.len() { .Some(s.pos) } else { .None }
-}
-
-pub fn Stream.advance_checked(mut s: Stream, d: [u8], n: u64) -> Option<()> {
-    if s.pos > d.len() || n > d.len() - s.pos { return .None }
-    s.pos += n
-    .Some(())
 }
 
 struct Hmtx {

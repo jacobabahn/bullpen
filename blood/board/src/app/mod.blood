@@ -140,7 +140,11 @@ pub fn App.new(args: Args, exe: Option<str>) -> App needs { bp.Sys } {
     let cfg = board.model.Config.load(args.dir)
     let look = args.look ?? cfg.look
     let id: Option<ExeId> = if exe is .Some(path) { ExeId.of(path) } else { .None }
-    let program: Option<(str, ExeId)> = if exe is .Some(path) && id is .Some(i) { .Some((path.clone(), i)) } else { .None }
+    let program: Option<(str, ExeId)> = if exe is .Some(path) && id is .Some(i) {
+        .Some((path.clone(), i))
+    } else {
+        .None
+    }
     let now = board.clock.ms()
     App {
         repo_name: std.path.file_name(args.root) ?? ""
@@ -202,7 +206,11 @@ pub fn App.take_select(mut a: App) needs { bp.Sys } {
     let path = std.path.join(std.path.join(a.dir, "select"), a.me ?? "board")
     let read: Option<str> = try { bp.files.read(path)? } catch { _ => .None }
     let text = read ?? { return }
-    let age: Option<i64> = if bp.files.stat(path) is .Some(st) { .Some(std.sys.Clock.wall().ns - st.modified.ns) } else { .None }
+    let age: Option<i64> = if bp.files.stat(path) is .Some(st) {
+        .Some(std.sys.Clock.wall().ns - st.modified.ns)
+    } else {
+        .None
+    }
     let fresh = age is .Some(n) && n >= 0 && n < SELECT_FOR
     let _ = try bp.files.remove(path)
     let id = "${bp.rs.trim(text)}"
@@ -259,7 +267,9 @@ pub fn App.next_up(a: App, i: u64, skip: Option<str>) -> Option<(str, bool)> {
         let first: Option<u64> = .None
         for j in 0..order.len() {
             let t = a.tasks[order[j]]
-            if !(if needs_you { t.needs_you() } else { t.awaits_accept() }) || (skip is .Some(s) && s == t.id) { continue }
+            if !(if needs_you { t.needs_you() } else { t.awaits_accept() }) || (skip is .Some(s) && s == t.id) {
+                continue
+            }
             if j > i { return .Some((t.id.clone(), needs_you)) }
             if first is .None { first = .Some(j) }
         }

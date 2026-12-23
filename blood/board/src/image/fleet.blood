@@ -84,9 +84,13 @@ pub fn lines(move repos: Vec<FleetRepo>, cols: u64) -> Vec<Vec<FleetRepo>> {
 /// The header, in an image the grid's columns wide and `rows` cells high: the name, the
 /// chips (their numbers alone when the words don't fit) and the time at the right, then
 /// the fleet's bar.
-pub fn head(f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap fails { bp.Fail } {
+pub fn head(
+    f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap fails { bp.Fail } {
     let (w, h) = (c.grid.width(), rows.to_u32() * c.grid.cell_h)
-    let pm = draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
+    let pm = draw.skia.Pixmap.new(
+        std.num.max(w, 1), std.num.max(h, 1)
+    ) ?? { fail bp.said("can't make an image ${w}×$h pixels") }
     let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
     let ch = c.grid.cell_h.to_f32()
     let (top, line) = ((TOP * ch).round(), (LINE * ch).round())
@@ -107,7 +111,9 @@ pub fn head(f: Fleet, rows: u16, c: board.image.render.Canvas, mut fonts: draw.f
     for back in 0..f.chips.len() {
         let t = f.chips[f.chips.len() - 1 - back].clone()
         let text = if short { t.number } else { t.words }
-        x = board.image.chip.chip(mut d, text, px, x, top + line / 2.0, theme.status(t.status) ?? theme.dim()) - 0.4 * px
+        x = board.image.chip.chip(
+            mut d, text, px, x, top + line / 2.0, theme.status(t.status) ?? theme.dim()
+        ) - 0.4 * px
     }
     let end = d.text(f.name, .Bold, left, top, x - left, theme.text())
     let gap = 0.6 * c.m.title
@@ -149,7 +155,11 @@ priv fn bar_line(mut d: board.image.render.Draw, c: board.image.render.Canvas, r
         d.scale = mr / d.g.mark_r()
         d.coordinator_mark(f.word, x + mr, names_y + ch / 2.0)
         d.scale = scale
-        let color = if f.word == "blocked" || f.word == "gone" { draw.theme.solid(theme.yellow) } else { theme.heading() }
+        let color = if f.word == "blocked" || f.word == "gone" {
+            draw.theme.solid(theme.yellow)
+        } else {
+            theme.heading()
+        }
         let end = d.text(f.name, name_weight(f), x + mark_w, names_y, width - mark_w, color)
         let said = "  ${f.said}"
         if !f.said.is_empty() && end + d.fonts.width(said, .Regular, px) <= x + width {

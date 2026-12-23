@@ -23,7 +23,11 @@ pub fn Draw.row(mut d: Draw, row: board.ui.rows.Row, lines: [str], y: f32, h: f3
         .Agent(a) => d.agent(a, y)
         .Gap => {}
         .Empty { text, first } => {
-            let _ = if first { d.text(text, .Bold, left, y, full, fg) } else { d.text(text, .Regular, left, y, full, dim) }
+            let _ = if first {
+                d.text(text, .Bold, left, y, full, fg)
+            } else {
+                d.text(text, .Regular, left, y, full, dim)
+            }
         }
         .Later { text, amber } => {
             let y = y + m.pad
@@ -74,7 +78,13 @@ priv fn Draw.detail(mut d: Draw, r: board.ui.rows.DetailRow, lines: [str], y: f3
     let seen: u64 = 0
     // a narrow board's age: a task's that needs you or stopped is semibold, in its flag's colour;
     // one that has waited too long, and isn't flagged, in the foreground
-    let age_color = if r.flag is .Some(f) { board.image.theme.ink(d.theme, f) } else if r.stale { d.theme.text() } else { dim }
+    let age_color = if r.flag is .Some(f) {
+        board.image.theme.ink(d.theme, f)
+    } else if r.stale {
+        d.theme.text()
+    } else {
+        dim
+    }
     let weight: draw.font.Weight = if age_bold(r) { .Bold } else { .Regular }
     for k in 0..lines.len {
         let y = y + k.to_f32() * m.body_line

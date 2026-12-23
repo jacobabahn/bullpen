@@ -66,7 +66,9 @@ test "the other repos shrink to marks when the words dont fit" {
 }
 
 /// The texts of a repository's counts.
-priv fn parts(needs_n: u64, ready: u64, words: bool) -> Vec<str> { ["${p.0}" for p in act_parts(needs_n, ready, words)] }
+priv fn parts(needs_n: u64, ready: u64, words: bool) -> Vec<str> {
+    ["${p.0}" for p in act_parts(needs_n, ready, words)]
+}
 
 test "the top line counts what you act on in words when they fit" {
     assert parts(2, 3, true) == ["2 need you", "3 ready"]

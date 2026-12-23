@@ -5,7 +5,9 @@ priv fn idea(id: str, state: str, brief: bool) -> board.model.Item {
 }
 
 /// A board on these tasks and three items whose bullpen, in `dir`, logs its arguments and says `out`.
-priv fn with_items(dir: str, move tasks: Vec<board.model.Task>, out: str) -> App needs { bp.Sys } fails { std.sys.IoError, bp.Fail } {
+priv fn with_items(dir: str, move tasks: Vec<board.model.Task>, out: str) -> App
+    needs { bp.Sys } fails { std.sys.IoError, bp.Fail }
+{
     let a = board.app.testing.with_bullpen(dir, move tasks, "#!/bin/sh\necho \"$$*\" >> $dir/log\necho '$out'\n")?
     a.later = [idea("L1", "kept", true), idea("L2", "asks", false), idea("L3", "kept", false)]
     a.settle()
@@ -72,7 +74,9 @@ test "y keeps n drops and j k move the item with bullpen later" {
         // y drops it, and the selection goes on to the next item
         hit(mut a, "ny")
         assert at(a) == "L3"
-        assert board.app.testing.calls(env.dir) == ["later L2 --keep", "later L2 --down", "later L2 --up", "later L2 --drop"]
+        assert board.app.testing.calls(env.dir) == [
+            "later L2 --keep", "later L2 --down", "later L2 --up", "later L2 --drop"
+        ]
         // the last item dropped: the one before it
         hit(mut a, "ny")
         assert at(a) == "L2"
@@ -145,7 +149,9 @@ test "enter shows the item in full" {
         let a = with_items(env.dir, [], "L1  Idea L1")?
         hit(mut a, "L")
         board.app.testing.key(mut a, .Enter)
-        assert a.mode is .Overlay { title, lines, peek } && title == "L1  Idea L1" && lines == ["L1  Idea L1"] && peek is .None
+        assert a.mode is .Overlay { title, lines, peek } && title == "L1  Idea L1" && lines == [
+            "L1  Idea L1"
+        ] && peek is .None
         assert board.app.testing.calls(env.dir) == ["later L1"]
     }
 }

@@ -95,7 +95,9 @@ pub fn Geo.age_width(g: Geo, t: board.ui.rows.TaskRow, f: draw.font.Fonts) -> f3
 /// A task whose age has waited too long, and isn't being asked about: its age is a chip.
 pub fn Geo.overdue(g: Geo, t: board.ui.rows.TaskRow) -> bool { t.stale && t.asked is .None }
 
-pub fn Geo.risk_width(g: Geo, level: str, f: draw.font.Fonts) -> f32 { board.image.chip.risk_width(f, level, g.c.m.label) }
+pub fn Geo.risk_width(g: Geo, level: str, f: draw.font.Fonts) -> f32 {
+    board.image.chip.risk_width(f, level, g.c.m.label)
+}
 
 /// The room a task's repository's name takes before its title's first line (mission
 /// control's inbox): the name at a title's size and a gap; none on a board.

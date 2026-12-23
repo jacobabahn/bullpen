@@ -28,6 +28,9 @@ pub shareable extern service LibC {
     fn cfmakeraw(mut mode: std.os.SockValue) = "cfmakeraw";
     @target(os: "macos")
     fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
+    /// The board's (board/guard.c): the terminal given back if it traps.
+    fn guard(mode: std.os.SockValue) = "bullpen_guard";
+    fn unguard() = "bullpen_unguard";
     /// The files built into a program: each from its package's C source (draw/fonts.c).
     fn font_len(which: u32) -> u32 = "bullpen_font_len";
     fn font_copy(which: u32, mut into: [u8]) = "bullpen_font_copy";
@@ -46,6 +49,11 @@ pub fn raw_mode(fd: i32) -> Option<std.os.SockValue> needs { bp.Sys } {
 }
 
 pub fn restore_mode(fd: i32, mode: std.os.SockValue) needs { bp.Sys } { let _ = LibC.tcsetattr(fd, 0, mode) }
+
+/// Should the board trap, put the terminal back in this mode and off its other screen, then say why.
+pub fn guard(mode: std.os.SockValue) needs { bp.Sys } { LibC.guard(mode) }
+
+pub fn unguard() needs { bp.Sys } { LibC.unguard() }
 
 /// End this process now, its threads as they are (`_exit`).
 pub fn exit_now(code: i32) needs { bp.Sys } { LibC.exit_now(code) }

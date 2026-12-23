@@ -47,7 +47,8 @@ pub fn PathBuilder.new() -> PathBuilder {
 
 pub fn PathBuilder.with_capacity(verbs: u64, points: u64) -> PathBuilder {
     PathBuilder {
-        verbs: Vec.with_capacity(verbs), points: Vec.with_capacity(points), last_move_to_index: 0, move_to_required: true,
+        verbs: Vec.with_capacity(verbs), points: Vec.with_capacity(points), last_move_to_index: 0,
+        move_to_required: true,
     }
 }
 

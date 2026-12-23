@@ -8,26 +8,43 @@ pub struct Group {
     pub tasks: Vec<u64>
 }
 
+/// How many groups the table has.
+priv const GROUPS: u64 = 8
+
 /// The groups that have tasks, each sorted by ID; the closed ones only with `closed`.
 pub fn board_groups(tasks: [Task], closed: bool) -> Vec<Group> {
-    let out: Vec<Group> = []
-    for gi in 0..bp.words.BOARD_GROUPS.len() {
-        let heading = bp.words.BOARD_GROUPS[gi].0
-        if !closed && heading == "Closed" { continue }
-        let ts: Vec<u64> = []
-        for i in 0..tasks.len() {
-            if group_status_in(bp.words.BOARD_GROUPS[gi].1, tasks[i].status) { ts.push(i) }
+    let of: Vec<Vec<u64>> = []
+    for _ in 0..GROUPS { of.push([]) }
+    // most tasks have the status of the one before
+    let last = ""
+    let at = GROUPS
+    for i in 0..tasks.len() {
+        if tasks[i].status != last || i == 0 {
+            last = tasks[i].status.clone()
+            at = group_of(last)
         }
-        ts.sort_by { a, b => Task.num(tasks[a]).cmp(Task.num(tasks[b])) }
-        if !ts.is_empty() { out.push(Group { heading: "$heading", tasks: ts }) }
+        if at < GROUPS { of[at].push(i) }
+    }
+    let out: Vec<Group> = []
+    for gi in 0..GROUPS {
+        let heading = bp.words.BOARD_GROUPS[gi].0
+        if of[gi].is_empty() || (!closed && heading == "Closed") { continue }
+        let ts = std.mem.take(mut of[gi])
+        // they're read in this order
+        let sorted = true
+        for k in 1..ts.len() { if tasks[ts[k]].num() < tasks[ts[k - 1]].num() { sorted = false } }
+        if !sorted { ts.sort_by { a, b => tasks[a].num().cmp(tasks[b].num()) } }
+        out.push(Group { heading: "$heading", tasks: ts })
     }
     out
 }
 
 /// The groups this board shows: board_groups without the tasks it hides.
 pub fn shown_groups(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<Group> {
+    let all = board_groups(tasks, closed)
+    if !cfg.can_hide(me) { return all }
     let out: Vec<Group> = []
-    for g in board_groups(tasks, closed) {
+    for g in all {
         let kept: Vec<u64> = []
         for i in 0..g.tasks.len() {
             let idx = g.tasks[i]
@@ -41,6 +58,7 @@ pub fn shown_groups(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -
 /// How many tasks the board hides, by coordinator in the config's order: those it
 /// would show with the others' tasks on (closed ones only with `closed`).
 pub fn hidden(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<(str, u64)> {
+    if !cfg.can_hide(me) { return [] }
     let hid: Vec<u64> = []
     for g in board_groups(tasks, closed) {
         for i in 0..g.tasks.len() {
@@ -109,9 +127,10 @@ pub fn shown_title(t: Task, cfg: Config, me: Option<str>) -> str {
     "${t.title}"
 }
 
-priv fn group_status_in(statuses: [str], status: str) -> bool {
-    for s in statuses {
-        if s == status { return true }
+/// Which of the groups a status is in: `GROUPS` when it's in none.
+priv fn group_of(status: str) -> u64 {
+    for gi in 0..GROUPS {
+        for s in bp.words.BOARD_GROUPS[gi].1 { if s == status { return gi } }
     }
-    false
+    GROUPS
 }

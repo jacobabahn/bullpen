@@ -232,7 +232,9 @@ priv fn mods_of(ns: Vec<Vec<Option<u32>>>) -> Option<(u8, u32)> {
 priv fn mods(mask: u32) -> u8 { if mask == 0 { 0 } else { ((mask - 1) & 63).to_u8() } }
 
 /// A key of this kind: only one pressed is one.
-priv fn of_kind(code: Code, mods: u8, kind: u32) -> Read { if kind == 2 || kind == 3 { .Dropped } else { got(code, mods) } }
+priv fn of_kind(code: Code, mods: u8, kind: u32) -> Read {
+    if kind == 2 || kind == 3 { .Dropped } else { got(code, mods) }
+}
 
 /// `ESC [ 1 ; mods A` and the like.
 priv fn modified(b: [u8]) -> Read {

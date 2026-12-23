@@ -92,17 +92,11 @@ Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fo
   more than `bp.Sys`, and named in core's `symbols`; a program that doesn't call them needs no C.
 - `std.bytes.Bytes.zeroed(n).into_vec()`, then copy into it.
 
-## Signatures first
+## What can't happen
 
-Everything depends on everything, so a module's signatures land before its bodies:
-
-```blood
-pub fn whose_turn(t: [bp.json.Field]) -> Option<str> { bp.todo("task.whose_turn") }
-```
-
-`bp.todo` has any type and traps when called. Once those are in, all of bullpen checks, and any
-module can be filled in on its own. **A signature that has landed is a promise**: to change one, fix
-every caller in the same commit.
+The Rust's `unwrap` and `expect` are `x ?? bp.never("a kept image")`: it has any type, and traps
+naming the function it's in. A trap ends the program with 101; the board gives the terminal back
+first (`board/guard.c`).
 
 A command `cmd.commands.run` doesn't know runs the Rust build instead, so the command line works at
 every step, and a command goes in that `match` only when all it calls is ported.

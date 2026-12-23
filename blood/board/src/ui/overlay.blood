@@ -9,7 +9,9 @@ pub fn draw_overlay(
     mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, title: str, lines: [str], peek: bool, failed: bool,
 ) {
     let w = area.width.to_u64()
-    board.ui.put_span(mut buf, area, 0, 1, board.screen.span(board.model.fit(title, w.saturating_sub(2)), board.ui.bold()))
+    board.ui.put_span(
+        mut buf, area, 0, 1, board.screen.span(board.model.fit(title, w.saturating_sub(2)), board.ui.bold())
+    )
     let bad = peek && failed
     for j in 0..std.num.min(lines.len(), h.saturating_sub(3)) {
         let l = if bad { board.screen.line_of(lines[j], board.ui.bold()) } else { screen_line(lines[j]) }

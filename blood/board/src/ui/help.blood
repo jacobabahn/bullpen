@@ -72,7 +72,9 @@ priv fn section(mut out: Vec<board.screen.Line>, heading: str, entries: [Entry],
         for text in board.model.wrap(e.what, w.saturating_sub(2 + KEY + 2), 1_000_000) {
             let key = if first { board.model.pad(e.key, KEY) } else { " ".repeat(KEY) }
             first = false
-            let spans: Vec<board.screen.Span> = [board.screen.raw("  "), board.screen.span(key, e.style), board.screen.span("  $text", none)]
+            let spans: Vec<board.screen.Span> = [
+                board.screen.raw("  "), board.screen.span(key, e.style), board.screen.span("  $text", none)
+            ]
             out.push(board.screen.line(move spans))
         }
     }
@@ -99,7 +101,10 @@ priv fn help_lines(w: u64) -> Vec<board.screen.Line> {
         entry_of("triage", "the coordinator is on it"),
         entry_of("ready", "ready to accept"),
         entry_of("finished", "finished: nothing to merge, or a branch to keep"),
-        Entry { key: "${board.ui.REVIEW[0]} ${bp.words.mark("review")}", what: "in review (it turns)", style: board.ui.mark_style("review") },
+        Entry {
+            key: "${board.ui.REVIEW[0]} ${bp.words.mark("review")}", what: "in review (it turns)",
+            style: board.ui.mark_style("review")
+        },
         Entry { key: "${board.ui.WORKING[0]} ${bp.words.mark("working")}", what: "working (it turns)", style: none },
         entry_of("todo", "queued, not started"),
         entry_of("done", "accepted"),
@@ -107,7 +112,10 @@ priv fn help_lines(w: u64) -> Vec<board.screen.Line> {
         Entry { key: "${board.ui.SPINNER[0]}", what: "a command or its tour running", style: board.ui.bold() },
         Entry { key: "▌", what: "needs you; red: stopped", style: none.ink(board.ui.AMBER) },
         Entry { key: "${bp.words.mark("todo")}↻", what: "came from the backlog", style: board.ui.dim() },
-        Entry { key: board.model.agents_badge(2), what: "its worker's sub-agents running, in its age's place", style: board.ui.dim() },
+        Entry {
+            key: board.model.agents_badge(2), what: "its worker's sub-agents running, in its age's place",
+            style: board.ui.dim()
+        },
         Entry { key: "?", what: "an idea asking for a yes", style: board.ui.bold().ink(board.ui.AMBER) },
         Entry { key: "◇", what: "an idea on the list", style: board.ui.dim() },
     ]
@@ -121,11 +129,17 @@ pub fn draw_help(mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, 
     let lines = help_lines(w.saturating_sub(2))
     let room = std.num.max(h.saturating_sub(3), 1) // the title, a blank line, the foot
     let first = std.num.min(top, lines.len().saturating_sub(room))
-    board.ui.put_span(mut buf, area, 0, 1, board.screen.span(board.model.fit("Board keys", w.saturating_sub(2)), board.ui.bold()))
+    board.ui.put_span(
+        mut buf, area, 0, 1, board.screen.span(board.model.fit("Board keys", w.saturating_sub(2)), board.ui.bold())
+    )
     for j in 0..std.num.min(room, lines.len() - first) { board.ui.put(mut buf, area, 2 + j, 1, lines[first + j]) }
     if first > 0 { board.ui.put_span(mut buf, area, 1, w.saturating_sub(3), board.screen.span("↑", board.ui.dim())) }
     let more = first + room < lines.len()
-    if more { board.ui.put_span(mut buf, area, h.saturating_sub(2), w.saturating_sub(3), board.screen.span("↓", board.ui.dim())) }
+    if more {
+        board.ui.put_span(
+            mut buf, area, h.saturating_sub(2), w.saturating_sub(3), board.screen.span("↓", board.ui.dim())
+        )
+    }
     let foot = if more || first > 0 { "j k space scroll · esc returns" } else { "any key returns" }
     let said = board.screen.span(board.model.fit(foot, w.saturating_sub(2)), board.ui.dim())
     board.ui.put_span(mut buf, area, h.saturating_sub(1), 1, said)

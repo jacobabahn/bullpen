@@ -20,7 +20,9 @@ priv fn task(id: str, status: str) -> board.ui.rows.TaskRow {
 
 priv fn line(text: str) -> board.ui.rows.DetailRow { board.ui.rows.DetailRow { text: "$text", lines: 1 } }
 
-priv fn detail(text: str, selected: bool) -> board.ui.rows.Row { .Detail(board.ui.rows.DetailRow { selected, ..line(text) }) }
+priv fn detail(text: str, selected: bool) -> board.ui.rows.Row {
+    .Detail(board.ui.rows.DetailRow { selected, ..line(text) })
+}
 
 priv fn rows(move rows: Vec<board.ui.rows.Row>) -> board.ui.rows.Rows { board.ui.rows.Rows { rows, idw: 5 } }
 
@@ -40,12 +42,16 @@ priv fn draw_in(r: board.ui.rows.Rows, size: board.model.TextSize) -> (Laid, She
 }
 
 /// Small type.
-priv fn drawn(move r: Vec<board.ui.rows.Row>) -> Sheet needs { bp.Sys } fails { bp.Fail } { draw_in(rows(move r), .Small)?.1 }
+priv fn drawn(move r: Vec<board.ui.rows.Row>) -> Sheet needs { bp.Sys } fails { bp.Fail } {
+    draw_in(rows(move r), .Small)?.1
+}
 
 /// The pixels of row i (straight RGBA), where the sheet placed it.
 priv fn row_px(s: Sheet, i: u64) -> Vec<[u8; 4]> {
     let out: Vec<[u8; 4]> = []
-    for y in s.places[i].y..s.places[i].y + s.places[i].h { for x in 0..s.pixmap.w { out.push(s.pixmap.straight(x, y)) } }
+    for y in s.places[i].y..s.places[i].y + s.places[i].h {
+        for x in 0..s.pixmap.w { out.push(s.pixmap.straight(x, y)) }
+    }
     out
 }
 
@@ -95,12 +101,16 @@ test "the image is the lists columns wide and as tall as its rows" {
 test "each row sits under the last and a task row says its id" {
     provide { bp.Sys } {
         let r = rows([
-            .Head { name: "Ready", count: 2 }, .Task(task("BP-1", "ready")), detail("x", false), .Task(task("BP-2", "ready")),
+            .Head { name: "Ready", count: 2 }, .Task(
+                task("BP-1", "ready")
+            ), detail("x", false), .Task(task("BP-2", "ready")),
         ])
         let (laid, s) = draw_in(r, .Small)?
         let ids: [Option<str>; 4] = [.None, .Some("BP-1"), .None, .Some("BP-2")]
         assert s.places.len() == 4
-        for i in 0..4 { assert s.places[i] == Place { row: i, y: laid.tall(0, i), h: laid.heights[i], id: ids[i].clone() } }
+        for i in 0..4 {
+            assert s.places[i] == Place { row: i, y: laid.tall(0, i), h: laid.heights[i], id: ids[i].clone() }
+        }
     }
 }
 
@@ -140,7 +150,9 @@ test "the colours are the terminals" {
     provide { bp.Sys } {
         let theme = draw.theme.Theme.dark()
         theme.red = draw.theme.rgb(200, 10, 20)
-        let r = rows([.Task(task("BP-1", "ready")), .Detail(board.ui.rows.DetailRow { risk: .Some("high"), ..line("2 files") })])
+        let r = rows(
+            [.Task(task("BP-1", "ready")), .Detail(board.ui.rows.DetailRow { risk: .Some("high"), ..line("2 files") })]
+        )
         let (_, s) = draw_on(r, Canvas.new(grid(60), .Small, theme))?
         assert has(row_px(s, 1), theme.red)
     }
@@ -183,11 +195,16 @@ test "larger type makes taller rows with space between tasks and a smaller detai
 
 test "a title is laid out the same selected or not" {
     provide { bp.Sys } {
-        let long = "a title much too long for one row of a board this narrow, which goes on and on, past two of its lines and then a third, and more"
+        let long = std.text.join([
+            "a title much too long for one row of a board this narrow, which goes on and on, past two of its ",
+            "lines and then a third, and more",
+        ], "")
         let all: Vec<Laid> = []
         for selected in [false, true] {
             let other = board.ui.rows.TaskRow { title: "$long", selected, ..task("BP-1", "todo") }
-            let yours = board.ui.rows.TaskRow { title: "$long", yours: true, selected: !selected, ..task("BP-2", "ready") }
+            let yours = board.ui.rows.TaskRow {
+                title: "$long", yours: true, selected: !selected, ..task("BP-2", "ready")
+            }
             all.push(draw_in(rows([.Task(other), .Task(yours)]), .Medium)?.0.clone())
         }
         let laid = all[0].clone()
@@ -229,7 +246,10 @@ test "the scroll marks are drawn in the last column" {
 test "a detail is wrapped by pixels no line breaking with room for its next word" {
     provide { bp.Sys } {
         let f = fonts()
-        let text = "Asks: should the inbox show a coordinator's question above the tasks that need you, or in its repo's group? It can't tell."
+        let text = std.text.join([
+            "Asks: should the inbox show a coordinator's question above the tasks that need you, or in its ",
+            "repo's group? It can't tell.",
+        ], "")
         for size in SIZES {
             let c = canvas(size)
             let r = rows([.Task(task("BP-1", "needs")), .Detail(board.ui.rows.DetailRow { lines: 3, ..line(text) })])
@@ -443,12 +463,16 @@ test "a key a line names is semibold in the foreground" {
     provide { bp.Sys } {
         let theme = draw.theme.Theme.dark()
         // no cap round the a
-        let why = board.ui.rows.DetailRow { loud: true, flag: .Some(.Needs), ..line("Can't reach the API. a token is needed.") }
+        let why = board.ui.rows.DetailRow {
+            loud: true, flag: .Some(.Needs), ..line("Can't reach the API. a token is needed.")
+        }
         let plain = board.ui.rows.DetailRow { text: "Can't reach the API. A token is needed.", ..why.clone() }
         let caps: Vec<u64> = []
         for d in [why, plain] {
             let n: u64 = 0
-            for p in row_px(draw_in(rows([.Detail(d.clone())]), .Medium)?.1, 0) { if p[3] == theme.cap_edge()[3] { n += 1 } }
+            for p in row_px(draw_in(rows([.Detail(d.clone())]), .Medium)?.1, 0) {
+                if p[3] == theme.cap_edge()[3] { n += 1 }
+            }
             caps.push(n)
         }
         assert caps[0] == caps[1]

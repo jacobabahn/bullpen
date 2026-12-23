@@ -21,7 +21,9 @@ pub fn message(a: board.app.App, w: u64, most: u64) -> Vec<board.screen.Span> {
     let rows = std.num.max(std.num.min(MESSAGE_LINES, most), 1)
     let red = board.ui.bold().ink(.Red)
     let green = board.ui.bold().ink(.Green)
-    if asked_item(a) is .Some(i) { return spans_of(board.model.wrap(board.model.item_confirm(a.later[i]), room, rows), red) }
+    if asked_item(a) is .Some(i) {
+        return spans_of(board.model.wrap(board.model.item_confirm(a.later[i]), room, rows), red)
+    }
     if a.pending is .Some(p) && a.find(p.1) is .Some(at) {
         let t = a.tasks[at]
         // the fullest words that fit the rows there are, else the shortest, cut
@@ -118,7 +120,9 @@ pub fn asked_item(a: board.app.App) -> Option<u64> {
 /// or the selected task's keys. When a line is typed there, the cursor's column and the line's
 /// new `from`.
 pub fn draw_bottom(
-    mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, msg: [board.screen.Span],
+    mut buf: board.screen.Buffer, area: board.screen.Rect, a: board.app.App, s: board.ui.Sizes, msg: [
+        board.screen.Span
+    ],
     cur: Option<u64>,
 ) -> Option<Typing> {
     let room = s.w.saturating_sub(2)
@@ -132,7 +136,9 @@ pub fn draw_bottom(
     if a.mode is .Tell { id, text, .. } { return .Some(input_line(mut buf, area, last, "Tell $id:", text)) }
     if a.mode is .Quit {
         let texts: [str; 2] = ["y quits the board   any other key stays", "y quits   n stays"]
-        board.ui.put_span(mut buf, area, last, 1, board.screen.span(board.model.first_fit(texts, room), board.ui.bold()))
+        board.ui.put_span(
+            mut buf, area, last, 1, board.screen.span(board.model.first_fit(texts, room), board.ui.bold())
+        )
     } else if a.mode is .Stale { .. } {
         let said = board.model.fit("n new tour   o the old one   esc cancels", room)
         board.ui.put_span(mut buf, area, last, 1, board.screen.span(said, board.ui.bold()))
@@ -197,7 +203,9 @@ pub fn key_line(keys: [(str, str)]) -> board.screen.Line {
 
 /// A label, then what's typed, at row y: the part around the cursor when it's longer
 /// than the line.
-pub fn input_line(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, label: str, text: board.edit.LineEdit) -> Typing {
+pub fn input_line(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, label: str, text: board.edit.LineEdit
+) -> Typing {
     let x = board.model.width(label) + 2
     let shown = text.shown(area.width.to_u64().saturating_sub(x + 2))
     board.ui.put_span(mut buf, area, y, 1, board.screen.span(label, board.ui.bold()))

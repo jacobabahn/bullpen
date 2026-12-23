@@ -127,6 +127,8 @@ pub struct Task {
     /// The task as its file has it.
     pub obj: Vec<bp.json.Field> = []
     pub id: str = ""
+    /// The number after its prefix: tasks sort by it.
+    pub n: i64 = 0
     pub title: str = ""
     pub status: str = ""
     pub note: Option<str> = .None
@@ -178,6 +180,7 @@ pub fn Task.from_obj(move obj: Vec<bp.json.Field>) -> Option<Task> {
         .None => .None,
     }
     .Some(Task {
+        n: bp.task.task_num(obj),
         obj: obj,
         id: id,
         title: title,
@@ -218,8 +221,7 @@ pub fn Task.with(t: Task, more: bp.json.Value) -> Task {
     }
 }
 
-/// The number after the prefix: tasks sort by it.
-pub fn Task.num(t: Task) -> i64 { bp.task.task_num(t.obj) }
+pub fn Task.num(t: Task) -> i64 { t.n }
 
 /// Does it need you (needs, or stopped)? Core's rule.
 pub fn Task.needs_you(t: Task) -> bool { bp.task.needs_you(t.status) }

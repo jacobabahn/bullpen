@@ -81,7 +81,11 @@ pub fn run(bullpen: str, root: str, args: [str]) -> (bool, str) needs { bp.Sys }
     let cmd = std.sys.command("$bullpen")
     for arg in args { cmd.args.push("$arg") }
     cmd.cwd = "$root"
-    let out = try { std.sys.Process.run_status(cmd)? } catch { e => return (false, "can't run $bullpen: ${bp.io_text(e)}") }
+    let out = try {
+        std.sys.Process.run_status(cmd)?
+    } catch {
+        e => return (false, "can't run $bullpen: ${bp.io_text(e)}")
+    }
     let ok = out.status is .Code { code: 0 }
     (ok, if ok { out.stdout.clone() } else { out.stderr.clone() })
 }
@@ -98,7 +102,11 @@ priv fn keys_changed(job: Job, out: str) -> bool { job is .Accept && out.starts_
 
 /// What a command failed with, as a sentence: "BP-3's agent isn't running."
 pub fn said(line: str) -> str {
-    if line.is_empty() || line.ends_with(".") || line.ends_with("!") || line.ends_with("?") { "$line" } else { "$line." }
+    if line.is_empty() || line.ends_with(".") || line.ends_with("!") || line.ends_with("?") {
+        "$line"
+    } else {
+        "$line."
+    }
 }
 
 pub fn last_line(text: str) -> str {

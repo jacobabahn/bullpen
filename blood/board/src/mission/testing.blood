@@ -3,7 +3,9 @@
 namespace board.mission.testing
 
 /// A repo with a checkout, these coordinators and these tasks (each JSON text); its state folder.
-pub fn repo(state: str, name: str, coordinators: str, tasks: [bp.json.Value]) -> str needs { bp.Sys } fails { std.sys.IoError } {
+pub fn repo(state: str, name: str, coordinators: str, tasks: [bp.json.Value]) -> str
+    needs { bp.Sys } fails { std.sys.IoError }
+{
     let root = "$state/checkouts/$name"
     std.sys.Fs.make_dir_all(root)?
     let dir = "$state/repos/$name"
@@ -37,10 +39,17 @@ pub fn t_with(id: str, status: str, title: str, minutes: i64, more: str) -> bp.j
 }
 
 /// The chief asks to do `act` to this repo's task.
-pub fn ask(state: str, id: str, act: str, repo: str, task: str, minutes: i64) needs { bp.Sys } fails { std.sys.IoError } {
+pub fn ask(state: str, id: str, act: str, repo: str, task: str, minutes: i64)
+    needs { bp.Sys } fails { std.sys.IoError }
+{
     std.sys.Fs.make_dir_all("$state/chief/asks")?
     std.sys.write_text("$state/chief.json", "{\"session\": \"chief\", \"block\": \"b9\"}")?
-    let a = "{\"id\": \"$id\", \"made\": \"${ago(minutes)}\", \"act\": \"$act\", \"argv\": [\"$task\"], \"command\": \"bullpen $act $task\", \"repo\": \"$repo\", \"folder\": \"$state/checkouts/$repo\", \"task\": \"$task\", \"coordinator\": \"\", \"status\": \"ready\", \"rule\": \"accept-high\", \"why\": \"it's what you asked for\", \"answer\": null}"
+    let a = std.text.join([
+        "{\"id\": \"$id\", \"made\": \"${ago(minutes)}\", \"act\": \"$act\", \"argv\": [\"$task\"], ",
+        "\"command\": \"bullpen $act $task\", \"repo\": \"$repo\", \"folder\": \"$state/checkouts/$repo\", ",
+        "\"task\": \"$task\", \"coordinator\": \"\", \"status\": \"ready\", \"rule\": \"accept-high\", ",
+        "\"why\": \"it's what you asked for\", \"answer\": null}",
+    ], "")
     std.sys.write_text("$state/chief/asks/$id.json", a)?
 }
 
@@ -55,7 +64,9 @@ pub fn mission(state: str) -> board.mission.Mission needs { bp.Sys } {
 /// A task: its ID, status and title, waiting since `minutes` back.
 pub fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
     .Dict([
-        bp.json.of("id", bp.json.text(id)), bp.json.of("status", bp.json.text(status)), bp.json.of("title", bp.json.text(title)),
+        bp.json.of("id", bp.json.text(id)), bp.json.of(
+            "status", bp.json.text(status)
+        ), bp.json.of("title", bp.json.text(title)),
         bp.json.of("since", bp.json.text(ago(minutes))),
     ])
 }
@@ -70,13 +81,17 @@ pub fn picked(m: board.mission.Mission) -> str needs { bp.Sys } {
 
 /// The selected task, as "repo BP-1".
 pub fn selected(m: board.mission.Mission) -> str needs { bp.Sys } {
-    let c = m.current_task() ?? bp.todo("a task selected")
+    let c = m.current_task() ?? bp.never("a task selected")
     "${std.path.file_name_view(m.boards[c.app].root) ?? ""} ${m.boards[c.app].tasks[c.task].id}"
 }
 
-pub fn press(mut m: board.mission.Mission, c: u32) -> bool needs { bp.Sys } { m.key(board.keys.Key { code: .Char(c), mods: 0 }) }
+pub fn press(mut m: board.mission.Mission, c: u32) -> bool needs { bp.Sys } {
+    m.key(board.keys.Key { code: .Char(c), mods: 0 })
+}
 
-pub fn key(mut m: board.mission.Mission, code: board.keys.Code) -> bool needs { bp.Sys } { m.key(board.keys.Key { code, mods: 0 }) }
+pub fn key(mut m: board.mission.Mission, code: board.keys.Code) -> bool needs { bp.Sys } {
+    m.key(board.keys.Key { code, mods: 0 })
+}
 
 /// Mission control drawn on a terminal this size.
 pub fn drawn(mut m: board.mission.Mission, w: u16, h: u16) -> board.screen.Frame needs { bp.Sys } {
@@ -86,4 +101,6 @@ pub fn drawn(mut m: board.mission.Mission, w: u16, h: u16) -> board.screen.Frame
 }
 
 /// The screen as text, trailing spaces cut.
-pub fn screen(mut m: board.mission.Mission, w: u16, h: u16) -> Vec<str> needs { bp.Sys } { board.ui.testing.rows(drawn(mut m, w, h)) }
+pub fn screen(mut m: board.mission.Mission, w: u16, h: u16) -> Vec<str> needs { bp.Sys } {
+    board.ui.testing.rows(drawn(mut m, w, h))
+}

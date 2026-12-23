@@ -103,7 +103,8 @@ pub fn plan(v: board.image.View, c: board.image.render.Canvas, f: draw.font.Font
     // the cells of whole rows
     let last = std.num.min(y / ch, rows_n.to_u32()).to_u16()
     let p = Plan {
-        top, end, page: std.num.max(page, 1), laid, whole: sel is .None, first, past, win_at, win_y, win_h, crops: [], sel: .None,
+        top, end, page: std.num.max(page, 1), laid, whole: sel is .None, first, past, win_at, win_y, win_h, crops: [],
+        sel: .None,
         tail: .None, cap: .None, ys, scroll: board.image.render.Marks { up: top > 0, down: end < n },
     }
     let from: u16 = 0
@@ -144,10 +145,12 @@ priv fn block(rows: board.ui.rows.Rows, base: board.ui.rows.Rows) -> Option<(u64
 /// Are they the same row but for the selection: laid out the same?
 priv fn alike(a: board.ui.rows.Row, b: board.ui.rows.Row) -> bool {
     match a {
-        .Task(x) => b is .Task(y) && x.title == y.title && x.yours == y.yours && x.age == y.age && x.risk == y.risk && x.agents == y.agents,
+        .Task(x) => b is .Task(y) && x.title == y.title && x.yours == y.yours && x.age == y.age && x.risk == y.risk &&
+                x.agents == y.agents,
         .Agent(_) => b is .Agent(_),
         .Item(x) => b is .Item(y) && x.title == y.title,
-        .Detail(x) => b is .Detail(y) && x.text == y.text && x.lines == y.lines && x.lead == y.lead && x.stale == y.stale
+        .Detail(x) => b is .Detail(y) && x.text == y.text && x.lines == y.lines && x.lead == y.lead &&
+                x.stale == y.stale
             && x.risk == y.risk && x.stat == y.stat,
         .ItemDetail { text: x, lines: n, .. } => b is .ItemDetail { text: y, lines: m, .. } && x == y && n == m,
         _ => false,
@@ -244,7 +247,11 @@ pub fn Bare.is(b: Bare, row: board.ui.rows.Row) -> bool {
 
 /// When a bare mark's animation began (ms since the board started).
 pub fn Bare.began(b: Bare, row: board.ui.rows.Row) -> u64 {
-    if row is .Task(t) && !board.image.sprite.turns(t.mark) && (try b.settling.get(t.who())) is .Ok(at) { at } else { 0 }
+    if row is .Task(t) && !board.image.sprite.turns(t.mark) && (try b.settling.get(t.who())) is .Ok(at) {
+        at
+    } else {
+        0
+    }
 }
 
 /// The mark a sprite draws for a row whose mark is bare.

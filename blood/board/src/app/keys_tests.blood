@@ -182,7 +182,9 @@ test "what is checked stays while its screen is read again and another prompt st
 }
 
 /// Is a line being typed for this task (a reply to its coordinator, or a word to its worker)?
-priv fn telling(a: App, id: str, reply: bool) -> bool { a.mode is .Tell { id: at, reply: is, .. } && at == id && is == reply }
+priv fn telling(a: App, id: str, reply: bool) -> bool {
+    a.mode is .Tell { id: at, reply: is, .. } && at == id && is == reply
+}
 
 test "i on an ask types an answer for the coordinator" {
     provide { bp.Testing } {
@@ -244,7 +246,9 @@ test "a failure stays until the next action on a task" {
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
         let fails = "#!/bin/sh\necho 'bullpen: the coordinator has no pane' >&2\nexit 1\n"
-        let ts: Vec<board.model.Task> = [board.model.testing.task("BP-1", "needs"), board.model.testing.task("BP-2", "ready")]
+        let ts: Vec<board.model.Task> = [
+            board.model.testing.task("BP-1", "needs"), board.model.testing.task("BP-2", "ready")
+        ]
         let a = board.app.testing.with_bullpen(env.dir, move ts, fails)?
         keys(mut a, "c")
         assert a.msg == failed("the coordinator has no pane")
@@ -290,7 +294,9 @@ test "slash opens the picker or says why not" {
         keys(mut a, "/")
         assert board.app.testing.calls(env.dir) == ["pick --pane"]
         assert a.msg.is_empty() && a.mode is .Normal
-        let a = board.app.testing.with_bullpen(env.dir, [], "#!/bin/sh\necho 'bullpen: no Rex session here' >&2\nexit 1\n")?
+        let a = board.app.testing.with_bullpen(
+            env.dir, [], "#!/bin/sh\necho 'bullpen: no Rex session here' >&2\nexit 1\n"
+        )?
         keys(mut a, "/")
         assert a.msg == failed("no Rex session here")
     }
@@ -298,7 +304,9 @@ test "slash opens the picker or says why not" {
 
 test "ctrl letters dont act as the letters" {
     provide { bp.Testing } {
-        let a = board.app.testing.board_of([board.model.testing.task("BP-1", "ready"), board.model.testing.task("BP-2", "ready")])
+        let a = board.app.testing.board_of(
+            [board.model.testing.task("BP-1", "ready"), board.model.testing.task("BP-2", "ready")]
+        )
         a.settle()
         for c: u32 in "aqlk".chars() { let _ = board.app.testing.ctrl(mut a, c) }
         assert a.pending is .None && a.mode is .Normal && a.msg.is_empty()
@@ -312,7 +320,9 @@ test "l and o say what they did" {
     provide { bp.Testing } {
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
-        let ts: Vec<board.model.Task> = [board.app.testing.owned("BP-1", "needs", "c1"), board.app.testing.owned("BP-2", "needs", "c2")]
+        let ts: Vec<board.model.Task> = [
+            board.app.testing.owned("BP-1", "needs", "c1"), board.app.testing.owned("BP-2", "needs", "c2")
+        ]
         let a = board.app.testing.with_bullpen(env.dir, move ts, "#!/bin/sh\nexit 0\n")?
         a.cfg.coordinators = ["c1", "c2"]
         a.me = .Some("c1")
@@ -328,7 +338,9 @@ test "l and o say what they did" {
         keys(mut a, "l")
         assert a.msg.text == "Grouped layout."
         // a setting that can't be saved says why, in red
-        let a = board.app.testing.with_bullpen(env.dir, [], "#!/bin/sh\necho 'bullpen: config.json is read-only' >&2\nexit 1\n")?
+        let a = board.app.testing.with_bullpen(
+            env.dir, [], "#!/bin/sh\necho 'bullpen: config.json is read-only' >&2\nexit 1\n"
+        )?
         keys(mut a, "l")
         assert a.msg == failed("config.json is read-only")
     }
@@ -344,7 +356,9 @@ priv fn peek_at(mut a: App, id: str) needs { bp.Sys } {
 
 test "a peek returns on esc or q and stays on other keys" {
     provide { bp.Testing } {
-        let a = board.app.testing.board_of([board.model.testing.task("BP-1", "working"), board.model.testing.task("BP-2", "ready")])
+        let a = board.app.testing.board_of(
+            [board.model.testing.task("BP-1", "working"), board.model.testing.task("BP-2", "ready")]
+        )
         let back: Vec<board.keys.Code> = [.Esc, .Char('q')]
         for code in back {
             peek_at(mut a, "BP-1")
@@ -457,7 +471,11 @@ test "g on a task that isnt ready or in review says why not" {
             let a = one("BP-1", status)
             keys(mut a, "g")
             assert a.mode is .Normal
-            assert a.msg.text == if status == "finished" { "BP-1 has no code to tour." } else { "BP-1 gets a tour once it's in review." }
+            assert a.msg.text == if status == "finished" {
+                "BP-1 has no code to tour."
+            } else {
+                "BP-1 gets a tour once it's in review."
+            }
         }
     }
 }
@@ -477,7 +495,9 @@ test "g opens a current tour or has one written" {
         // being written: no need to look, `--pane` opens it once it's done
         let env = bp.testenv.new()?
         defer bp.testenv.close(move env)
-        let ts: Vec<board.model.Task> = [board.model.testing.task_with("BP-1", "review", "{\"tour\": {\"state\": \"writing\"}}")]
+        let ts: Vec<board.model.Task> = [
+            board.model.testing.task_with("BP-1", "review", "{\"tour\": {\"state\": \"writing\"}}")
+        ]
         let a = board.app.testing.with_bullpen(env.dir, move ts, board.app.testing.fake(env.dir, "writing"))?
         keys(mut a, "g")
         assert board.app.testing.calls(env.dir) == ["tour BP-1 --pane"]

@@ -3,7 +3,10 @@ namespace board.image
 
 /// The images a mark's frames are in: those placed at z 1 that aren't the scroll marks'.
 priv fn marks_placed(out: str) -> Vec<str> {
-    [c.clone() for c in board.image.testing.commands(out) if c.starts_with("a=p") && c.contains(",z=1,") && !c.contains(",c=1,")]
+    [
+        c.clone() for c in board.image.testing.commands(out)
+            if c.starts_with("a=p") && c.contains(",z=1,") && !c.contains(",c=1,")
+    ]
 }
 
 priv fn a_task(id: str, status: str, title: str) -> board.model.Task {
@@ -12,7 +15,9 @@ priv fn a_task(id: str, status: str, title: str) -> board.model.Task {
 
 test "a working tasks mark turns by placing another frame not sending the list" {
     provide { bp.Testing } {
-        let l = board.image.testing.asked_of([a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "todo")])
+        let l = board.image.testing.asked_of(
+            [a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "todo")]
+        )
         let marks = marks_placed(l.frame())
         assert marks.len() == 1 // BP-1's, over the list
         // a frame later: the same placement, cropped to the next frame; nothing else
@@ -31,7 +36,9 @@ test "a working tasks mark turns by placing another frame not sending the list" 
 
 test "with motion off the marks are still in the list and time sends nothing" {
     provide { bp.Testing } {
-        let ts: Vec<board.model.Task> = [a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "review")]
+        let ts: Vec<board.model.Task> = [
+            a_task("BP-1", "working", "Working"), board.model.testing.task("BP-2", "review")
+        ]
         let l = board.image.testing.look_of(move ts)
         l.a.cfg = l.a.cfg.with(board.model.testing.json("{\"board_motion\": false}"))
         let _ = l.asked()
@@ -87,11 +94,15 @@ test "a j or k sends its new images before anything moves and takes the old off 
             let c = board.image.testing.commands(l.frame_in(40, 40))
             // no cell is left without its image while the new block is on its way (BP-1's
             // was kept: it's only placed)
-            let put = board.image.testing.first(c, "a=p") ?? bp.todo("a placement")
+            let put = board.image.testing.first(c, "a=p") ?? bp.never("a placement")
             if board.image.testing.last(c, "a=t") is .Some(sent) { assert sent < put } else { assert sel == "BP-1" }
             let off: Option<u64> = .None
             for i in 0..c.len() {
-                if off is .None && (c[i].starts_with("a=d,d=I") || (c[i].starts_with("a=d,d=i,") && !c[i].contains("p="))) { off = .Some(i) }
+                if off is .None && (
+                    c[i].starts_with("a=d,d=I") || (c[i].starts_with("a=d,d=i,") && !c[i].contains("p="))
+                ) {
+                    off = .Some(i)
+                }
             }
             assert board.image.testing.last(c, "a=p") is .Some(moved) && off is .Some(gone) && moved < gone
         }
@@ -137,7 +148,7 @@ test "the list is sent again for a change on screen or scrolling out of its wind
         }
         // a task off screen but in the window changes: nothing is sent; one shown changes:
         // the list is
-        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let v = l.a.r#view.clone() ?? bp.never("a view")
         let c = canvas(v.cols.to_u64(), board.image.testing.cell(10, 20), l.a.cfg.text_size, draw.theme.Theme.dark())
         let plan = board.image.pieces.plan(v, c, draw.font.Fonts.builtin(), l.p.window_shown())
         let off = ""
@@ -204,7 +215,9 @@ test "no image is over the terminals limit and one cut up covers its cells once"
         let ts: Vec<board.model.Task> = [a_task("BP-$i", statuses[i % 4], long) for i in 1u64..71]
         ts[0] = board.ui.testing.asking("BP-1")
         let l = board.image.testing.look_of(move ts)
-        l.a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0, \"board_text_size\": \"large\", \"board_motion\": true}")
+        l.a.cfg = board.model.testing.config(
+            "{\"board_bottom_gap\": 0, \"board_text_size\": \"large\", \"board_motion\": true}"
+        )
         let _ = l.asked()
         l.p.cell = .Some(board.image.testing.cell(19, 37))
         let first = l.frame_in(300, 100)
@@ -215,7 +228,7 @@ test "no image is over the terminals limit and one cut up covers its cells once"
         let sizes = draw.cut.uploaded(out)
         for (w, h) in sizes { assert draw.cut.fits(w, h) }
         // the list's window was cut: its pieces are the board's width, and more than two
-        let v = l.a.r#view.clone() ?? bp.todo("a view")
+        let v = l.a.r#view.clone() ?? bp.never("a view")
         let wide: u64 = 0
         for (w, _) in sizes { if w == v.cols.to_u32() * 19 { wide += 1 } }
         assert wide > 6
@@ -240,9 +253,20 @@ test "render draws what needs you in its colour with nothing behind it in both t
     provide { bp.Testing } {
         let since = board.mission.testing.ago(0)
         let ts: Vec<board.model.Task> = [
-            board.model.testing.task_with("BP-1", "needs", "{\"title\": \"Pick one\", \"why\": \"Asks: python3 or python?\", \"since\": \"$since\"}"),
-            board.model.testing.task_with("BP-2", "stopped", "{\"title\": \"Notes\", \"why\": \"Its agent exited.\", \"since\": \"$since\"}"),
-            board.model.testing.task_with("BP-3", "ready", "{\"title\": \"Doctor\", \"diffstat\": \"1 file, +4 −1\", \"risk\": {\"level\": \"high\", \"why\": \"x\"}}"),
+            board.model.testing.task_with(
+                "BP-1", "needs",
+                "{\"title\": \"Pick one\", \"why\": \"Asks: python3 or python?\", \"since\": \"$since\"}"
+            ),
+            board.model.testing.task_with(
+                "BP-2", "stopped", "{\"title\": \"Notes\", \"why\": \"Its agent exited.\", \"since\": \"$since\"}"
+            ),
+            board.model.testing.task_with(
+                "BP-3", "ready",
+                std.text.join([
+                    "{\"title\": \"Doctor\", \"diffstat\": \"1 file, +4 −1\", \"risk\": {\"level\": ",
+                    "\"high\", \"why\": \"x\"}}",
+                ], "")
+            ),
             a_task("BP-4", "todo", "Later"),
         ]
         let a = board.app.testing.board_of(move ts)

@@ -5,7 +5,8 @@ priv fn on() -> Canvas { Canvas.new(Grid { cols: 40, cell_w: 10, cell_h: 20 }, .
 
 priv fn working_row(agents: u64) -> board.ui.rows.TaskRow {
     board.ui.rows.TaskRow {
-        id: "BP-1", title: "A title long enough to wrap to a second line in this list", mark: .Working, age: "18m", agents: .Some(agents),
+        id: "BP-1", title: "A title long enough to wrap to a second line in this list", mark: .Working, age: "18m",
+        agents: .Some(agents),
     }
 }
 
@@ -25,7 +26,9 @@ priv fn sheet(move rows: Vec<board.ui.rows.Row>) -> (Laid, Sheet) needs { bp.Sys
 /// How many pixels are drawn in columns [x0, x1) of row i.
 priv fn inked(s: Sheet, x0: u32, x1: u32, i: u64) -> u64 {
     let n: u64 = 0
-    for y in s.places[i].y..s.places[i].y + s.places[i].h { for x in x0..x1 { if s.pixmap.pixel(x, y)[3] > 0 { n += 1 } } }
+    for y in s.places[i].y..s.places[i].y + s.places[i].h {
+        for x in x0..x1 { if s.pixmap.pixel(x, y)[3] > 0 { n += 1 } }
+    }
     n
 }
 
@@ -49,7 +52,9 @@ test "a working tasks title wraps the same with its badge in its ages place or w
 test "the selected tasks sub agents are a line each one body line high" {
     provide { bp.Sys } {
         let t = board.ui.rows.TaskRow { selected: true, ..working_row(2) }
-        let (laid, s) = sheet([.Task(t), agent_line("Read the code", "reading render.rs"), agent_line("Write the docs", "")])?
+        let (laid, s) = sheet(
+            [.Task(t), agent_line("Read the code", "reading render.rs"), agent_line("Write the docs", "")]
+        )?
         let c = on()
         assert laid.heights[1] == c.m.body_line.round().to_u32()
         let right = c.right().to_u32()
@@ -63,9 +68,16 @@ test "the selected tasks sub agents are a line each one body line high" {
 
 priv fn a_board() -> board.app.App needs { bp.Sys } {
     let at = bp.timeutil.iso_now()
-    let one = board.model.testing.task("BP-1", "working").with(board.model.testing.json("{\"title\": \"Port the keeper\"}"))
-    one.agents = [board.model.testing.sub("Read the code", "Reading render.rs", at), board.model.testing.sub("Write the docs", "", at)]
-    let two = board.model.testing.task("BP-2", "working").with(board.model.testing.json("{\"title\": \"Fix the watcher\"}"))
+    let one = board.model.testing.task("BP-1", "working").with(
+        board.model.testing.json("{\"title\": \"Port the keeper\"}")
+    )
+    one.agents = [
+        board.model.testing.sub("Read the code", "Reading render.rs", at),
+        board.model.testing.sub("Write the docs", "", at)
+    ]
+    let two = board.model.testing.task("BP-2", "working").with(
+        board.model.testing.json("{\"title\": \"Fix the watcher\"}")
+    )
     let a = board.app.testing.board_of([one, two])
     a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0}")
     a.look = .Image
@@ -76,7 +88,7 @@ priv fn a_board() -> board.app.App needs { bp.Sys } {
 priv fn laid_out(mut a: board.app.App, sel: str) -> board.image.View needs { bp.Sys } {
     a.sel = .Some("$sel")
     let _ = board.ui.testing.screen(mut a, 40, 24)
-    a.r#view.clone() ?? bp.todo("a view")
+    a.r#view.clone() ?? bp.never("a view")
 }
 
 /// The sub-agents' lines' roles.

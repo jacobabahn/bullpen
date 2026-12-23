@@ -58,7 +58,9 @@ pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
         }
     }
     if out.state.is_empty() || out.bullpen.is_empty() {
-        fail bp.said("usage: bullpen-board --mission --state <state folder> --bullpen <program> (`bullpen mission` runs it)")
+        fail bp.said(
+            "usage: bullpen-board --mission --state <state folder> --bullpen <program> (`bullpen mission` runs it)"
+        )
     }
     if repo is .Some(dir) && task is .Some(id) { out.select = .Some(board.mission.Sel { dir, id }) }
     out
@@ -169,7 +171,9 @@ priv fn rereads(e: board.crew.Event) -> bool {
 priv fn asked(mut m: board.mission.Mission) -> Vec<board.crew.Work> {
     let out: Vec<board.crew.Work> = []
     for i in 0..m.boards.len() {
-        for ask in std.mem.take(mut m.boards[i].asks) { out.push(.Ask { dir: m.boards[i].dir.clone(), ask: ask.clone() }) }
+        for ask in std.mem.take(mut m.boards[i].asks) {
+            out.push(.Ask { dir: m.boards[i].dir.clone(), ask: ask.clone() })
+        }
     }
     for answer in std.mem.take(mut m.asks) {
         out.push(.Say { bullpen: m.bullpen.clone(), state: m.state.clone(), answer: answer.clone() })
@@ -182,10 +186,10 @@ priv fn asked(mut m: board.mission.Mission) -> Vec<board.crew.Work> {
 priv fn show(
     mut t: board.tty.Tty, mut m: board.mission.Mission, mut picture: board.image.Picture, gate: board.image.term.Gate,
 ) -> Option<bool> needs { bp.Sys } {
+    if t.fit() { picture.resized() }
     m.image = picture.drawing(m)
     // each repository's board says its tasks' lines as the image look does
     for i in 0..m.boards.len() { m.boards[i].image = m.image }
-    t.fit()
     board.mission.draw.draw_mission(mut t.term.frame, mut m)
     t.term.present(mut t.out)
     let again = picture.show(mut m, gate, mut t.out)
@@ -208,10 +212,7 @@ priv fn handle(
         .Key(k) => return m.handle(.Key(k)),
         .Paste(text) => return m.handle(.Paste(text.clone())),
         .Changed => return m.handle(.Changed),
-        .Redraw => {
-            picture.resized()
-            return m.handle(.Redraw)
-        }
+        .Redraw => return m.handle(.Redraw),
         .Answered(a) => {
             picture.answered(a)
             // what was typed while it read the answers

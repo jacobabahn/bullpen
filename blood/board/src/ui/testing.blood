@@ -53,11 +53,17 @@ pub fn tone_of(mut a: board.app.App, w: u16, h: u16, text: str) -> Option<board.
     .Some(c.fg)
 }
 
-pub const QUESTION: str = "Pick: candidate 4 (one rule for who sees to a task), 3 (reviews that ask before they block), or both. 4 changes how triage works for every coordinator; 3 only touches the reviewer's prompt and is easy to undo."
+pub fn question() -> str {
+    let ask = "Pick: candidate 4 (one rule for who sees to a task), 3 (reviews that ask before they block), or both."
+    let why = "4 changes how triage works for every coordinator; 3 only touches the reviewer's prompt and is easy to undo."
+    "$ask $why"
+}
 
 pub fn asking(id: str) -> board.model.Task {
     let o: Vec<bp.json.Field> = [
-        bp.json.of("status", bp.json.text("needs")), bp.json.of("ask", .Bool(true)), bp.json.of("why", bp.json.text(QUESTION)),
+        bp.json.of(
+            "status", bp.json.text("needs")
+        ), bp.json.of("ask", .Bool(true)), bp.json.of("why", bp.json.text(question())),
         bp.json.of("title", bp.json.text("Architecture round 2: review")),
     ]
     ready(id).with(.Dict(o))
@@ -78,7 +84,7 @@ pub fn on(f: board.screen.Frame, x: u16, y: u16, what: u16) -> bool { f.buf.cell
 pub fn has(s: [str], text: str) -> bool { s.any { r => r.contains(text) } }
 
 /// The first row with this text.
-pub fn at(s: [str], text: str) -> u64 { s.find_index({ r => r.contains(text) }) ?? bp.todo("no row has $text") }
+pub fn at(s: [str], text: str) -> u64 { s.find_index({ r => r.contains(text) }) ?? bp.never("no row has $text") }
 
 /// A time these minutes ago.
 pub fn ago(m: i64) -> str needs { bp.Sys } {

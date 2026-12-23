@@ -128,7 +128,7 @@ pub fn Screen.show(mut s: Screen, move wants: Vec<Want>, mut out: std.bytes.Byte
             }
         }
         let new: Shown = if pos is .Some(i) {
-            s.kept.remove(i) ?? bp.todo("a kept image")
+            s.kept.remove(i) ?? bp.never("a kept image")
         } else if w.png is .Some(png) {
             s.send(png, w.key, mut out, w.slot)
         } else {
@@ -142,11 +142,11 @@ pub fn Screen.show(mut s: Screen, move wants: Vec<Want>, mut out: std.bytes.Byte
             }
         }
         if oi is .Some(j) {
-            old.push(s.shown.remove(j) ?? bp.todo("a shown image"))
+            old.push(s.shown.remove(j) ?? bp.never("a shown image"))
         }
         let at: u64 = 0
         while at < s.shown.len() && s.shown[at].slot.cmp(w.slot) is .Less { at += 1 }
-        s.shown.insert(at, new) ?? bp.todo("a shown image")
+        s.shown.insert(at, new) ?? bp.never("a shown image")
     }
     for w in wants {
         s.place(w, mut out)
@@ -178,8 +178,8 @@ pub fn Screen.preload(mut s: Screen, move wants: Vec<Want>, mut out: std.bytes.B
             }
         }
         if pos is .Some(i) {
-            let it = s.kept.remove(i) ?? bp.todo("a kept image")
-            s.kept.insert(0, move it) ?? bp.todo("a kept image")
+            let it = s.kept.remove(i) ?? bp.never("a kept image")
+            s.kept.insert(0, move it) ?? bp.never("a kept image")
         }
     }
     for w in wants {
@@ -317,11 +317,11 @@ priv fn Screen.keep(mut s: Screen, move img: Shown, mut out: std.bytes.Bytes) {
     if !img.places.is_empty() {
         img.hide(mut out)
     }
-    s.kept.insert(0, move img) ?? bp.todo("a kept image")
+    s.kept.insert(0, move img) ?? bp.never("a kept image")
     let i: u64 = 0
     while i < s.kept.len() {
         if s.kept[i].key == 0 {
-            let gone = s.kept.remove(i) ?? bp.todo("a kept image")
+            let gone = s.kept.remove(i) ?? bp.never("a kept image")
             gone.delete(mut out)
         } else {
             i += 1
@@ -336,13 +336,13 @@ priv fn Screen.keep(mut s: Screen, move img: Shown, mut out: std.bytes.Bytes) {
     while k > 1 {
         k -= 1
         let at = lists[k]
-        let gone = s.kept.remove(at) ?? bp.todo("a kept image")
+        let gone = s.kept.remove(at) ?? bp.never("a kept image")
         gone.delete(mut out)
     }
     // the rest by count, then all by bytes
     let at = std.num.min(KEEP, s.kept.len())
     while s.kept.len() > at {
-        let gone = s.kept.remove(at) ?? bp.todo("a kept image")
+        let gone = s.kept.remove(at) ?? bp.never("a kept image")
         gone.delete(mut out)
     }
     s.room(0, mut out)
@@ -376,15 +376,15 @@ priv fn Screen.place(mut s: Screen, w: Want, mut out: std.bytes.Bytes) {
             let pieces = s.shown[index].split(at)
             for q in move pieces { now.push(q) }
             if pos is .Some(j) {
-                let old = s.shown[index].places.remove(j) ?? bp.todo("a placement")
-                s.shown[index].places.insert(j, at) ?? bp.todo("a placement")
+                let old = s.shown[index].places.remove(j) ?? bp.never("a placement")
+                s.shown[index].places.insert(j, at) ?? bp.never("a placement")
                 gone.push(old)
             } else {
                 let at_i: u64 = 0
                 while at_i < s.shown[index].places.len() && s.shown[index].places[at_i].p < at.p {
                     at_i += 1
                 }
-                s.shown[index].places.insert(at_i, at) ?? bp.todo("a placement")
+                s.shown[index].places.insert(at_i, at) ?? bp.never("a placement")
             }
         }
     }
@@ -407,7 +407,7 @@ priv fn Screen.place(mut s: Screen, w: Want, mut out: std.bytes.Bytes) {
             }
         }
         if pos is .Some(j) {
-            let old = s.shown[index].places.remove(j) ?? bp.todo("a placement")
+            let old = s.shown[index].places.remove(j) ?? bp.never("a placement")
             gone.push(old)
         }
     }
