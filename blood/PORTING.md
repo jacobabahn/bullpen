@@ -52,6 +52,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
 | `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
 | `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
+| `s.trim()`, `.lines()`, `.split_whitespace()` | `bp.rs.trim(s)`, `.trim_start`, `.trim_end`, `.lines`, `.words`: `std`'s know only ASCII whitespace |
 | `Box<dyn Fn>` in a field, `dyn Trait`, a table of functions | an `enum` and a `match`: closures can't be stored, and a `fn(…)` type can't say `needs` |
 | `cmd_x(argv: &[String]) -> Res<i32>` | `pub fn cmd_x(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail }`, and a row in `cmd.commands.run` |
 | `catch_unwind` | nothing: Blood has no unwinding. Make it a failure and catch that |
@@ -61,6 +62,8 @@ A function that returns a reference returns a view: `-> view str from { t }`,
 `-> [Field] from { t }`. A struct can't be returned as an empty view, a slice (`o[0..0]`) or `""`
 can.
 Clone when the Rust clones, not to quiet the checker: speed is measured.
+A function that returns a `Vec<view str>` of its text takes it as `s: view str`, with no `from`:
+taken as `s: str`, a caller can't pass it a view (`view_escapes`).
 
 ## Signatures first
 

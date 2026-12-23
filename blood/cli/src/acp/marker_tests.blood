@@ -1,0 +1,68 @@
+namespace cmd.acp.marker
+
+priv fn wrapped(message: str) -> str {
+    "<t3_code_instructions>\n## T3 Code interaction mode: Default\n</t3_code_instructions>\n\n<user_request>\n[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\n$message\n</user_request>"
+}
+
+test "each marker is read bare or in T3's wrapping" {
+    let a = attach("BP-902", "/r")
+    assert read(a) == .Attach("BP-902")
+    assert read(wrapped(a)) == .Attach("BP-902")
+    assert read(attach("c1", "/r")) == .Attach("c1")
+    let m = mirror("BP-902", "coordinator", "rebase on main and rerun the tests")
+    assert m == "[bullpen BP-902] coordinator: rebase on main and rerun the tests"
+    assert read("[T3 Code: this message came through T3 Code's tools.]\n\n$m") == .Mirror("BP-902")
+    let c = catch_up("BP-902", 3, "14:02")
+    assert c == "[bullpen catch-up BP-902: 3 turns since 14:02]"
+    assert read(wrapped(c)) == .CatchUp("BP-902")
+    assert catch_up("c2", 1, "") == "[bullpen catch-up c2: 1 turn]"
+    let r = ready("BP-902", 2)
+    assert r == "[bullpen ready BP-902: ask 2]"
+    assert read(wrapped(r)) == .Ready("BP-902", 2)
+    assert read("[bullpen ready BP-902: ask]") == .Typed
+    assert handoff("c1", ["claude", "agy", "claude"]) == "[bullpen handoff c1: claude to agy to claude]"
+    let h = handoff("c1", ["claude", "agy"])
+    assert h == "[bullpen handoff c1: claude to agy]"
+    assert read(wrapped(h)) == .Handoff("c1")
+    assert read("[bullpen handoff: claude to agy]") == .Typed
+}
+
+test "an attach names its repo's root, spaces and all" {
+    let a = attach("c2", "/home/me/My Repos/DynastyDesk")
+    assert a == "[bullpen attach c2 /home/me/My Repos/DynastyDesk]"
+    assert attach_root(wrapped(a)) == .Some("/home/me/My Repos/DynastyDesk")
+    assert attach_root("[bullpen attach c2]") is .None
+    assert attach_root("[bullpen c2] coordinator: /home/me") is .None
+}
+
+test "what the person types has no marker" {
+    assert read("please rebase") == .Typed
+    assert read("[bullpen] hi") == .Typed
+    assert read("[bullpen something else]") == .Typed
+    assert read("[bullpen attach nobody]") == .Typed
+    let far = "${std.text.repeat("x", 500)}[bullpen BP-1] coordinator"
+    assert read(far) == .Typed
+    assert read(wrapped("rebase please")) == .Typed
+}
+
+test "a review marker names its task and round" {
+    let r = review("BP-902", 2)
+    assert r == "[bullpen review BP-902: round 2]"
+    assert read(r) == .Review("BP-902")
+    assert read(wrapped(r)) == .Review("BP-902")
+    assert read("[bullpen review nobody: round 1]") == .Typed
+}
+
+test "the person's words come out of T3's wrapping" {
+    assert words("  please rebase\n") == "please rebase"
+    assert words(wrapped("rebase please\nthen test")) == "rebase please\nthen test"
+    let bare = "<t3_code_instructions>\nx\n</t3_code_instructions>\n\n<user_request>\nhello\n</user_request>"
+    assert words(bare) == "hello"
+}
+
+test "an ask is the chief's" {
+    assert read(ask("chief", "A3")) == .Ask("A3")
+    assert read("[bullpen ask chief: A]") == .Typed
+    assert read("[bullpen ask c1: A3]") == .Typed
+    assert read("[bullpen ready c1: ask +7]") == .Ready("c1", 7)
+}

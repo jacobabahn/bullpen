@@ -1,0 +1,15 @@
+/// The chief in T3 (docs/acp.md, The chief): one thread for the machine's chief, beside the
+/// repositories' agents.
+namespace cmd.acp.chief
+
+pub const ID: str = "chief"
+pub const TITLE: str = "chief · bullpen's chief"
+pub const PROJECT: str = "bullpen's chief"
+
+pub fn is_ask(word: str) -> bool {
+    if word.len() < 2 || !word.starts_with("A") { return false }
+    for i in 1..word.len() {
+        if !std.text.is_ascii_digit(word.byte(i)) { return false }
+    }
+    true
+}

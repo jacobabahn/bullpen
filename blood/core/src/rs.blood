@@ -1,0 +1,93 @@
+/// Rust's `str` methods where Blood's `std` does otherwise: its `trim`, `lines` and
+/// `split_whitespace` know only ASCII whitespace (and not \x0b), Rust's all of Unicode's.
+namespace bp.rs
+
+/// Where s's first character that isn't whitespace starts; its length when there is none.
+priv fn first(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(d.c) { return i }
+        i += d.len
+    }
+    i
+}
+
+/// Where s's last character that isn't whitespace ends; 0 when there is none.
+priv fn last(s: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let at = std.text.char_start_before(s, end)
+        if !std.text.is_whitespace(std.text.decode_char(s, at).c) { return end }
+        end = at
+    }
+    0
+}
+
+/// `str::trim_start`.
+pub fn trim_start(s: str) -> view str from { s } { s[first(s)..] }
+
+/// `str::trim_end`.
+pub fn trim_end(s: str) -> view str from { s } { s[..last(s)] }
+
+/// `str::trim`.
+pub fn trim(s: str) -> view str from { s } {
+    let from = first(s)
+    if from == s.len() { return "" }
+    s[from..last(s)]
+}
+
+/// `str::lines`: split at each \n, a \r before it dropped (one that ends the text stays).
+pub fn lines(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    while from < s.len() {
+        let nl = s.find_from("\n", from) ?? s.len()
+        let end = if nl < s.len() && nl > from && s.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+        let l: view str = s[from..end]
+        out.push(l)
+        from = nl + 1
+    }
+    out
+}
+
+/// `str::split_whitespace`.
+pub fn words(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if std.text.is_whitespace(d.c) {
+            if from < i {
+                let w: view str = s[from..i]
+                out.push(w)
+            }
+            from = i + d.len
+        }
+        i += d.len
+    }
+    if from < s.len() {
+        let w: view str = s[from..]
+        out.push(w)
+    }
+    out
+}
+
+test "whitespace is Unicode's" {
+    assert trim(" \u{b}\u{a0}\u{3000}é x\u{2028}\u{85}\n") == "é x"
+    assert trim(" \u{a0} ") == ""
+    assert trim("") == ""
+    assert trim_start("\u{b} a ") == "a "
+    assert trim_end(" a \u{b}") == " a"
+    let w = words("\u{a0}one\u{b}two  é\u{3000}")
+    assert w.len() == 3 && w[0] == "one" && w[1] == "two" && w[2] == "é"
+}
+
+test "lines are Rust's" {
+    let l = lines("a\r\n\r\nb\rc\n\nd\r")
+    assert l.len() == 5
+    assert l[0] == "a" && l[1] == "" && l[2] == "b\rc" && l[3] == "" && l[4] == "d\r"
+    assert lines("").len() == 0
+    assert lines("\n").len() == 1
+}
