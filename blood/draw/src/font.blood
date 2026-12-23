@@ -11,40 +11,261 @@ pub enum Weight {
     Bold
 }
 
+/// A coverage mask of one glyph, and where it sits from the pen (left, top of the
+/// baseline).
+priv struct Glyph {
+    mask: Option<draw.skia.Mask>
+    left: i32
+    top: i32
+}
+
+/// A face, and its tabular figures, by their glyphs' names ("zero.tf"…; 0: it hasn't that one).
+priv struct Figured {
+    face: draw.ttf.Face
+    figures: [u16; 10]
+}
+
 /// The faces text is drawn from, and the glyphs drawn so far.
-pub struct Fonts { priv todo: bool }
+pub struct Fonts {
+    /// the font's own, regular then bold (or one for both: `fake_bold`), then Inter's two, for a
+    /// character a font file lacks
+    priv faces: Vec<Figured>
+    /// a font file's: bold is its regular drawn heavier
+    priv fake_bold: bool
+    priv cache: Map<u64, Glyph>
+}
+
+/// The least of its room a text cut at a word's end fills: under it, it's cut in the word.
+const FILL: f32 = 0.5
+
+/// Where `tabular`'s figures start: U+E000 is zero.
+const TABULAR: u32 = 0xE000
+
+const NAMES: [str; 10] = [
+    "zero.tf", "one.tf", "two.tf", "three.tf", "four.tf", "five.tf", "six.tf", "seven.tf", "eight.tf", "nine.tf",
+]
+
+priv fn figured(move face: draw.ttf.Face) -> Figured {
+    let figures: [u16; 10] = [0; 10]
+    for g in 0..face.number_of_glyphs() {
+        let .Some(name) = face.glyph_name(g) else { continue }
+        for n in 0..NAMES.len() {
+            if NAMES[n] == name { figures[n] = g }
+        }
+    }
+    Figured { face, figures }
+}
+
+priv fn built_in(f: draw.fonts.File) -> Figured needs { bp.Sys } {
+    let face = draw.ttf.Face.parse(draw.fonts.bytes(f), 0) ?? bp.todo("the built-in font parses")
+    figured(face)
+}
+
+/// A font that's one face for both weights, with Inter for what it lacks.
+priv fn alone(move own: Figured) -> Fonts needs { bp.Sys } {
+    let faces: Vec<Figured> = [own, built_in(.Regular), built_in(.Semibold)]
+    Fonts { faces, fake_bold: true, cache: Map.new() }
+}
 
 /// Inter, built in.
-pub fn Fonts.builtin() -> Fonts needs { bp.Sys } { bp.todo("draw.font.Fonts.builtin") }
+pub fn Fonts.builtin() -> Fonts needs { bp.Sys } {
+    Fonts { faces: [built_in(.Regular), built_in(.Semibold)], fake_bold: false, cache: Map.new() }
+}
 
 /// JetBrains Mono, built in, with Inter for what it lacks: code.
-pub fn Fonts.mono() -> Fonts needs { bp.Sys } { bp.todo("draw.font.Fonts.mono") }
+pub fn Fonts.mono() -> Fonts needs { bp.Sys } { alone(built_in(.Mono)) }
 
 /// The font file at path, with Inter for what it lacks; why not, when it can't be read.
-pub fn Fonts.from_file(path: str) -> Fonts needs { bp.Sys } fails { bp.Fail } { bp.todo("draw.font.Fonts.from_file") }
+pub fn Fonts.from_file(path: str) -> Fonts needs { bp.Sys } fails { bp.Fail } {
+    let data = try { std.sys.Fs.read(path)? } catch {
+        e => fail bp.said("can't read the font $path: ${bp.io_text(e)}"),
+    }
+    let face = try { draw.ttf.Face.parse(data, 0)? } catch {
+        e => fail bp.said("$path isn't a font the board can draw with: $e"),
+    }
+    alone(figured(face))
+}
 
 /// The font `board_font` names, else Inter.
-pub fn Fonts.load(path: Option<str>) -> Fonts needs { bp.Sys } fails { bp.Fail } { bp.todo("draw.font.Fonts.load") }
+pub fn Fonts.load(path: Option<str>) -> Fonts needs { bp.Sys } fails { bp.Fail } {
+    match path {
+        .Some(p) => Fonts.from_file(p)?,
+        .None => Fonts.builtin(),
+    }
+}
 
-pub fn Fonts.width(f: Fonts, text: str, weight: Weight, px: f32) -> f32 { bp.todo("draw.font.Fonts.width") }
+/// A character's glyph, and which of `faces` it's drawn from.
+@derive(Copy)
+priv struct Drawn {
+    face: u64
+    glyph: u16
+}
+
+/// The face to draw `c` from, and its glyph: the font's own, else the fallback's.
+priv fn glyph_of(f: Fonts, weight: Weight, c: u32) -> Drawn {
+    let bold: u64 = if weight == .Bold { 1 } else { 0 }
+    let own = if f.fake_bold { 0 } else { bold }
+    let c = c
+    // a tabular figure (`tabular`): the face's own, else its figure
+    if c >= TABULAR && c < TABULAR + 10 {
+        let n = c - TABULAR
+        let g = f.faces[own].figures[n.to_u64()]
+        if g != 0 { return Drawn { face: own, glyph: g } }
+        c = n + '0'
+    }
+    if f.faces[own].face.glyph_index(c) is .Some(g) { return Drawn { face: own, glyph: g } }
+    if f.fake_bold && f.faces[1 + bold].face.glyph_index(c) is .Some(g) {
+        return Drawn { face: 1 + bold, glyph: g }
+    }
+    Drawn { face: own, glyph: 0 }
+}
+
+/// How far the pen moves for a glyph at `px` pixels to the em.
+@inline
+priv fn moves(f: Fonts, d: Drawn, px: f32) -> f32 {
+    let advance = f.faces[d.face].face.glyph_hor_advance(d.glyph) ?? 0
+    advance.to_f32() * px / f.faces[d.face].face.units_per_em().to_f32()
+}
+
+priv fn advance(f: Fonts, weight: Weight, c: u32, px: f32) -> f32 { moves(f, glyph_of(f, weight, c), px) }
+
+pub fn Fonts.width(f: Fonts, text: str, weight: Weight, px: f32) -> f32 {
+    let w: f32 = 0.0
+    for c: u32 in text.chars() { w += advance(f, weight, c, px) }
+    w
+}
 
 /// The height of a capital at `px`: text is centred on it.
-pub fn Fonts.cap_height(f: Fonts, px: f32) -> f32 { bp.todo("draw.font.Fonts.cap_height") }
+pub fn Fonts.cap_height(f: Fonts, px: f32) -> f32 {
+    let face = f.faces[0].face
+    (face.capital_height() ?? face.ascender()).to_f32() * px / face.units_per_em().to_f32()
+}
 
 /// How far text's ink reaches above its baseline and below it, at `px`: what a
 /// key's cap centres (a "p" hangs below its baseline, an "r" doesn't).
-pub fn Fonts.ink(f: Fonts, text: str, weight: Weight, px: f32) -> (f32, f32) { bp.todo("draw.font.Fonts.ink") }
+pub fn Fonts.ink(f: Fonts, text: str, weight: Weight, px: f32) -> (f32, f32) {
+    let up: f32 = 0.0
+    let down: f32 = 0.0
+    for c: u32 in text.chars() {
+        let d = glyph_of(f, weight, c)
+        let k = px / f.faces[d.face].face.units_per_em().to_f32()
+        if f.faces[d.face].face.glyph_bounding_box(d.glyph) is .Some(b) {
+            up = up.max(b.y_max.to_f32() * k)
+            down = down.max(-(b.y_min.to_f32()) * k)
+        }
+    }
+    (up, down)
+}
 
 /// Text cut to `max` pixels wide, with "…" when it was cut: after its last whole
 /// word that fits (and not after a full stop, a comma or a colon); in a word only
 /// when that would leave under FILL of the room used (one long word, a path).
-pub fn Fonts.fit(f: Fonts, text: str, weight: Weight, px: f32, max: f32) -> str { bp.todo("draw.font.Fonts.fit") }
+pub fn Fonts.fit(f: Fonts, text: str, weight: Weight, px: f32, max: f32) -> str {
+    if f.width(text, weight, px) <= max { return text.clone() }
+    let room = max - f.width("…", weight, px)
+    if room <= 0.0 { return "" }
+    let end: u64 = 0
+    let w: f32 = 0.0
+    while end < text.len() {
+        let d = std.text.decode_char(text, end)
+        let a = advance(f, weight, d.c, px)
+        if w + a > room { break }
+        w += a
+        end += d.len
+    }
+    // where the last whitespace of what fits is, and whether it ends with it
+    let space: Option<u64> = .None
+    let spaced = false
+    let i: u64 = 0
+    while i < end {
+        let d = std.text.decode_char(text, i)
+        spaced = std.text.is_whitespace(d.c)
+        if spaced { space = .Some(i) }
+        i += d.len
+    }
+    // (a word with only its comma or full stop left to come is whole)
+    let in_word = false
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        if std.text.is_whitespace(d.c) { break }
+        if std.text.is_alphanumeric(d.c) { in_word = true }
+        i += d.len
+    }
+    // a piece of a word says little: the cut goes back to the word before
+    if in_word && !spaced && space is .Some(at) {
+        if f.width(text[..at], weight, px) >= FILL * room { end = at }
+    }
+    // (nor on a bracket just opened: "proposals (a…")
+    let kept: view str = bp.rs.trim_end(text[..end])
+    let gap = kept.rfind(" ") ?? kept.len()
+    if gap < kept.len() && kept.byte(gap + 1) == '(' && !kept[gap + 1..].contains(")") { kept = kept[..gap] }
+    let kept: view str = bp.rs.trim_end(kept)
+    loop {
+        let cut = kept
+        for p in [".", ",", ":", ";", "·", "-", "("] {
+            if cut.ends_with(p) { cut = cut[..cut.len() - p.len()] }
+        }
+        if cut.len() == kept.len() { break }
+        kept = cut
+    }
+    "${bp.rs.trim_end(kept)}…"
+}
 
 /// Text wrapped at its spaces: a first line `first` pixels wide, then lines `rest`
 /// wide, `most` lines at most, the last cut with "…" when there's more. A word
 /// longer than a line is broken where the line ends, the rest of it on the next.
 pub fn Fonts.wrap(f: Fonts, text: str, weight: Weight, px: f32, first: f32, rest: f32, most: u64) -> Vec<str> {
-    bp.todo("draw.font.Fonts.wrap")
+    let words: Vec<str> = [w.to_owned() for w in bp.rs.words(text)]
+    let space = f.width(" ", weight, px)
+    let lines: Vec<str> = []
+    let i: u64 = 0
+    while i < words.len() {
+        let max = if lines.is_empty() { first } else { rest }
+        if lines.len() + 1 >= std.num.max(most, 1) {
+            let all = words[i].clone()
+            for k in i + 1..words.len() {
+                all.push(" ")
+                all.push(words[k])
+            }
+            lines.push(f.fit(all, weight, px, max))
+            break
+        }
+        let line = words[i].clone()
+        let w = f.width(line, weight, px)
+        let head = if w > max { head_of(f, line, weight, px, max) } else { line.len() }
+        if head < line.len() {
+            words[i] = line[head..].clone()
+            line = line[..head].clone()
+            w = f.width(line, weight, px)
+        } else {
+            i += 1
+        }
+        while i < words.len() {
+            let wn = f.width(words[i], weight, px)
+            if w + space + wn > max { break }
+            w = w + space + wn
+            line.push(" ")
+            line.push(words[i])
+            i += 1
+        }
+        lines.push(line)
+    }
+    lines
+}
+
+/// Where a word too wide for a line is broken: after as much as fits in `max`, one character at
+/// least; its length when it isn't.
+priv fn head_of(f: Fonts, word: str, weight: Weight, px: f32, max: f32) -> u64 {
+    let w: f32 = 0.0
+    let i: u64 = 0
+    while i < word.len() {
+        let d = std.text.decode_char(word, i)
+        let a = advance(f, weight, d.c, px)
+        if i > 0 && w + a > max { return i }
+        w += a
+        i += d.len
+    }
+    i
 }
 
 /// A detail's last line of one word takes the last word of the line above it (or,
@@ -53,22 +274,159 @@ pub fn Fonts.wrap(f: Fonts, text: str, weight: Weight, px: f32, first: f32, rest
 /// shows / its screen") goes down with it. A key is the board's phrase's form (`is_key`). The
 /// lines are otherwise full to the measure.
 pub fn Fonts.fill_last(f: Fonts, mut lines: Vec<str>, weight: Weight, px: f32, max: f32) {
-    bp.todo("draw.font.Fonts.fill_last")
+    if lines.len() < 2 { return }
+    let above = lines[lines.len() - 2].clone()
+    let last = lines[lines.len() - 1].clone()
+    if last.ends_with("…") { return }
+    let next = above.split(" ")
+    let n = next.len()
+    for w in last.split(" ") { next.push(w.clone()) }
+    let alone = !last.contains(" ")
+    let letter: Option<u64> = .None
+    let j = n
+    while j > 0 && letter is .None {
+        j -= 1
+        if is_key(next, j) { letter = .Some(j) }
+    }
+    let take: u64 = 0
+    if letter is .Some(j) && j + 3 >= n && j >= 2 && (j + 3 > n || alone) {
+        take = n - j
+    } else if alone && n >= 3 {
+        take = 1
+    } else {
+        return
+    }
+    move_down(f, mut lines, next, n - take, n, last, weight, px, max)
+}
+
+priv fn joined(words: [str]) -> str {
+    let out: str = ""
+    for i in 0..words.len() {
+        if i > 0 { out.push(" ") }
+        out.push(words[i])
+    }
+    out
+}
+
+/// Put the words from `keep` to `n` of the line above the last at the last's start, if they fit.
+priv fn move_down(
+    f: Fonts, mut lines: Vec<str>, words: [str], keep: u64, n: u64, last: str, weight: Weight, px: f32, max: f32,
+) {
+    let moved = "${joined(words[keep..n])} $last"
+    if f.width(moved, weight, px) > max { return }
+    let at = lines.len()
+    lines[at - 2] = joined(words[..keep])
+    lines[at - 1] = moved
 }
 
 /// A last line of one word takes the last word of the line above it, when that line
 /// has three or more and the two fit: a word isn't left alone under a full line.
 pub fn Fonts.no_widow(f: Fonts, mut lines: Vec<str>, weight: Weight, px: f32, max: f32) {
-    bp.todo("draw.font.Fonts.no_widow")
+    if lines.len() < 2 { return }
+    let above = lines[lines.len() - 2].clone()
+    let last = lines[lines.len() - 1].clone()
+    if last.contains(" ") || last.ends_with("…") { return }
+    let words = above.split(" ")
+    if words.len() < 3 { return }
+    move_down(f, mut lines, words, words.len() - 1, words.len(), last, weight, px, max)
 }
 
 /// Draw text from (x, y), the start of its baseline, in colour; returns where the pen ends.
-pub fn Fonts.draw(mut f: Fonts, mut pm: draw.skia.Pixmap, text: str, weight: Weight, px: f32, x: f32, y: f32, color: [u8; 4]) -> f32 {
-    bp.todo("draw.font.Fonts.draw")
+pub fn Fonts.draw(
+    mut f: Fonts, mut pm: draw.skia.Pixmap, text: str, weight: Weight, px: f32, x: f32, y: f32, color: [u8; 4],
+) -> f32 {
+    let pen = x
+    let row = y.round().to_i32()
+    let bold: u64 = if weight == .Bold { 1 } else { 0 }
+    for c: u32 in text.chars() {
+        let d = glyph_of(f, weight, c)
+        // a quarter pixel's steps, so a glyph is drawn where it falls
+        let phase = std.num.min((pen.fract() * 4.0).to_u8(), 3)
+        let key = px.to_bits().to_u64() << 32 | d.glyph.to_u64() << 16 | d.face << 4 | bold << 2 | phase.to_u64()
+        if !f.cache.contains(key) {
+            let g = raster(f, weight, d, px, phase.to_f32() / 4.0)
+            f.cache.insert(key, g)
+        }
+        if f.cache.get_view(key) is .Some(g) && g.mask is .Some(mask) {
+            blend(mut pm, mask, pen.floor().to_i32() + g.left, row - g.top, color)
+        }
+        pen += moves(f, d, px)
+    }
+    pen
+}
+
+/// Draw one glyph's outline into a mask, `dx` of a pixel to the right, its strokes
+/// on whole pixels (hint.blood).
+priv fn raster(f: Fonts, weight: Weight, d: Drawn, px: f32, dx: f32) -> Glyph {
+    let none = Glyph { mask: .None, left: 0, top: 0 }
+    let face = f.faces[d.face].face
+    let .Some(outline) = draw.hint.Outline.of(face, d.glyph) else { return none }
+    let upem = face.units_per_em().to_f32()
+    if weight == .Bold && f.fake_bold { outline = outline.heavier(upem / 30.0) }
+    let grid = outline.fitted(px / upem, upem, dx, draw.hint.blues(face))
+    let .Some(path) = outline.path(grid) else { return none }
+    let pad: f32 = 2.0
+    let b = path.bounds
+    let left = (b.left - pad).floor()
+    let top = (pad - b.top).ceil()
+    let w = ((b.right + pad).ceil() - left).to_u32()
+    let h = ((b.bottom + pad).ceil() + top).to_u32()
+    let .Some(mask) = draw.skia.Mask.new(std.num.max(w, 1), std.num.max(h, 1)) else { return none }
+    // from the pen's baseline to the mask's corner
+    mask.fill_path(path, -left, top)
+    Glyph { mask: .Some(mask), left: left.to_i32(), top: top.to_i32() }
 }
 
 /// Text with its figures tabular, each as wide as the others (an ID's, a count's), so
 /// figures in a column line up: each is a character of the Private Use Area, which
 /// `Fonts` draws as the face's tabular figure ("one.tf", with a foot: not a narrow one
 /// spaced out), or its own figure when the face has none.
-pub fn tabular(text: str) -> str { bp.todo("draw.font.tabular") }
+pub fn tabular(text: str) -> str {
+    let out: str = ""
+    for c: u32 in text.chars() {
+        std.text.push_char(mut out, std.text.Char(if c >= '0' && c <= '9' { TABULAR + c - '0' } else { c }))
+    }
+    out
+}
+
+/// Do the words from `at` start with a key the board names, in its phrases' form: a lowercase
+/// letter alone, a verb of four letters or more ending in s, then "it" or "its" ("p
+/// shows its screen", "r resumes it")?
+priv fn is_key(words: [str], at: u64) -> bool {
+    if at + 3 > words.len() { return false }
+    let verb = words[at + 1]
+    let it: view str = words[at + 2]
+    while it.ends_with(".") || it.ends_with(",") || it.ends_with(";") || it.ends_with(":") { it = it[..it.len() - 1] }
+    words[at].len() == 1 && lowercase(words[at]) && verb.len() >= 4 && verb.ends_with("s") && lowercase(verb)
+        && (it == "it" || it == "its")
+}
+
+priv fn lowercase(s: str) -> bool {
+    for i in 0..s.len() {
+        if s.byte(i) < 'a' || s.byte(i) > 'z' { return false }
+    }
+    true
+}
+
+/// Lay a mask's coverage over the pixmap at (x, y), in colour (straight RGBA).
+priv fn blend(mut pm: draw.skia.Pixmap, mask: draw.skia.Mask, x: i32, y: i32, color: [u8; 4]) {
+    let x0 = std.num.max(-x, 0)
+    let x1 = std.num.min(mask.w.to_i32(), pm.w.to_i32() - x)
+    if x0 >= x1 { return }
+    for my in std.num.max(-y, 0)..std.num.min(mask.h.to_i32(), pm.h.to_i32() - y) {
+        let from = (my * mask.w.to_i32()).to_u64()
+        let cov = mask.data.view_of()[from + x0.to_u64()..from + x1.to_u64()]
+        let to = ((y + my).to_u64() * pm.w.to_u64() + (x + x0).to_u64()) * 4
+        let row = pm.data.slice_mut(to, to + cov.len() * 4)
+        for i in 0..cov.len() {
+            let a = cov[i].to_u32() * color[3].to_u32() / 255
+            if a == 0 { continue }
+            // premultiplied source over premultiplied destination
+            let at = i * 4
+            for k in 0u64..3 {
+                row[at + k] = (color[k].to_u32() * a / 255 + row[at + k].to_u32() * (255 - a) / 255).to_u8()
+            }
+            row[at + 3] = (a + row[at + 3].to_u32() * (255 - a) / 255).to_u8()
+        }
+    }
+}

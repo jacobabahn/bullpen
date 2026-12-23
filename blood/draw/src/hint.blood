@@ -346,10 +346,10 @@ priv struct Fix {
 /// where they were put, a coordinate between two goes straight between them, and one
 /// beyond them moves as the nearest did; with none, it's only scaled.
 pub struct Map {
-    priv scale: f32
-    priv off: f32
+    scale: f32
+    off: f32
     /// rising in both
-    priv fixed: Vec<Fix>
+    fixed: Vec<Fix>
 }
 
 /// Where an outline's x and y go.
@@ -388,7 +388,7 @@ pub fn Map.at(m: Map, u: f32) -> f32 {
 /// blue's row (a bar on the baseline stays on it, a bar at the x-height under it).
 /// Then each blue no stem is on goes on the row nearest it. An edge `near` a blue
 /// (font units) is on it.
-priv fn Map.fit(move stems: Vec<Stem>, scale: f32, off: f32, blues: [f32], near: f32) -> Map {
+fn Map.fit(move stems: Vec<Stem>, scale: f32, off: f32, blues: [f32], near: f32) -> Map {
     let m = Map { scale, off, fixed: [] }
     let stems = stems
     stems.sort_by { a, b => order(b.len, a.len) }
@@ -421,7 +421,7 @@ priv fn on(m: Map, blues: [f32], near: f32, u: f32) -> Option<f32> {
 }
 
 /// Adds points fitted (one or two, rising), unless they'd cross those there.
-priv fn Map.add(mut m: Map, first: Fix, last: Fix, count: u64) {
+fn Map.add(mut m: Map, first: Fix, last: Fix, count: u64) {
     let n = m.fixed.len()
     let k = m.under(first.u)
     let below = k == 0 || (m.fixed[k - 1].u < first.u && m.fixed[k - 1].px <= first.px)
