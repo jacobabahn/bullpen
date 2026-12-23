@@ -5,6 +5,9 @@
 /// command line (`bullpen later`) and the board.
 namespace bp.backlog
 
+/// An item's states: `asks` waits for a yes (a worker's idea), `kept` is on the list,
+/// `started` became a task (its `task`), `dropped` was said no to, `done` went away by
+/// itself.
 pub const STATES: [str; 5] = ["asks", "kept", "started", "dropped", "done"]
 
 /// The list: the next item's number, and the items in order.
@@ -24,29 +27,172 @@ pub enum Move {
 }
 
 /// The states of an item still on the list: it may be moved, kept, dropped or started.
-pub fn is_open(item: [bp.json.Field]) -> bool { bp.todo("backlog.is_open") }
+pub fn is_open(item: [bp.json.Field]) -> bool {
+    let state = bp.json.s(item, "state")
+    state == "asks" || state == "kept"
+}
 
-pub fn path(repo: bp.repo.Repo) -> str { bp.todo("backlog.path") }
+pub fn path(repo: bp.repo.Repo) -> str {
+    std.path.join(repo.dir, "backlog.json")
+}
 
-pub fn load(repo: bp.repo.Repo) -> Backlog needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.load") }
+priv fn lock_path(repo: bp.repo.Repo) -> str {
+    std.path.join(repo.dir, "backlog.lock")
+}
 
-pub fn read(file: str) -> Backlog needs { bp.Sys } fails { bp.Fail } { bp.todo("backlog.read") }
+/// The repo's backlog as it is now (empty when it has none).
+pub fn load(repo: bp.repo.Repo) -> Backlog needs { bp.Sys } fails { bp.Fail } {
+    read(path(repo))?
+}
+
+/// The backlog in this file (empty when there's none): the board reads its repo's
+/// `backlog.json` by path.
+pub fn read(file: str) -> Backlog needs { bp.Sys } fails { bp.Fail } {
+    let o = match bp.json.read_obj(file)? {
+        .None => return Backlog { next: 1, items: [] },
+        .Some(o) => o,
+    }
+    let next: i64 = match bp.json.at(o, "next") {
+        .Some(v) => match v {
+            .Int(n) => n,
+            _ => 1,
+        },
+        .None => 1,
+    }
+    let items: Vec<Vec<bp.json.Field>> = []
+    if bp.json.list(o, "items") is .Some(list) {
+        for v in list {
+            if v is .Dict(d) {
+                items.push(d.clone())
+            }
+        }
+    }
+    Backlog { next, items }
+}
 
 /// Load the backlog under its lock, change it with f and write it back; f's answer. Nothing is
 /// written when f fails.
-pub fn change<T>(repo: bp.repo.Repo, f: (mut Backlog) -> T fails E) -> T needs { bp.Sys } fails { bp.Fail, E } { bp.todo("backlog.change") }
+pub fn change<T>(repo: bp.repo.Repo, f: (mut Backlog) -> T fails E) -> T needs { bp.Sys } fails { bp.Fail, E } {
+    let held = try { bp.lock.lock(lock_path(repo))? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let b = load(repo)?
+    let out = f(mut b)?
+    let o: Vec<bp.json.Field> = []
+    o.push(bp.json.of("next", .Int(b.next)))
+    let vals: Vec<bp.json.Value> = []
+    for item in move b.items {
+        vals.push(.Dict(item))
+    }
+    o.push(bp.json.of("items", .List(vals)))
+    try { bp.json.write_obj(path(repo), o)? } catch { e => fail bp.io(e) }
+    out
+}
 
-pub fn norm_id(word: str) -> Option<str> { bp.todo("backlog.norm_id") }
+/// An item ID as it's kept: "l7" and "7" are "L7". None for what isn't one.
+pub fn norm_id(word: str) -> Option<str> {
+    let digits: view str = if word.starts_with("L") || word.starts_with("l") { word[1..] } else { word }
+    if digits.is_empty() || digits.len() >= 10 {
+        return .None
+    }
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return .None }
+        n = n * 10 + (c - '0').to_u64()
+    }
+    .Some("L$n")
+}
 
-pub fn is_item_id(word: str) -> bool { bp.todo("backlog.is_item_id") }
+/// Whether word names an item (`L7`, `l7`), not a title: a bare number doesn't.
+pub fn is_item_id(word: str) -> bool {
+    (word.starts_with("L") || word.starts_with("l")) && norm_id(word) is .Some(_)
+}
 
-pub fn Backlog.add(mut b: Backlog, title: str, by: str, state: str, top: bool) -> str needs { bp.Sys } { bp.todo("backlog.Backlog.add") }
+/// Add an item: at the bottom, or at the top of the list. Its ID.
+pub fn Backlog.add(mut b: Backlog, title: str, by: str, state: str, top: bool) -> str needs { bp.Sys } {
+    let id = "L${b.next}"
+    b.next += 1
+    let item: Vec<bp.json.Field> = []
+    item.push(bp.json.of("id", .Str(id.clone())))
+    item.push(bp.json.of("title", .Str(title.clone())))
+    item.push(bp.json.of("added", .Str(bp.timeutil.iso_now())))
+    item.push(bp.json.of("by", .Str(by.clone())))
+    item.push(bp.json.of("state", .Str(state.clone())))
+    for k in ["brief", "note", "task"] {
+        item.push(bp.json.of(k, .Null))
+    }
+    let at = if top { b.first_open() } else { b.items.len() }
+    try { b.items.insert(at, item)? } catch { _ => () }
+    id
+}
+
+priv fn Backlog.first_open(b: Backlog) -> u64 {
+    for i in 0..b.items.len() {
+        if is_open(b.items[i]) { return i }
+    }
+    b.items.len()
+}
 
 /// Where the item with this ID is in `items` (Rust's `item` and `item_mut`: `b.items[i]`).
-pub fn Backlog.index(b: Backlog, id: str) -> u64 fails { bp.Fail } { bp.todo("backlog.Backlog.index") }
+pub fn Backlog.index(b: Backlog, id: str) -> u64 fails { bp.Fail } {
+    for i in 0..b.items.len() {
+        if bp.json.s(b.items[i], "id") == id { return i }
+    }
+    fail bp.said("no item $id in the backlog: `bullpen later` lists them")
+}
 
-pub fn Backlog.item(b: Backlog, id: str) -> Vec<bp.json.Field> fails { bp.Fail } { bp.todo("backlog.Backlog.item") }
+pub fn Backlog.item(b: Backlog, id: str) -> Vec<bp.json.Field> fails { bp.Fail } {
+    let i = b.index(id)?
+    match b.items.get_cloned(i) {
+        .Some(item) => item,
+        .None => [],
+    }
+}
 
-pub fn Backlog.open(b: Backlog) -> Vec<[bp.json.Field]> from { b } { bp.todo("backlog.Backlog.open") }
+/// The items still on the list (asks and kept), in order.
+pub fn Backlog.open(b: Backlog) -> Vec<[bp.json.Field]> from { b } {
+    let out: Vec<[bp.json.Field]> = []
+    for i in 0..b.items.len() {
+        if is_open(b.items[i]) {
+            out.push(b.items[i].view_of())
+        }
+    }
+    out
+}
 
-pub fn Backlog.move_item(mut b: Backlog, id: str, to: Move) -> bool fails { bp.Fail } { bp.todo("backlog.Backlog.move_item") }
+/// Move an open item among the open ones (started and dropped items keep their
+/// places). Whether it moved: not when it's there already.
+pub fn Backlog.move_item(mut b: Backlog, id: str, to: Move) -> bool fails { bp.Fail } {
+    let at = b.index(id)?
+    if !is_open(b.items[at]) {
+        let st = bp.json.s(b.items[at], "state")
+        fail bp.said("$id isn't on the list ($st): only an open item moves")
+    }
+    let open: Vec<u64> = []
+    for i in 0..b.items.len() {
+        if is_open(b.items[i]) {
+            open.push(i)
+        }
+    }
+    let k: u64 = 0
+    for i in 0..open.len() {
+        if open[i] == at {
+            k = i
+            break
+        }
+    }
+    let target: u64 = match to {
+        .Top => 0,
+        .Up => if k > 0 { k - 1 } else { 0 },
+        .Down => std.num.min(k + 1, open.len() - 1),
+        .Bottom => open.len() - 1,
+    }
+    if target == k { return false }
+    let item: Vec<bp.json.Field> = match b.items.try_remove(at) {
+        .Some(item) => item,
+        .None => [],
+    }
+    // open[target] either way: moving down, removing the item shifted the rest up one
+    try { b.items.insert(open[target], item)? } catch { _ => () }
+    true
+}
