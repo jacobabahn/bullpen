@@ -1,0 +1,137 @@
+/// Tests of the prompt card and when an agent is blocked at one.
+namespace web.prompt
+
+priv fn printed(screen: [str], question: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("who", bp.json.text("worker")),
+        bp.json.of("question", bp.json.text(question)),
+        bp.json.of("options", .List([
+            .List([bp.json.text("1"), bp.json.text("Yes")]),
+            .List([bp.json.text("2"), bp.json.text("No")]),
+        ])),
+        bp.json.of("id", bp.json.text("abc")),
+        bp.json.of("screen", bp.json.of_strs(screen)),
+        bp.json.of("draft", .Bool(false)),
+    ])
+}
+
+priv fn at_key(v: bp.json.Value, key: str) -> bp.json.Value {
+    if bp.json.as_obj(v) is .Some(o) {
+        let i = bp.json.index(o, key)
+        if i < o.len() { return o[i].value.clone() }
+    }
+    .Null
+}
+
+priv fn has_key(v: bp.json.Value, key: str) -> bool {
+    if bp.json.as_obj(v) is .Some(o) { bp.json.has(o, key) } else { false }
+}
+
+priv fn snapshot(status: str, kind: str, word: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", bp.json.text("proj")),
+                bp.json.of("root", bp.json.text("/p")),
+                bp.json.of("coordinators", .List([.Dict([
+                    bp.json.of("id", bp.json.text("c1")),
+                    bp.json.of("block", bp.json.text("b")),
+                    bp.json.of("word", bp.json.text(word)),
+                ])])),
+                bp.json.of("tasks", .List([.Dict([
+                    bp.json.of("task", .Dict([
+                        bp.json.of("id", bp.json.text("BP-1")),
+                        bp.json.of("status", bp.json.text(status)),
+                        bp.json.of("stop", .Dict([bp.json.of("kind", bp.json.text(kind))])),
+                    ])),
+                ])])),
+            ]),
+        ])),
+    ]
+}
+
+test "a permission card has what it asks about" {
+    let screen: Vec<str> = [
+        "● Creating empty hello.txt",
+        "────────────────────────────────────────",
+        " \x1b[1mBash command\x1b[0m",
+        "",
+        "   touch hello.txt",
+        "   Create empty hello.txt",
+        "╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌",
+        " Do you want to proceed?",
+        " \x1b[38;5;12m❯ 1. Yes\x1b[39m",
+        "   2. No",
+    ]
+    let c = card(printed(screen, "Do you want to proceed?"))
+    assert at_key(c, "asked") == bp.json.of_strs(["Bash command", "touch hello.txt", "Create empty hello.txt"])
+    assert at_key(c, "options") == .List([
+        .Dict([bp.json.of("key", bp.json.text("1")), bp.json.of("label", bp.json.text("Yes"))]),
+        .Dict([bp.json.of("key", bp.json.text("2")), bp.json.of("label", bp.json.text("No"))]),
+    ])
+    assert at_key(c, "id") == bp.json.text("abc")
+    assert at_key(c, "review") == .Bool(false)
+    assert !has_key(c, "screen")
+}
+
+test "an askuserquestions review step is known by its words" {
+    let screen: Vec<str> = [
+        "←  ☒ Colour  ☒ Size  ✔ Submit  →",
+        "",
+        "Review your answers",
+        "",
+        " ● Which size?",
+        "   → Small",
+        "❯ 1. Submit answers",
+        "  2. Cancel",
+    ]
+    let c = card(printed(screen, "● Which size?"))
+    assert at_key(c, "review") == .Bool(true)
+}
+
+test "a question where several may be chosen says so with those checked now" {
+    let p: bp.json.Value = printed([" Which tests?"], "Which tests?")
+    let fields: Vec<bp.json.Field> = if bp.json.as_obj(p) is .Some(o) { o.to_vec() } else { [] }
+    bp.json.set(mut fields, "several", .Bool(true))
+    bp.json.set(mut fields, "checked", bp.json.of_strs(["1", "3"]))
+    let marked: bp.json.Value = .Dict(fields)
+    let c = card(marked)
+    assert at_key(c, "several") == .Bool(true)
+    assert at_key(c, "checked") == bp.json.of_strs(["1", "3"])
+    let c = card(printed([" Do you want to proceed?"], "Do you want to proceed?"))
+    assert at_key(c, "several") == .Bool(false)
+    assert at_key(c, "checked") == .List([])
+}
+
+test "no question is no card" {
+    let no: bp.json.Value = .Dict([
+        bp.json.of("who", bp.json.text("worker")),
+        bp.json.of("question", .Null),
+        bp.json.of("options", .List([])),
+        bp.json.of("id", .Null),
+    ])
+    assert card(no) == .Null
+}
+
+test "a box is left out" {
+    let boxed: Vec<str> = [
+        "╭──────────╮",
+        "│ Edit file │",
+        "│ Do you want to make this edit? │",
+        "│ ❯ 1. Yes │",
+    ]
+    let c = card(printed(boxed, "Do you want to make this edit?"))
+    assert at_key(c, "asked") == bp.json.of_strs(["Edit file"])
+}
+
+test "blocked is a task stopped at a prompt or a coordinator blocked" {
+    provide { web.Testing } {
+        let s = snapshot("needs", "prompt", "idle")
+        let .Some(task) = web.act.whose(s, "proj", "BP-1") else { assert false; return }
+        let .Some(c1) = web.act.whose(s, "proj", "c1") else { assert false; return }
+        assert blocked(s, task)
+        assert !blocked(s, c1)
+        assert !blocked(snapshot("needs", "ended", "blocked"), task)
+        assert blocked(snapshot("needs", "ended", "blocked"), c1)
+    }
+}
