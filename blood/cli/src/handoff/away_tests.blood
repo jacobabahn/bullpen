@@ -1,0 +1,13 @@
+/// Tests of away.blood: what a new conversation and a resumed one are told.
+namespace cmd.handoff.away
+
+test "a new conversation is told whose place and where handoff_md is" {
+    let said = took_over("c3", "claude", "/s/repos/proj/handoff.md")
+    assert said.starts_with("You take c3's place from claude, its agent until now: read /s/repos/proj/handoff.md first")
+}
+
+test "what it starts for its news ends the message" {
+    assert follow_words("") == ""
+    assert follow_words("News comes by wake: start your wait for it first")
+        == " News comes by wake: start your wait for it first, as your guide says."
+}

@@ -9,22 +9,74 @@ namespace cmd.handoff.agents
 @derive(Copy, Eq)
 pub struct Kind { pub agent: bp.task.AgentKind }
 
+pub const KINDS: [Kind; 3] = [
+    Kind { agent: .Claude },
+    Kind { agent: .Agy },
+    Kind { agent: .OpenCode },
+]
+
 pub const NAMES: [str; 4] = ["claude", "agy", "antigravity", "opencode"]
 
 pub fn Kind.name(k: Kind) -> str { k.agent.name() }
 
 pub fn Kind.runs(k: Kind, argv: [str]) -> bool { k.agent.runs(argv) }
 
+pub fn Kind.cmd(k: Kind) -> Vec<str> {
+    let out: Vec<str> = []
+    match k.agent {
+        .Claude => {
+            for w in bp.settings.AGENT { out.push(w.clone()) }
+        },
+        .Agy => {
+            out.push("agy")
+            out.push("--dangerously-skip-permissions")
+        },
+        .OpenCode => {
+            out.push("opencode")
+            out.push("--standalone")
+            out.push("--auto")
+        },
+    }
+    out
+}
+
 /// What resumes conversation id.
-pub fn Kind.resume(k: Kind, id: str) -> Vec<str> { bp.todo("handoff.agents.Kind.resume") }
+pub fn Kind.resume(k: Kind, id: str) -> Vec<str> {
+    let out: Vec<str> = []
+    match k.agent {
+        .Claude => out.push("--resume"),
+        .Agy => out.push("--conversation"),
+        .OpenCode => out.push("--session"),
+    }
+    out.push(id.clone())
+    out
+}
 
 /// The flag its first message goes by; None takes the guide as a system prompt.
-pub fn Kind.first(k: Kind) -> Option<str> { bp.todo("handoff.agents.Kind.first") }
+pub fn Kind.first(k: Kind) -> Option<str> {
+    match k.agent {
+        .Claude => .None,
+        .Agy => .Some("--prompt-interactive"),
+        .OpenCode => .Some("--prompt"),
+    }
+}
 
-pub fn of_kind(agent: bp.task.AgentKind) -> Option<Kind> { bp.todo("handoff.agents.of_kind") }
+pub fn of_kind(agent: bp.task.AgentKind) -> Option<Kind> {
+    for i in 0..KINDS.len() {
+        if KINDS[i].agent == agent { return .Some(KINDS[i]) }
+    }
+    .None
+}
 
-pub fn named(name: str) -> Option<Kind> { bp.todo("handoff.agents.named") }
+pub fn named(name: str) -> Option<Kind> {
+    match bp.task.AgentKind.named(name) {
+        .Some(agent) => of_kind(agent),
+        .None => .None,
+    }
+}
 
-pub fn of_record(c: [bp.json.Field]) -> Kind { bp.todo("handoff.agents.of_record") }
+pub fn of_record(c: [bp.json.Field]) -> Kind {
+    of_kind(bp.task.AgentKind.of(c)) ?? KINDS[0]
+}
 
-pub fn default_cmd(k: Kind) -> Vec<str> { bp.todo("handoff.agents.default_cmd") }
+pub fn default_cmd(k: Kind) -> Vec<str> { k.cmd() }

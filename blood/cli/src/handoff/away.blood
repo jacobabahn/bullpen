@@ -4,6 +4,8 @@
 /// handoff.md; and what a new conversation is told after the usual first message.
 namespace cmd.handoff.away
 
+priv const SHOWN: u64 = 8
+
 pub fn message(
     repo: bp.repo.Repo,
     cid: str,
@@ -12,7 +14,45 @@ pub fn message(
     note: str,
     follow: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("handoff.away.message")
+    let since = match bp.timeutil.parse(bp.json.s(saved, "stepped_down_at")) {
+        .Some(t) => bp.timeutil.clock(t, .None),
+        .None => "earlier".clone(),
+    }
+    let out: Vec<str> = []
+    out.push("${bp.marks.NEWS}While you were away: you are $cid, ${repo.name()}'s coordinator, again. "
+        .concat("$meanwhile had your place from $since until now."))
+    let offset: u64 = bp.json.as_u64(bp.json.cloned(saved, "news_cursor")) ?? 0
+    let news = cmd.handoff.note.news_since(repo, offset, cid)
+    match news.len() {
+        0 => out.push("No news came for you since."),
+        n if n <= SHOWN => out.push("News since ($n):"),
+        n => out.push("News since: $n lines, the last $SHOWN (`bullpen news --recent $n` for all):"),
+    }
+    let start = if news.len() > SHOWN { news.len() - SHOWN } else { 0 }
+    for i in start..news.len() { out.push(cmd.handoff.note.news_line(news[i])) }
+    let open: Vec<str> = []
+    let tasks = repo.tasks()?
+    for i in 0..tasks.len() {
+        let t = tasks[i]
+        if !bp.task.is_closed(bp.json.s(t, "status")) {
+            open.push("${bp.json.s(t, "id")} ${bp.task.status_words(bp.json.s(t, "status"))}")
+        }
+    }
+    if open.is_empty() {
+        out.push("No tasks are open.")
+    } else {
+        out.push("Open tasks now: ${std.text.join(open, ", ")}.")
+    }
+    out.push("Read $note first: what $meanwhile left you.${follow_words(follow)}")
+    std.text.join(out, "\n")
 }
 
-pub fn took_over(cid: str, from: str, note: str) -> str { bp.todo("handoff.away.took_over") }
+pub fn took_over(cid: str, from: str, note: str) -> str {
+    "You take $cid's place from $from, its agent until now: read $note first, which it left for you (or "
+        .concat("bullpen wrote from its state), before you say you are ready.")
+}
+
+priv fn follow_words(follow: str) -> str {
+    if follow.is_empty() { return "" }
+    " $follow, as your guide says."
+}
