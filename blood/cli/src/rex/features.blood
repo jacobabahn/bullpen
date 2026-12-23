@@ -7,18 +7,59 @@
 /// in it is a shape not yet checked against a real 1.0.2 server.
 namespace cmd.rex.features
 
-pub fn new_cli() -> bool needs { bp.Sys } { bp.todo("rex.features.new_cli") }
+const NEW_CLI: str = "rex.features.new_cli"
+const REFUSED: str = "rex.features.refused"
 
-pub fn lists_submit(help: str) -> bool { bp.todo("rex.features.lists_submit") }
+const REFUSALS_GUESS102: [str; 7] = [
+    "unknown method",
+    "method_not_found",
+    "unknown field",
+    "bad_request",
+    "unsupported",
+    "not supported",
+    "unknown flag",
+]
 
-pub fn submits() -> bool needs { bp.Sys } { bp.todo("rex.features.submits") }
+pub fn new_cli() -> bool needs { bp.Sys } {
+    if bp.Mem.get(NEW_CLI) is .Some(.Bool(known)) { return known }
+    let new = match (try bp.proc.run([bp.paths.rex(), "send", "--help"], false)) {
+        .Ok(p) => lists_submit(p.stdout) || lists_submit(p.stderr),
+        .Err(_) => false,
+    }
+    let _ = bp.Mem.swap(NEW_CLI, .Some(.Bool(new)))
+    new
+}
 
-pub fn partial_reads() -> bool needs { bp.Sys } { bp.todo("rex.features.partial_reads") }
+pub fn lists_submit(help: str) -> bool {
+    for w in bp.rs.words(help) {
+        let n = w.len()
+        while n > 0 && w.byte(n - 1) == ',' { n -= 1 }
+        if w[..n] == "--submit" { return true }
+    }
+    false
+}
 
-pub fn session_exec() -> bool needs { bp.Sys } { bp.todo("rex.features.session_exec") }
+pub fn submits() -> bool needs { bp.Sys } { new_cli() && bp.Mem.get(REFUSED) is .None }
 
-pub fn is_refusal(said: str) -> bool { bp.todo("rex.features.is_refusal") }
+pub fn partial_reads() -> bool needs { bp.Sys } { new_cli() }
 
-pub fn note_refused() needs { bp.Sys } { bp.todo("rex.features.note_refused") }
+pub fn session_exec() -> bool needs { bp.Sys } { new_cli() }
 
-pub fn found() -> bp.json.Value needs { bp.Sys } { bp.todo("rex.features.found") }
+pub fn is_refusal(said: str) -> bool {
+    let low = std.text.lower(said)
+    for r in REFUSALS_GUESS102 {
+        if low.contains(r) { return true }
+    }
+    false
+}
+
+pub fn note_refused() needs { bp.Sys } { let _ = bp.Mem.swap(REFUSED, .Some(.Bool(true))) }
+
+pub fn found() -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("new_cli", .Bool(new_cli())),
+        bp.json.of("submit", .Bool(submits())),
+        bp.json.of("partial_reads", .Bool(partial_reads())),
+        bp.json.of("session_exec", .Bool(session_exec())),
+    ])
+}

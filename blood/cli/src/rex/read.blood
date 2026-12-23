@@ -20,13 +20,33 @@ pub fn read_all(
     format: Format,
     check: bool,
 ) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.read_all")
+    let after: Vec<str> = ["-b", block.clone()]
+    if format == .Vt { after.push("--format=vt") }
+    bp.proc.run(cmd.rex.rex_argv(session, ["capture"], after), check)?
 }
 
-pub fn live_area_guess102() -> bp.json.Value { bp.todo("rex.read.live_area_guess102") }
+pub fn live_area_guess102() -> bp.json.Value {
+    let from: Vec<bp.json.Field> = [bp.json.of("tag", .Str("active")), bp.json.of("x", .Int(0)), bp.json.of("y", .Int(0))]
+    .Dict([bp.json.of("from", .Dict(from))])
+}
 
 pub fn read_screen(session: str, block: str, format: Format) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.read_screen")
+    if !cmd.rex.features.partial_reads() { return .None }
+    let name: str = if format == .Vt { "vt" } else { "text" }
+    let args = bp.json.dumps_line_obj([bp.json.of("format", .Str(name)), bp.json.of("area", live_area_guess102())])
+    let p = bp.proc.run(cmd.rex.rex_argv(session, ["block", "call"], ["-b", block.clone(), "format", args]), false)?
+    if p.ok() { content_of(p.stdout) } else { .None }
+}
+
+priv fn content_of(out: str) -> Option<str> {
+    let v = bp.json.parse(out) ?? { return .None }
+    if bp.json.in_(v, "id") is .Some(id) {
+        if !(id is .Null) { return .None }
+    }
+    let .Some(.Str(content)) = bp.json.in_(v, "content") else { return .None }
+    let text = content.clone()
+    if !text.ends_with("\n") { text.push("\n") }
+    .Some(text)
 }
 
 pub fn read_enough(
@@ -36,36 +56,109 @@ pub fn read_enough(
     check: bool,
     enough: str -> bool,
 ) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.read_enough")
+    if read_screen(session, block, format)? is .Some(live) {
+        if enough(live) { return bp.proc.Done { code: 0, stdout: live.clone(), stderr: "" } }
+    }
+    read_all(session, block, format, check)?
 }
 
-pub fn has_lines(text: str, n: u64) -> bool { bp.todo("rex.read.has_lines") }
+pub fn has_lines(text: str, n: u64) -> bool { lines_of(text, false).len() >= n }
 
-pub fn has_filled_lines(text: str, n: u64) -> bool { bp.todo("rex.read.has_filled_lines") }
+pub fn has_filled_lines(text: str, n: u64) -> bool {
+    let filled: u64 = 0
+    for l in bp.rs.lines(text) {
+        if filled >= n { break }
+        if !bp.text.strip(l).is_empty() { filled += 1 }
+    }
+    filled >= n
+}
 
 /// A pane's screen, as `rex capture --format=vt` gives it (its colours as escape codes).
-pub fn capture_vt(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.read.capture_vt") }
+pub fn capture_vt(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let p = read_all(session, block, .Vt, false)?
+    p.stdout.clone()
+}
 
 pub fn capture_vt_enough(session: str, block: str, enough: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.capture_vt_enough")
+    let p = read_enough(session, block, .Vt, false, enough)?
+    p.stdout.clone()
 }
 
 /// The last n lines of a pane's screen (Python's lines[-n:]), without the blank ones at
 /// the end. vt keeps its colours, as escape codes; a gap the screen skips over (cursor
 /// forward) is spaces, as a reader of the codes would otherwise run its words together.
 pub fn screen_end(session: str, block: str, n: i64, vt: bool) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.screen_end")
+    let format: Format = if vt { .Vt } else { .Text }
+    let p = if n > 0 && n <= LIVE_FIRST_UP_TO {
+        read_enough(session, block, format, true) { t => has_lines(t, n.to_u64()) }?
+    } else {
+        read_all(session, block, format, true)?
+    }
+    let lines = lines_of(p.stdout, vt)
+    let len = lines.len().to_i64()
+    let start = std.num.max(0, std.num.min(if n > 0 { len - n } else { -n }, len))
+    lines.slice(start.to_u64(), lines.len())
+}
+
+priv fn lines_of(out: str, vt: bool) -> Vec<str> {
+    let shown: str = if vt { forward_as_spaces(out) } else { out.clone() }
+    let lines: Vec<str> = []
+    for l in std.text.split_views(shown, "\n") {
+        let n = l.len()
+        while n > 0 && l.byte(n - 1) == '\r' { n -= 1 }
+        lines.push(l[..n].clone())
+    }
+    while !lines.is_empty() && bp.text.strip(without_sgr(lines[lines.len() - 1])).is_empty() {
+        lines.truncate(lines.len() - 1)
+    }
+    lines
 }
 
 /// The escape sequences ESC [ <digits> C (cursor forward) as that many spaces (one for none).
-pub fn forward_as_spaces(text: str) -> str { bp.todo("rex.read.forward_as_spaces") }
+pub fn forward_as_spaces(text: str) -> str {
+    let out: str = std.text.with_capacity(text.len())
+    let at: u64 = 0
+    while (try text[at..].find("\x1b[")) is .Ok(i) {
+        out.push(text[at..at + i])
+        at += i + 2
+        let end = at
+        while end < text.len() && std.text.is_ascii_digit(text.byte(end)) { end += 1 }
+        if end < text.len() && text.byte(end) == 'C' {
+            let n = if end == at { 1u64 } else { std.num.parse_u64(text[at..end]) ?? 0xffff_ffff_ffff_ffff }
+            for _ in 0..n { out.push(" ") }
+            at = end + 1
+        } else {
+            out.push("\x1b[")
+        }
+    }
+    out.push(text[at..])
+    out
+}
+
+priv fn is_param(b: u8) -> bool { std.text.is_ascii_digit(b) || b == ';' || b == ':' }
 
 /// The text without its colour codes (ESC [ <digits ; :> m).
-pub fn without_sgr(text: str) -> str { bp.todo("rex.read.without_sgr") }
+pub fn without_sgr(text: str) -> str {
+    let out: str = std.text.with_capacity(text.len())
+    let at: u64 = 0
+    while (try text[at..].find("\x1b[")) is .Ok(i) {
+        out.push(text[at..at + i])
+        at += i + 2
+        let end = at
+        while end < text.len() && is_param(text.byte(end)) { end += 1 }
+        if end < text.len() && text.byte(end) == 'm' { at = end + 1 } else { out.push("\x1b[") }
+    }
+    out.push(text[at..])
+    out
+}
 
 /// The text on a pane's screen, or "" if Rex can't say.
-pub fn screen(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } { bp.todo("rex.read.screen") }
+pub fn screen(session: str, block: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let p = read_all(session, block, .Text, false)?
+    if p.ok() { p.stdout.clone() } else { "" }
+}
 
 pub fn screen_enough(session: str, block: str, enough: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("rex.read.screen_enough")
+    let p = read_enough(session, block, .Text, false, enough)?
+    if p.ok() { p.stdout.clone() } else { "" }
 }

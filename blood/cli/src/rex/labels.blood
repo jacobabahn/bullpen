@@ -15,11 +15,47 @@ pub enum Mark {
     Agents(u64)
 }
 
-pub fn label(found_by: str, mark: Option<Mark>, hint: bool) -> str { bp.todo("rex.labels.label") }
+const NEEDS: str = " ●"
+const READY: str = " ✓"
+const AGENTS: str = " · "
 
-pub fn remarked(now: str, mark: Option<Mark>) -> str { bp.todo("rex.labels.remarked") }
+priv fn mark_text(m: Mark) -> str {
+    match m {
+        .Needs => NEEDS.clone(),
+        .Ready => READY.clone(),
+        .Agents(1) => "${AGENTS}1 agent",
+        .Agents(n) => "$AGENTS$n agents",
+    }
+}
 
-pub fn found_by(label: str) -> view str from { label } { bp.todo("rex.labels.found_by") }
+pub fn label(found_by: str, mark: Option<Mark>, hint: bool) -> str {
+    let m = match mark {
+        .Some(m) => mark_text(m),
+        .None => "",
+    }
+    "$found_by$m${if hint { HIDE_HINT } else { "" }}"
+}
+
+pub fn remarked(now: str, mark: Option<Mark>) -> str { label(found_by(now), mark, now.ends_with(HIDE_HINT)) }
+
+pub fn found_by(label: str) -> view str from { label } {
+    let rest: view str = if label.ends_with(HIDE_HINT) { label[..label.len() - HIDE_HINT.len()] } else { label[0..] }
+    if rest.ends_with(NEEDS) { return rest[..rest.len() - NEEDS.len()] }
+    if rest.ends_with(READY) { return rest[..rest.len() - READY.len()] }
+    let at = rest.rfind(AGENTS) ?? { return rest }
+    if is_count(rest[at + AGENTS.len()..]) { rest[..at] } else { rest }
+}
+
+priv fn is_count(tail: str) -> bool {
+    let at = tail.find(" ") ?? { return false }
+    for i in 0..at {
+        if !std.text.is_ascii_digit(tail.byte(i)) { return false }
+    }
+    at > 0 && (tail[at + 1..] == "agent" || tail[at + 1..] == "agents")
+}
 
 /// Does block b (as the view lists it) have this label, whatever its mark and hint?
-pub fn is_label(b: [bp.json.Field], label: str) -> bool { bp.todo("rex.labels.is_label") }
+pub fn is_label(b: [bp.json.Field], label: str) -> bool {
+    let .Some(.Str(l)) = bp.json.at(b, "label") else { return false }
+    !label.is_empty() && found_by(l) == label
+}

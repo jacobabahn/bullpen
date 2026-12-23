@@ -1,0 +1,14 @@
+namespace cmd.rex.exec
+
+test "what exec session returns is read by its fields" {
+    let v = bp.json.parse("{\"ok\": false, \"code\": 2, \"output\": \"fatal: not a git repository\\r\\n\", \"timed_out\": false}")?
+    assert ran_guess102(v) == Ran { ok: false, code: 2, output: "fatal: not a git repository\r\n" }
+    assert ran_guess102(.Dict([])).code == -1
+}
+
+test "without rex it runs here with both outputs" {
+    provide { bp.Testing } {
+        let r = here(["sh", "-c", "echo out; echo err >&2; exit 3"], "/")?
+        assert r == Ran { ok: false, code: 3, output: "out\nerr\n" }
+    }
+}
