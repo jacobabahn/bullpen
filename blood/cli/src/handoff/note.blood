@@ -47,10 +47,7 @@ pub fn cold_why(repo: bp.repo.Repo, c: [bp.json.Field], cold: bool) -> Option<st
 }
 
 priv fn modified(path: str) -> Option<std.time.Timestamp> needs { bp.Sys } {
-    match (try std.sys.Fs.stat(path)) {
-        .Ok(st) => .Some(st.modified),
-        .Err(_) => .None,
-    }
+    if bp.files.stat(path) is .Some(st) { .Some(st.modified) } else { .None }
 }
 
 pub fn ask(
@@ -73,8 +70,7 @@ pub fn ask(
     let until = std.sys.Clock.now() + secs * 1000000000
     let written: Option<u64> = .None
     loop {
-        let exists = try { std.sys.Fs.exists(file)? } catch { _ => false }
-        if exists && modified(file) != before {
+        if bp.files.exists(file) && modified(file) != before {
             if written is .None { written = .Some(std.sys.Clock.now()) }
             let at = written ?? 0
             let works = try { (a.turn()?) is .Runs(_) } catch { _ => false }
@@ -149,8 +145,8 @@ pub fn write_cold(
     let tmp = std.path.join(dir, ".handoff.md.${std.sys.Process.pid()}.tmp")
     let text = std.text.join(out, "\n")
     text.push("\n")
-    try { std.sys.write_text(tmp, text)? } catch { e => fail bp.io(e) }
-    try { std.sys.Fs.rename(tmp, file)? } catch { e => fail bp.io(e) }
+    bp.files.write(tmp, text)?
+    bp.files.rename(tmp, file)?
 }
 
 priv fn section(mut out: Vec<str>, title: str, move lines: Vec<str>) {
