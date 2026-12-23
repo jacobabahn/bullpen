@@ -259,7 +259,7 @@ pub fn item(i: bp.chat.items.Item) -> bp.json.Value needs { bp.Sys } {
     }
     match i.kind {
         .Said { text } => {
-            let _ = bp.json.remove(mut o, "text")
+            let _ = web.swapped_out(mut o, "text")
             bp.json.set(mut o, "html", .Str(web.markdown.html(text)))
         },
         .Question { questions, answers, .. } => {

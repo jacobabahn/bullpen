@@ -144,3 +144,15 @@ test "the objects of a list" {
     assert all.len() == 2 && bp.json.get(all[1], "n") is .Some(.Int(3))
     assert dicts(v, "b").is_empty() && dicts(v, "c").is_empty() && object("[1]").is_empty() && object("{").is_empty()
 }
+
+/// What was under key; the last field takes its place, as serde_json's `remove` has it.
+pub fn swapped_out(mut o: Vec<bp.json.Field>, key: str) -> Option<bp.json.Value> {
+    let at = bp.json.index(o, key)
+    if at == o.len() { return .None }
+    let last = o.len() - 1
+    o.swap(at, last)
+    match (try o.pop()) {
+        .Ok(f) => .Some(f.value),
+        .Err(_) => .None,
+    }
+}
