@@ -52,4 +52,11 @@ pub fn Worker.busy(w: Worker) -> bool { !w.pending.is_empty() }
 pub fn Worker.drop_all(mut w: Worker) { w.pending.clear() }
 
 /// Draw a job's image as PNGs, with the font it names (loaded once, into `fonts`).
-pub fn draw_job(j: Job, mut fonts: Option<board.image.Loaded>) -> Ready needs { bp.Sys } { bp.todo("board.image.worker.draw_job") }
+pub fn draw_job(j: Job, mut fonts: board.image.Loaded) -> Ready needs { bp.Sys } {
+    let png: Result<draw.cut.Pngs, str> = try {
+        fonts.load(j.font)?
+        let sheet = board.image.render.render(j.rows, j.laid, j.cut, j.canvas, mut fonts.fonts)?
+        .Ok(draw.cut.encode(sheet.pixmap, draw.cut.Cell { w: j.canvas.grid.cell_w, h: j.canvas.grid.cell_h })?)
+    } catch { e => .Err("$e") }
+    Ready { key: j.key, png }
+}

@@ -49,3 +49,11 @@ pub fn wants(
 ) -> Vec<board.image.shown.Want> fails { bp.Fail } {
     bp.todo("board.image.list.wants")
 }
+
+/// An image drawn, as PNGs (pieces, over the terminal's limit: draw/cut), or why it couldn't be, as
+/// the message says it.
+pub fn encoded(pm: draw.skia.Pixmap, c: board.image.render.Canvas) -> draw.cut.Pngs fails { bp.Fail } {
+    try { draw.cut.encode(pm, draw.cut.Cell { w: c.grid.cell_w, h: c.grid.cell_h })? } catch {
+        e => fail bp.said("Drawing the list as text: $e."),
+    }
+}

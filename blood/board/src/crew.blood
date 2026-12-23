@@ -86,7 +86,7 @@ priv const FOREVER: u64 = 3_600_000_000_000
 
 /// Draw images ahead: with fonts of its own, so the loop's aren't waited for.
 pub fn draws(c: Crew) needs { bp.Sys } {
-    let fonts: Option<board.image.Loaded> = .None
+    let fonts = board.image.Loaded {}
     while true {
         let j = c.draws.recv_timeout(FOREVER).ok() ?? { continue }
         c.tell(.Ready(board.image.worker.draw_job(j, mut fonts)))

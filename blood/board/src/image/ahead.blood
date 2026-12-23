@@ -16,22 +16,122 @@ namespace board.image
 pub const FAR: u32 = 0
 
 /// After a frame: what's left to draw ahead is j's and k's, for this view.
-pub fn Picture.plan_ahead(mut p: Picture, v: Option<View>) { bp.todo("board.image.Picture.plan_ahead") }
+pub fn Picture.plan_ahead(mut p: Picture, v: Option<View>) {
+    if p.ahead_of != v {
+        p.ahead_of = v.clone()
+        // j's, k's, then the list's next window
+        p.todo = [FAR, 107, 106]
+    }
+}
 
 /// While the board waits for a key: draw what one key would want next (j's first)
 /// and send it, unplaced. True while there's more to draw; the board looks for a key
 /// between each. `area` is the board's, in cells.
 pub fn Picture.ahead(mut p: Picture, mut a: board.app.App, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
-    bp.todo("board.image.Picture.ahead")
+    let key = p.next_ahead(a) ?? { return false }
+    let v: Option<View> = if key == FAR { .None } else { moved(mut a, key, area) }
+    p.draw_ahead(key, v, a.style(), mut out)
 }
 
 /// `ahead`, for mission control.
 pub fn Picture.ahead_mission(mut p: Picture, mut m: board.mission.Mission, area: board.screen.Rect, mut out: std.bytes.Bytes) -> bool
     needs { bp.Sys }
 {
-    bp.todo("board.image.Picture.ahead_mission")
+    let key = p.next_ahead(m) ?? { return false }
+    let v: Option<View> = if key == FAR { .None } else { board.mission.look.moved(mut m, key, area) }
+    p.draw_ahead(key, v, m.style(), mut out)
+}
+
+/// The next key to draw ahead for; None when there's none, or it can't be done now.
+priv fn Picture.next_ahead<H: Host>(mut p: Picture, h: H) -> Option<u32> {
+    let key = p.todo.pop() ?? { return .None }
+    if !p.drawing(h) || p.ahead_of is .None || !h.at_rest() {
+        // back on the board, it draws ahead again, even for the same view
+        p.todo.clear()
+        p.ahead_of = .None
+        return .None
+    }
+    .Some(key)
+}
+
+/// Draw ahead for one key, whose view is `v`. A key that comes anyway draws what this couldn't.
+priv fn Picture.draw_ahead(mut p: Picture, key: u32, v: Option<View>, t: Type, mut out: std.bytes.Bytes) -> bool needs { bp.Sys } {
+    if key == FAR {
+        let _ = try p.far(t)
+    } else if v is .Some(next) {
+        let _ = try p.preload(next, t, mut out)
+    }
+    !p.todo.is_empty()
+}
+
+/// Start drawing the list's next window on the worker's thread when the page comes
+/// within a quarter of a page of its window's edge, so a key a few on that scrolls
+/// out of it only places it. Not for a window that's the page alone (the list just
+/// changed there): a j or k's own drawing ahead does that; nor for one that couldn't
+/// be kept beside what's on the terminal (shown.blood's budget): it would push out the
+/// images drawn ahead for j and k, and itself, and be drawn again at every key.
+priv fn Picture.far(mut p: Picture, t: Type) needs { bp.Sys } fails { bp.Fail } {
+    let v = p.ahead_of.clone() ?? { return }
+    let win = p.window_shown() ?? { return }
+    if !p.worker.on { return }
+    let cell = p.cell_now() ?? { fail bp.said("no cell size") }
+    let cs = canvases(v, cell, t.size, p.theme)
+    p.fonts.load(t.font)?
+    let plan = board.image.pieces.plan(v, cs.list, p.fonts.fonts, .Some(win))
+    let room = v.rows_n.to_u32() * cell.h
+    if plan.whole || win.h <= room { return }
+    let total = plan.laid.tall(0, plan.laid.heights.len())
+    let y0 = plan.laid.tall(0, plan.top)
+    let last = total.saturating_sub(room)
+    let f = p.list_frame(cs, t)
+    for at in [y0 + room / 4, y0.saturating_sub(room / 4)] {
+        let y = std.num.min(at, last)
+        if win.y <= y && y + room <= win.y + win.h { continue }
+        let g = board.image.pieces.grid(y, room)
+        let px = cs.list.grid.width().to_u64() * std.num.min(g.h, total.saturating_sub(g.y)).to_u64()
+        if !p.screen.fits(px) { continue }
+        let there = plan.with_window(g)
+        let key = board.image.list.list_image(f, v, there).key
+        if !p.screen.has(.List, key) {
+            let job = board.image.list.job(f, v, there, key)
+            job.font = t.font.clone()
+            p.worker.draw(move job)
+        }
+    }
+}
+
+/// Send what a frame of `v` wants that the terminal doesn't have, unplaced.
+priv fn Picture.preload(mut p: Picture, v: View, t: Type, mut out: std.bytes.Bytes) needs { bp.Sys } fails { bp.Fail } {
+    let cell = p.cell_now() ?? { fail bp.said("no cell size") }
+    let cs = canvases(v, cell, t.size, p.theme)
+    p.fonts.load(t.font)?
+    let plan = board.image.pieces.plan(v, cs.list, p.fonts.fonts, p.window_shown())
+    let w = p.wants(v, plan, cs, t, p.worker.on)?
+    for j in w.jobs {
+        let job = j.clone()
+        job.font = t.font.clone()
+        p.worker.draw(move job)
+    }
+    p.screen.preload(w.wants, mut out)
 }
 
 /// The board's view after `key`, drawn off screen, with what the key changed put back;
 /// None when the key wouldn't move the selection.
-pub fn moved(mut a: board.app.App, key: u32, area: board.screen.Rect) -> Option<View> needs { bp.Sys } { bp.todo("board.image.moved") }
+pub fn moved(mut a: board.app.App, key: u32, area: board.screen.Rect) -> Option<View> needs { bp.Sys } {
+    let sel = a.sel.clone()
+    let msg = a.msg.clone()
+    let height = a.height
+    let shown = std.mem.replace(mut a.r#view, .None)
+    let _ = a.key(board.keys.key(.Char { c: key }))
+    let v: Option<View> = .None
+    if a.sel != sel {
+        let f = board.screen.Frame.new(area)
+        board.ui.draw(mut f, mut a)
+        v = std.mem.replace(mut a.r#view, .None)
+    }
+    a.sel = sel
+    a.msg = msg
+    a.r#view = shown
+    a.height = height
+    v
+}
