@@ -850,28 +850,6 @@ pub fn push_oval(mut b: draw.skia.PathBuilder, oval: draw.skia.Rect) {
     b.close()
 }
 
-/// tiny-skia's `chop_cubic_at_y_extrema`.
-pub fn chop_cubic_at_y_extrema(src: [draw.skia.Point; 4], mut dst: [draw.skia.Point; 10]) -> u64 {
-    let t_values = new_t_values()
-    let count = find_cubic_extrema(src[0].y, src[1].y, src[2].y, src[3].y, mut t_values)
-
-    let tmp = [draw.skia.ZERO; 13]
-    chop_cubic_at(src, t_values, count, mut tmp)
-    for i in 0..10 {
-        dst[i] = tmp[i]
-    }
-    if count != 0 {
-        dst[2].y = dst[3].y
-        dst[4].y = dst[3].y
-        if count == 2 {
-            dst[5].y = dst[6].y
-            dst[7].y = dst[6].y
-        }
-    }
-
-    count
-}
-
 /// Adds a circle contour (path_builder.rs's `push_circle`).
 pub fn push_circle(mut b: draw.skia.PathBuilder, x: f32, y: f32, r: f32) {
     if draw.skia.Rect.from_xywh(x - r, y - r, r + r, r + r) is .Some(rect) {
@@ -914,7 +892,7 @@ pub fn chop_cubic_at(
     src: [draw.skia.Point; 4],
     t_values: [f32; 3],
     count: u64,
-    mut dst: [draw.skia.Point; 13],
+    mut dst: [draw.skia.Point],
 ) {
     if count == 0 {
         dst[0] = src[0]

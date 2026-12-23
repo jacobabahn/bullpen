@@ -124,7 +124,7 @@ priv fn EdgeClipper.clip_mono_quad(mut c: EdgeClipper, src: [draw.skia.Point; 3]
     let tmp: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
     if pts[0].x < c.clip.left {
         if draw.skia.chop.chop_mono_quad_at_x(pts, c.clip.left, mut t) {
-            chop_quad_at(pts, t, mut tmp)
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
             c.push_vline(c.clip.left, tmp[0].y, tmp[2].y, reverse)
             tmp[2].x = c.clip.left
             tmp[3].x = tmp[3].x.max(c.clip.left)
@@ -137,7 +137,7 @@ priv fn EdgeClipper.clip_mono_quad(mut c: EdgeClipper, src: [draw.skia.Point; 3]
     }
     if pts[2].x > c.clip.right {
         if draw.skia.chop.chop_mono_quad_at_x(pts, c.clip.right, mut t) {
-            chop_quad_at(pts, t, mut tmp)
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
             tmp[1].x = tmp[1].x.min(c.clip.right)
             tmp[2].x = c.clip.right
             c.push_quad([tmp[0], tmp[1], tmp[2]], reverse)
@@ -320,7 +320,7 @@ priv fn chop_quad_in_y(clip: draw.skia.Rect, mut pts: [draw.skia.Point; 3]) {
     let tmp: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
     if pts[0].y < clip.top {
         if draw.skia.chop.chop_mono_quad_at_y(pts, clip.top, mut t) {
-            chop_quad_at(pts, t, mut tmp)
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
             tmp[2].y = clip.top
             tmp[3].y = tmp[3].y.max(clip.top)
             pts[0] = tmp[2]
@@ -335,7 +335,7 @@ priv fn chop_quad_in_y(clip: draw.skia.Rect, mut pts: [draw.skia.Point; 3]) {
     }
     if pts[2].y > clip.bottom {
         if draw.skia.chop.chop_mono_quad_at_y(pts, clip.bottom, mut t) {
-            chop_quad_at(pts, t, mut tmp)
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
             tmp[1].y = tmp[1].y.min(clip.bottom)
             tmp[2].y = clip.bottom
             pts[1] = tmp[1]
@@ -385,7 +385,7 @@ priv fn chop_mono_cubic_at_x(src: [draw.skia.Point; 4], x: f32, mut dst: [draw.s
         return
     }
     let src_values = [src[0].x, src[1].x, src[2].x, src[3].x]
-    chop_cubic_at2(src, mono_cubic_closest_t(src_values, x), mut dst)
+    draw.skia.geometry.chop_cubic_at2(src, mono_cubic_closest_t(src_values, x), mut dst)
 }
 
 priv fn chop_mono_cubic_at_y(src: [draw.skia.Point; 4], y: f32, mut dst: [draw.skia.Point; 7]) {
@@ -393,7 +393,7 @@ priv fn chop_mono_cubic_at_y(src: [draw.skia.Point; 4], y: f32, mut dst: [draw.s
         return
     }
     let src_values = [src[0].y, src[1].y, src[2].y, src[3].y]
-    chop_cubic_at2(src, mono_cubic_closest_t(src_values, y), mut dst)
+    draw.skia.geometry.chop_cubic_at2(src, mono_cubic_closest_t(src_values, y), mut dst)
 }
 
 priv fn mono_cubic_closest_t(src: [f32; 4], x0: f32) -> f32 {
@@ -423,44 +423,4 @@ priv fn mono_cubic_closest_t(src: [f32; 4], x0: f32) -> f32 {
         }
     }
     best_t
-}
-
-priv fn interp_point(v0: draw.skia.Point, v1: draw.skia.Point, t: f32) -> draw.skia.Point {
-    draw.skia.Point {
-        x: v0.x + (v1.x - v0.x) * t,
-        y: v0.y + (v1.y - v0.y) * t,
-    }
-}
-
-priv fn chop_quad_at(src: [draw.skia.Point; 3], t: f32, mut dst: [draw.skia.Point; 5]) {
-    let p0 = src[0]
-    let p1 = src[1]
-    let p2 = src[2]
-    let p01 = interp_point(p0, p1, t)
-    let p12 = interp_point(p1, p2, t)
-    dst[0] = p0
-    dst[1] = p01
-    dst[2] = interp_point(p01, p12, t)
-    dst[3] = p12
-    dst[4] = p2
-}
-
-priv fn chop_cubic_at2(src: [draw.skia.Point; 4], t: f32, mut dst: [draw.skia.Point; 7]) {
-    let p0 = src[0]
-    let p1 = src[1]
-    let p2 = src[2]
-    let p3 = src[3]
-    let ab = interp_point(p0, p1, t)
-    let bc = interp_point(p1, p2, t)
-    let cd = interp_point(p2, p3, t)
-    let abc = interp_point(ab, bc, t)
-    let bcd = interp_point(bc, cd, t)
-    let abcd = interp_point(abc, bcd, t)
-    dst[0] = p0
-    dst[1] = ab
-    dst[2] = abc
-    dst[3] = abcd
-    dst[4] = bcd
-    dst[5] = cd
-    dst[6] = p3
 }
