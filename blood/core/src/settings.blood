@@ -44,7 +44,16 @@ pub enum Kind {
 }
 
 /// The kind's name in core.py: "file", "choice", "on/off", "number", "text", "model".
-pub fn Kind.as_str(k: Kind) -> str { bp.todo("settings.Kind.as_str") }
+pub fn Kind.as_str(k: Kind) -> str {
+    match k {
+        .File => "file",
+        .Choice => "choice",
+        .OnOff => "on/off",
+        .Number => "number",
+        .Text => "text",
+        .Model => "model",
+    }
+}
 
 /// A setting's default.
 @derive(Eq)
@@ -56,7 +65,15 @@ pub enum Val {
     List(Vec<str>)
 }
 
-pub fn Val.to_value(v: Val) -> bp.json.Value { bp.todo("settings.Val.to_value") }
+pub fn Val.to_value(v: Val) -> bp.json.Value {
+    match v {
+        .Null => .Null,
+        .Bool(b) => .Bool(b),
+        .Int(n) => .Int(n),
+        .Str(t) => .Str(t.clone()),
+        .List(l) => bp.json.of_strs(l),
+    }
+}
 
 /// One setting: its default, its group in `config`'s list (None: not listed), its kind, its help,
 /// whether only a repository can hold it, and what its flag checks: choices ([] for none), a least
@@ -369,22 +386,72 @@ pub const SETTINGS: [Setting; 61] = [
     },
 ]
 
-pub fn Setting.flag(s: Setting) -> str { bp.todo("settings.Setting.flag") }
+/// Its flag: --max-running for max_running.
+pub fn Setting.flag(s: Setting) -> str { "--${s.name.replace("_", "-")}" }
 
-pub fn Setting.default_value(s: Setting) -> bp.json.Value { bp.todo("settings.Setting.default_value") }
+pub fn Setting.default_value(s: Setting) -> bp.json.Value { Val.to_value(s.default) }
 
-pub fn Setting.default_phrase(s: Setting) -> Option<str> { bp.todo("settings.Setting.default_phrase") }
+/// The default, as config's help states it: "on", "off", the value, or what no value means (none).
+pub fn Setting.default_phrase(s: Setting) -> Option<str> {
+    match s.default {
+        .Null => s.none.clone(),
+        .Bool(b) => .Some(if b { "on" } else { "off" }),
+        _ => .Some(bp.json.py_str(Val.to_value(s.default))),
+    }
+}
 
-pub fn Setting.full_help(s: Setting) -> str { bp.todo("settings.Setting.full_help") }
+/// Its help, with the default: "how accept merges a PR (default rebase)".
+pub fn Setting.full_help(s: Setting) -> str {
+    if Setting.default_phrase(s) is .Some(phrase) && !phrase.is_empty() {
+        "${s.help} (default $phrase)"
+    } else {
+        s.help.clone()
+    }
+}
 
-pub fn Setting.matches(s: Setting, text: str) -> bool { bp.todo("settings.Setting.matches") }
+/// Does text match the setting's pattern (all of it)? True when it has none.
+pub fn Setting.matches(s: Setting, text: str) -> bool { if s.pattern is .Some(p) { pattern_matches(p, text) } else { true } }
 
-pub fn setting(name: str) -> Option<Setting> { bp.todo("settings.setting") }
+/// The setting called name (core.SETTING[name]).
+pub fn setting(name: str) -> Option<Setting> {
+    for i in 0..SETTINGS.len() {
+        if SETTINGS[i].name == name { return .Some(SETTINGS[i].clone()) }
+    }
+    .None
+}
 
-pub fn defaults() -> Vec<bp.json.Field> { bp.todo("settings.defaults") }
+/// DEFAULT_CONFIG: every setting's default, in the table's order.
+pub fn defaults() -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = Vec.with_capacity(SETTINGS.len())
+    for i in 0..SETTINGS.len() {
+        out.push(bp.json.of(SETTINGS[i].name, Val.to_value(SETTINGS[i].default)))
+    }
+    out
+}
 
-pub fn is_repo_only(key: str) -> bool { bp.todo("settings.is_repo_only") }
+/// Does the setting belong to one repository (its repo_only), so the global config.json can't
+/// hold it?
+pub fn is_repo_only(key: str) -> bool {
+    for i in 0..SETTINGS.len() {
+        if SETTINGS[i].name == key { return SETTINGS[i].repo_only }
+    }
+    false
+}
 
-pub fn is_internal(key: str) -> bool { bp.todo("settings.is_internal") }
+pub fn is_internal(key: str) -> bool {
+    for i in 0..INTERNAL.len() {
+        if INTERNAL[i] == key { return true }
+    }
+    false
+}
 
-pub fn pattern_matches(pattern: str, text: str) -> bool { bp.todo("settings.pattern_matches") }
+/// re.fullmatch(pattern, text), for the patterns the table has: a class of capitals with a count,
+/// "[A-Z]{2,5}". Any other pattern matches nothing, so a new one needs a matcher here (a test checks
+/// the table has no other).
+pub fn pattern_matches(pattern: str, text: str) -> bool {
+    if pattern != "[A-Z]{2,5}" || text.len() < 2 || text.len() > 5 { return false }
+    for i in 0..text.len() {
+        if !std.text.is_ascii_upper(text.byte(i)) { return false }
+    }
+    true
+}

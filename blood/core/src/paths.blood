@@ -3,28 +3,124 @@
 /// people: $HOME as ~.
 namespace bp.paths
 
-pub fn user_home() -> str needs { bp.Sys } { bp.todo("paths.user_home") }
+pub fn user_home() -> str needs { bp.Sys } { bp.Env.var("HOME") ?? "/" }
 
-pub fn home() -> str needs { bp.Sys } { bp.todo("paths.home") }
+/// bullpen's checkout: the nearest folder above this program that has bin/bullpen (the sh entry).
+/// A test's program is built in a temporary folder: it falls back to the folders above the current
+/// one. Found once, at the first call: `build` renames a new program over the running one, after
+/// which this one's own path no longer resolves.
+pub fn home() -> str needs { bp.Sys } { bp.once("paths.home", { => find_home() }) }
 
-pub fn state() -> str needs { bp.Sys } { bp.todo("paths.state") }
+priv fn find_home() -> str needs { bp.Sys } {
+    let exe = try { std.sys.Fs.resolve(std.sys.Process.self_path()?)? } catch { _ => "" }
+    above(exe) ?? above(bp.cwd()) ?? ""
+}
 
-pub fn default_state() -> str needs { bp.Sys } { bp.todo("paths.default_state") }
+/// The nearest folder, of path and those above it, that has bin/bullpen.
+priv fn above(path: str) -> Option<str> needs { bp.Sys } {
+    let at = "$path"
+    while at.starts_with("/") {
+        if bp.is_file(std.path.join(at, "bin/bullpen")) { return .Some(at) }
+        if at == "/" { break }
+        at = std.path.parent(at) ?? "/"
+    }
+    .None
+}
 
-pub fn resolve(p: str) -> str needs { bp.Sys } { bp.todo("paths.resolve") }
+/// bullpen's state folder: $$BULLPEN_STATE, else ~/.local/state/bullpen.
+pub fn state() -> str needs { bp.Sys } {
+    if bp.Env.var("BULLPEN_STATE") is .Some(v) && !v.is_empty() { v.clone() } else { default_state() }
+}
 
-pub fn rex() -> str needs { bp.Sys } { bp.todo("paths.rex") }
+/// The state folder when BULLPEN_STATE doesn't move it: ~/.local/state/bullpen.
+pub fn default_state() -> str needs { bp.Sys } { std.path.join(user_home(), ".local/state/bullpen") }
 
-pub fn self_bin() -> str needs { bp.Sys } { bp.todo("paths.self_bin") }
+/// Path.resolve (not strict, as os.path.realpath): each part's link followed where it exists, ".."
+/// taking off the part before.
+pub fn resolve(p: str) -> str needs { bp.Sys } {
+    let p = if p.starts_with("/") { "$p" } else { std.path.join(bp.cwd(), p) }
+    if real(p) is .Some(r) { return r }
+    let out: str = "/"
+    for part in p.split("/") {
+        if part.is_empty() || part == "." { continue }
+        if part == ".." {
+            out = std.path.parent(out) ?? "/"
+            continue
+        }
+        out = std.path.join(out, part)
+        if real(out) is .Some(r) { out = r.clone() }
+    }
+    out
+}
 
-pub fn prompts() -> str needs { bp.Sys } { bp.todo("paths.prompts") }
+/// What path is with every link followed (`canonicalize`); None when nothing is there.
+priv fn real(path: str) -> Option<str> needs { bp.Sys } {
+    if !bp.exists(path) { return .None }
+    try { .Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => .None }
+}
 
-pub fn watch_lua() -> str needs { bp.Sys } { bp.todo("paths.watch_lua") }
+/// The rex program: $$BULLPEN_REX, else "rex".
+pub fn rex() -> str needs { bp.Sys } { bp.Env.var("BULLPEN_REX") ?? "rex" }
 
-pub fn safe(name: str) -> str { bp.todo("paths.safe") }
+/// The entry script: what Lua, the key bindings and bullpen's own background jobs run.
+pub fn self_bin() -> str needs { bp.Sys } { std.path.join(home(), "bin/bullpen") }
 
-pub fn home_path(path: str) -> str needs { bp.Sys } { bp.todo("paths.home_path") }
+pub fn prompts() -> str needs { bp.Sys } { std.path.join(home(), "prompts") }
 
-pub fn is_word(c: u32) -> bool { bp.todo("paths.is_word") }
+/// The watcher Rex runs.
+pub fn watch_lua() -> str needs { bp.Sys } { std.path.join(home(), "lua/watch.lua") }
 
-pub fn homes(text: str) -> str needs { bp.Sys } { bp.todo("paths.homes") }
+/// A name made safe for a file name: each character but A-Z a-z 0-9 . _ - becomes _.
+pub fn safe(name: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    while i < name.len() {
+        let n = std.text.decode_char(name, i).len
+        let b = name.byte(i)
+        out.push(if std.text.is_ascii_alnum(b) || b == '.' || b == '_' || b == '-' { name[i..i + 1] } else { "_" })
+        i += n
+    }
+    out
+}
+
+/// A path with $$HOME as ~, for people to read.
+pub fn home_path(path: str) -> str needs { bp.Sys } {
+    let h = user_home()
+    if h != "/" && path.starts_with(h) && (path.len() == h.len() || path.byte(h.len()) == '/') {
+        "~${path[h.len()..]}"
+    } else {
+        "$path"
+    }
+}
+
+/// Python's `\w`: a letter, digit or underscore (in any script).
+pub fn is_word(c: u32) -> bool {
+    if c == '_' { return true }
+    if std.text.Char.check(c) is .Some(c) { std.text.is_alphanumeric(c) } else { false }
+}
+
+/// Text with each path under $$HOME written with ~, for people to read: $$HOME where the next
+/// character isn't a word character, "." or "-".
+pub fn homes(text: str) -> str needs { bp.Sys } {
+    let h = user_home()
+    if h == "/" || h.is_empty() { return "$text" }
+    let out: str = ""
+    let from: u64 = 0
+    loop {
+        let i = text.find_from(h, from) ?? { break }
+        let after = i + h.len()
+        let c: u32 = if after < text.len() { std.text.decode_char(text, after).c } else { ' ' }
+        if is_word(c) || c == '.' || c == '-' {
+            // no match here: go on from the next character, as re.sub does
+            let next = i + std.text.decode_char(text, i).len
+            out.push(text[from..next])
+            from = next
+        } else {
+            out.push(text[from..i])
+            out.push("~")
+            from = after
+        }
+    }
+    out.push(text[from..])
+    out
+}
