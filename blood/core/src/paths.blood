@@ -27,7 +27,7 @@ priv fn above(path: str) -> Option<str> needs { bp.Sys } {
     .None
 }
 
-/// bullpen's state folder: $$BULLPEN_STATE, else ~/.local/state/bullpen.
+/// bullpen's state folder: $BULLPEN_STATE, else ~/.local/state/bullpen.
 pub fn state() -> str needs { bp.Sys } {
     if bp.Env.var("BULLPEN_STATE") is .Some(v) && !v.is_empty() { v.clone() } else { default_state() }
 }
@@ -59,7 +59,7 @@ priv fn real(path: str) -> Option<str> needs { bp.Sys } {
     try { .Some(std.sys.Fs.resolve(path)?) } catch { std.sys.IoError { .. } => .None }
 }
 
-/// The rex program: $$BULLPEN_REX, else "rex".
+/// The rex program: $BULLPEN_REX, else "rex".
 pub fn rex() -> str needs { bp.Sys } { bp.Env.var("BULLPEN_REX") ?? "rex" }
 
 /// The entry script: what Lua, the key bindings and bullpen's own background jobs run.
@@ -83,7 +83,7 @@ pub fn safe(name: str) -> str {
     out
 }
 
-/// A path with $$HOME as ~, for people to read.
+/// A path with $HOME as ~, for people to read.
 pub fn home_path(path: str) -> str needs { bp.Sys } {
     let h = user_home()
     if h != "/" && path.starts_with(h) && (path.len() == h.len() || path.byte(h.len()) == '/') {
@@ -99,7 +99,7 @@ pub fn is_word(c: u32) -> bool {
     if std.text.Char.check(c) is .Some(c) { std.text.is_alphanumeric(c) } else { false }
 }
 
-/// Text with each path under $$HOME written with ~, for people to read: $$HOME where the next
+/// Text with each path under $HOME written with ~, for people to read: $HOME where the next
 /// character isn't a word character, "." or "-".
 pub fn homes(text: str) -> str needs { bp.Sys } {
     let h = user_home()

@@ -140,7 +140,7 @@ pub fn resolve(cmd: [str]) -> Vec<str> needs { bp.Sys } {
 }
 
 /// shutil.which: a name with a / is itself when it can be run; any other is looked for in each
-/// $$PATH folder (os.defpath when PATH isn't set).
+/// $PATH folder (os.defpath when PATH isn't set).
 pub fn which(name: str) -> Option<str> needs { bp.Sys } {
     if name.contains("/") { return if runnable(name) { .Some("$name") } else { .None } }
     let path = bp.Env.var("PATH") ?? "/bin:/usr/bin"

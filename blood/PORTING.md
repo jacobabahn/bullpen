@@ -149,6 +149,8 @@ every step, and a command goes in that `match` only when all it calls is ported.
 - For output no test covers, run both and `cmp`: `target/bullpen …` and `target/blood/bullpen …`,
   with `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
   `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories.
+  Set `BULLPEN_BLOOD_STRICT=1` for the Blood one, or a command not in `cmd.commands.run` yet runs the Rust, and you
+  compare Rust with Rust: same bytes, same time, nothing shown.
 - The machine is shared by about thirty agents: no whole suite but a lead's, before the end;
   scratch files in `/tmp/opencode/NAME`, removed after; no cargo builds.
 - Don't edit the Rust, the Python tests or `bench/`.

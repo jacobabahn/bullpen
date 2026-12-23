@@ -3,7 +3,7 @@
 /// triage, recorded stops and the layers (Repo::new runs them).
 namespace bp.config
 
-/// The config.json with every repository's defaults: $$XDG_CONFIG_HOME/bullpen/config.json, else
+/// The config.json with every repository's defaults: $XDG_CONFIG_HOME/bullpen/config.json, else
 /// ~/.config/bullpen/config.json.
 pub fn global_config_path() -> str needs { bp.Sys } {
     if bp.Env.var("XDG_CONFIG_HOME") is .Some(v) && !v.is_empty() { return std.path.join(v, "bullpen/config.json") }

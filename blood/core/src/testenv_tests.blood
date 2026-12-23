@@ -1,0 +1,30 @@
+namespace bp.testenv
+
+/// The settings and state a test reads are no machine's: folders that aren't there.
+test "a test reads no settings of this machine's" {
+    provide { bp.Testing } {
+        assert bp.config.global_config_path() == "$CONFIG/bullpen/config.json"
+        assert bp.paths.state() == STATE
+        assert !bp.files.exists("$CONFIG/bullpen/config.json") && !bp.files.exists(STATE)
+        assert bp.config.read_global()?.is_empty()
+    }
+}
+
+/// Writes a test's own settings: where they were, and whether each path was in it.
+priv fn wrote() -> (str, bool) needs { bp.Sys } fails { bp.Fail, std.sys.IoError } {
+    let env = new()?
+    defer close(move env)
+    let dir = "${env.dir}"
+    env.global("{\"model\": \"opus\"}")?
+    let own = bp.paths.state() == "$dir/state" && bp.paths.user_home() == "$dir/home"
+        && bp.config.global_config_path() == "$dir/config/bullpen/config.json"
+        && bp.files.is_file("$dir/config/bullpen/config.json")
+    (dir, own)
+}
+
+test "a test's own folders are its alone and gone after" {
+    provide { bp.Testing } {
+        let (dir, own) = wrote()?
+        assert own && !bp.files.exists(dir)
+    }
+}
