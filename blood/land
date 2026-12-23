@@ -7,7 +7,6 @@ main=$(git -C "$here" worktree list --porcelain | awk '/^worktree /{w=$2} /^bran
 exec 9>"$common/blood-land.lock"
 flock 9
 git -C "$here" rebase -q blood || { echo "blood/land: fix the conflicts, git rebase --continue, and land again" >&2; exit 1; }
-# A squash onto a stale base puts others' files back as they were: refuse a file whose new content is one it had before.
 if [ -z "${LAND_UNDO:-}" ]; then
   undone=$(git -C "$here" diff --raw --no-abbrev --no-renames refs/heads/blood HEAD | while read -r _ _ _ new _ file; do
     git -C "$here" log -20 --raw --no-abbrev --no-renames --format= refs/heads/blood -- ":/$file" | awk -v new="$new" -v f="$file" '$3 == new {print "  " f; exit}'
