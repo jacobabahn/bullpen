@@ -1,0 +1,4 @@
+/// bullpen in Blood: `core` (what the programs share), `cli` (the program `bullpen`).
+Workspace {
+    members: ["core", "cli"]
+}

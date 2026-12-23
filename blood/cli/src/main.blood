@@ -1,0 +1,38 @@
+/// bullpen's entry: `bin/bullpen` runs `target/blood/bullpen` when `BULLPEN_IMPL` is `blood`.
+/// It runs the command argv names (commands.blood); one that isn't ported yet runs the Rust's.
+namespace cmd
+
+/// A command that isn't ported yet runs the Rust build's, in this process's place; with
+/// BULLPEN_BLOOD_STRICT set it says so and exits 70 instead. Goes away with the last of them.
+priv fn unported(argv: Vec<str>) -> u8 needs { bp.Sys } {
+    if std.sys.Env.var("BULLPEN_BLOOD_STRICT") is .Some(_) {
+        let name = if argv.is_empty() { "the help" } else { argv[0].clone() }
+        std.sys.Stdio.eprintln("bullpen: $name isn't ported to Blood yet")
+        return 70
+    }
+    let full: Vec<str> = ["bullpen"]
+    for a in argv { full.push(a.clone()) }
+    let here = std.sys.Process.self_path() ?? ""
+    let rust = std.path.join(std.path.parent(std.path.parent(here) ?? "") ?? "", "bullpen")
+    let code = bp.exec(rust, full)
+    std.sys.Stdio.eprintln("bullpen: can't run $rust (os error $code)")
+    1
+}
+
+/// Run the command argv names; its exit status.
+priv fn run(argv: Vec<str>) -> u8 needs { bp.Sys } {
+    if argv.is_empty() { return unported(argv) }
+    let status = try { cmd.commands.run(argv[0], argv.slice(1, argv.len()))? } catch {
+        bp.Fail.Said { msg } => {
+            std.sys.Stdio.eprintln("bullpen: $msg")
+            return 1
+        },
+        bp.Fail.Exit { code } => return code,
+        bp.Fail.Probed => return 0,
+    }
+    if status is .Some(code) { code } else { unported(argv) }
+}
+
+pub fn main() -> u8 {
+    provide { bp.Sys } { run(std.os.args()) }
+}

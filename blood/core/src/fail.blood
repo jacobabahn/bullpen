@@ -1,0 +1,61 @@
+/// A command's error: `Fail`, what main prints as "bullpen: …" before it exits 1, and the
+/// other ways a command ends early.
+namespace bp
+
+/// Everything outside the program a function may reach: files, the clock, the environment,
+/// programs, the terminal. A function that reaches any of it says `needs { bp.Sys }`.
+pub bundle Sys = { std.sys.SystemFs, std.sys.Clock.Live, std.sys.SystemProcess, std.sys.SystemEnv, std.sys.SystemStdio, std.sys.Random.Live, Mem.Live, std.os.Libc, std.sys.ProcSys, std.sys.FsSys, LibC }
+
+/// Why a command stopped.
+@derive(Eq)
+pub enum Fail {
+    /// In words for the person: "bullpen: …" on stderr, and exit 1.
+    Said { msg: str }
+    /// What it had to say is said: exit with this status (Rust's process::exit).
+    Exit { code: u8 }
+    /// `args.probe` has the options it asked for: the command goes no further.
+    Probed
+}
+
+impl std.Show for Fail {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .Said { msg } => s.push(msg),
+            .Exit { code } => s.push("exit $code"),
+            .Probed => s.push("probed"),
+        }
+    }
+}
+
+/// The Fail that says msg: `fail bp.said("…")`.
+pub fn said(msg: str) -> Fail { .Said { msg: msg.clone() } }
+
+/// An io error as Rust's `std::io::Error` prints it: "No such file or directory (os error 2)".
+pub fn io_text(e: std.sys.IoError) -> str {
+    let code: i32 = match e.kind {
+        .NotFound => 2,
+        .Denied => 13,
+        .Exists => 17,
+        .NotDir => 20,
+        .IsDir => 21,
+        .Invalid => 22,
+        .NotEmpty => 39,
+        .TimedOut => 110,
+        .BrokenPipe => 32,
+        .WouldBlock => 11,
+        .UnexpectedEof => 0,
+        .Other { code } => code,
+    }
+    let said = e.kind.message()
+    if code == 0 { said } else { "$said (os error $code)" }
+}
+
+/// The Fail for an io error: `catch { e => fail bp.io(e) }`.
+pub fn io(e: std.sys.IoError) -> Fail { .Said { msg: io_text(e) } }
+
+/// The body of a function whose signature is written and whose port isn't: it traps when
+/// called. Goes away with the last of them.
+pub fn todo<T: ?Discard>(what: str) -> T {
+    assert what.is_empty()
+    todo<T>("")
+}

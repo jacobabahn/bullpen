@@ -1,0 +1,629 @@
+/// JSON as Python's json module reads and writes it: keys in their order, and
+/// `dumps(indent=2)`'s output (non-ASCII as \uXXXX, floats as Python's repr). Also
+/// reading values the way Python's truth and str() see them.
+///
+/// An object is a `Vec<Field>`, its keys in their order; what only reads one takes a `[Field]`.
+namespace bp.json
+
+/// A JSON value. An integer past i64 is a `Float`.
+@derive(Eq)
+pub enum Value {
+    Null
+    Bool(bool)
+    Int(i64)
+    Float(f64)
+    Str(str)
+    List(Vec<Value>)
+    Dict(Vec<Field>)
+}
+
+/// One key of an object and its value.
+@derive(Eq)
+pub struct Field {
+    pub key: str
+    pub value: Value
+}
+
+/// Where key is in o; its length when o has no such key.
+@inline
+priv fn index(o: [Field], key: str) -> u64 {
+    for i in 0..o.len() {
+        if o[i].key == key { return i }
+    }
+    o.len()
+}
+
+pub fn has(o: [Field], key: str) -> bool { index(o, key) < o.len() }
+
+/// The value at key, a null too; None for a missing key.
+pub fn at(o: [Field], key: str) -> Option<view Value> {
+    let i = index(o, key)
+    if i < o.len() { .Some(o[i].value) } else { .None }
+}
+
+/// `o.get(key)`: None for a missing key or null.
+pub fn get(o: [Field], key: str) -> Option<view Value> {
+    let i = index(o, key)
+    if i < o.len() && !(o[i].value is .Null) { .Some(o[i].value) } else { .None }
+}
+
+/// The string at key, or "" (missing, null, or not a string).
+pub fn s(o: [Field], key: str) -> view str from { o } {
+    let i = index(o, key)
+    if i == o.len() { return "" }
+    match o[i].value {
+        .Str(v) => v,
+        _ => "",
+    }
+}
+
+/// `o.get(key) or {}`: the object at key, or an empty one.
+pub fn obj(o: [Field], key: str) -> [Field] from { o } {
+    let i = index(o, key)
+    if i == o.len() { return o[0..0] }
+    match o[i].value {
+        .Dict(v) => v.view_of(),
+        _ => o[0..0],
+    }
+}
+
+/// The list at key; None when there is none: `if bp.json.list(o, key) is .Some(items) { … }`.
+pub fn list(o: [Field], key: str) -> Option<[Value]> from { o } {
+    let i = index(o, key)
+    if i == o.len() { return .None }
+    match o[i].value {
+        .List(v) => .Some(v.view_of()),
+        _ => .None,
+    }
+}
+
+/// Set key: in its place when the object has it, else last.
+pub fn set(mut o: Vec<Field>, key: str, move v: Value) {
+    let i = index(o, key)
+    if i < o.len() {
+        o[i].value = v
+    } else {
+        o.push(Field { key: key.clone(), value: v })
+    }
+}
+
+/// Take key off, the others keeping their order; its value when it had one.
+pub fn remove(mut o: Vec<Field>, key: str) -> Option<Value> {
+    let i = index(o, key)
+    if i == o.len() { return .None }
+    let f = o.remove(i) ?? { return .None }
+    .Some(f.value)
+}
+
+/// Python's truth: missing, null, false, 0, "", [] and {} are false.
+pub fn truthy(v: Value) -> bool {
+    match v {
+        .Null => false,
+        .Bool(b) => b,
+        .Int(n) => n != 0,
+        .Float(f) => f != 0.0,
+        .Str(t) => !t.is_empty(),
+        .List(items) => !items.is_empty(),
+        .Dict(o) => !o.is_empty(),
+    }
+}
+
+/// Is the value at key true, as Python sees it?
+pub fn yes(o: [Field], key: str) -> bool {
+    let i = index(o, key)
+    i < o.len() && truthy(o[i].value)
+}
+
+/// The strings of the list at key (a command, say); what isn't a string is left out.
+pub fn strs(o: [Field], key: str) -> Vec<str> {
+    let out: Vec<str> = []
+    if list(o, key) is .Some(items) {
+        for v in items {
+            if v is .Str(t) { out.push(t.clone()) }
+        }
+    }
+    out
+}
+
+/// A list of strings, as a value.
+pub fn of_strs(xs: [str]) -> Value {
+    let out: Vec<Value> = []
+    for x in xs { out.push(.Str(x.clone())) }
+    .List(out)
+}
+
+// Writing
+
+/// `json.dumps(v, indent=2)`.
+pub fn dumps(v: Value) -> str {
+    let out: str = ""
+    put(mut out, v, true, 0)
+    out
+}
+
+/// `json.dumps(o, indent=2)` of an object.
+pub fn dumps_obj(o: [Field]) -> str {
+    let out: str = ""
+    put_obj(mut out, o, true, 0)
+    out
+}
+
+/// `json.dumps(v)`: on one line, ", " between items and ": " after keys.
+pub fn dumps_line(v: Value) -> str {
+    let out: str = ""
+    put(mut out, v, false, 0)
+    out
+}
+
+pub fn dumps_line_obj(o: [Field]) -> str {
+    let out: str = ""
+    put_obj(mut out, o, false, 0)
+    out
+}
+
+/// Write v at depth (in indents) into out; without indent, on one line.
+priv fn put(mut out: str, v: Value, indent: bool, depth: u64) {
+    match v {
+        .Null => out.push("null"),
+        .Bool(b) => out.push(if b { "true" } else { "false" }),
+        .Int(n) => out.push_i64(n),
+        .Float(f) => push_float(mut out, f),
+        .Str(t) => put_str(mut out, t),
+        .List(items) => {
+            if items.is_empty() {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..items.len() {
+                gap(mut out, indent, depth + 1, i == 0)
+                put(mut out, items[i], indent, depth + 1)
+            }
+            gap_end(mut out, indent, depth)
+            out.push("]")
+        },
+        .Dict(o) => put_obj(mut out, o, indent, depth),
+    }
+}
+
+priv fn put_obj(mut out: str, o: [Field], indent: bool, depth: u64) {
+    if o.is_empty() {
+        out.push("{}")
+        return
+    }
+    out.push("{")
+    for i in 0..o.len() {
+        gap(mut out, indent, depth + 1, i == 0)
+        put_str(mut out, o[i].key)
+        out.push(": ")
+        put(mut out, o[i].value, indent, depth + 1)
+    }
+    gap_end(mut out, indent, depth)
+    out.push("}")
+}
+
+/// What goes before an item: "," unless it is the first, then a new line and its indent (or a
+/// space, on one line).
+priv fn gap(mut out: str, indent: bool, depth: u64, first: bool) {
+    if !first { out.push(",") }
+    if indent {
+        out.push("\n")
+        for _ in 0..depth { out.push("  ") }
+    } else if !first {
+        out.push(" ")
+    }
+}
+
+/// What goes before a closing bracket: a new line and the indent, when indented.
+priv fn gap_end(mut out: str, indent: bool, depth: u64) {
+    if indent {
+        out.push("\n")
+        for _ in 0..depth { out.push("  ") }
+    }
+}
+
+const HEX: str = "0123456789abcdef"
+
+priv fn push_u16(mut out: str, u: u32) {
+    out.push("\\u")
+    for k in 0u32..4 {
+        let d: u64 = ((u >> (12 - 4 * k)) & 15).to_u64()
+        out.push(HEX[d..d + 1])
+    }
+}
+
+/// A string in quotes, escaped as ensure_ascii does: \" \\ \n \r \t \b \f, other
+/// controls, DEL and everything past ASCII as \uXXXX (two, for a surrogate pair).
+priv fn put_str(mut out: str, t: str) {
+    out.push("\"")
+    let n = t.len()
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < n {
+        let c = t.byte(i)
+        if c >= ' ' && c <= '~' && c != '"' && c != '\\' {
+            i += 1
+            continue
+        }
+        if from < i { out.push(t[from..i]) }
+        if c < 0x80 {
+            match c {
+                '"' => out.push("\\\""),
+                '\\' => out.push("\\\\"),
+                '\n' => out.push("\\n"),
+                '\r' => out.push("\\r"),
+                '\t' => out.push("\\t"),
+                8 => out.push("\\b"),
+                12 => out.push("\\f"),
+                _ => push_u16(mut out, c.to_u32()),
+            }
+            i += 1
+        } else {
+            let d = std.text.decode_char(t, i)
+            let cp = d.c
+            if cp >= 0x10000 {
+                push_u16(mut out, 0xd800 + ((cp - 0x10000) >> 10))
+                push_u16(mut out, 0xdc00 + ((cp - 0x10000) & 0x3ff))
+            } else {
+                push_u16(mut out, cp)
+            }
+            i += d.len
+        }
+        from = i
+    }
+    if from < n { out.push(t[from..n]) }
+    out.push("\"")
+}
+
+/// A float as Python's repr writes it: the shortest digits that read back the same, positional
+/// from 1e-4 up to 1e16, else with an exponent of two digits at least ("1e+16", "1.5e-05").
+pub fn push_float(mut out: str, f: f64) {
+    if f.is_nan() {
+        out.push("NaN")
+        return
+    }
+    if f.is_infinite() {
+        out.push(if f > 0.0 { "Infinity" } else { "-Infinity" })
+        return
+    }
+    let t: str = ""
+    t.push_f64_shortest(f)
+    let e = t.find("e") ?? t.len()
+    if e == t.len() {
+        out.push(t)
+        return
+    }
+    out.push(t[..e])
+    let exp: view str = t[e + 1..]
+    let neg = exp.starts_with("-")
+    let digits: view str = if neg { exp[1..] } else { exp }
+    out.push(if neg { "e-" } else { "e+" })
+    if digits.len() < 2 { out.push("0") }
+    out.push(digits)
+}
+
+pub fn float_repr(f: f64) -> str {
+    let out: str = ""
+    push_float(mut out, f)
+    out
+}
+
+// Reading
+
+/// Text that isn't JSON: what was expected, and where.
+@derive(Eq)
+pub struct Bad {
+    pub what: str
+    pub line: u64
+    pub column: u64
+}
+
+impl std.Show for Bad {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.what} at line ${x.line} column ${x.column}")
+    }
+}
+
+@cold
+priv fn bad(text: [u8], at: u64, what: str) -> Bad {
+    let line: u64 = 1
+    let start: u64 = 0
+    let end = std.num.min(at, text.len)
+    for i in 0..end {
+        if text[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    Bad { what: what.clone(), line, column: end - start + (if at < text.len { 1u64 } else { 0u64 }) }
+}
+
+const MAX_DEPTH: u64 = 128
+
+/// One JSON value from text, and nothing after it.
+pub fn parse(text: [u8]) -> Value fails { Bad } {
+    let at: u64 = std.json.skip_ws(text, 0)
+    let v = value(text, mut at, 0)?
+    at = std.json.skip_ws(text, at)
+    if at < text.len { fail bad(text, at, "trailing characters") }
+    v
+}
+
+priv fn value(text: [u8], mut at: u64, depth: u64) -> Value fails { Bad } {
+    if at >= text.len { fail bad(text, at, "EOF while parsing a value") }
+    if depth > MAX_DEPTH { fail bad(text, at, "recursion limit exceeded") }
+    let c = text[at]
+    if c == '"' { return .Str(string(text, mut at)?) }
+    if c == '{' { return .Dict(object(text, mut at, depth)?) }
+    if c == '[' { return .List(items(text, mut at, depth)?) }
+    if c == '-' || (c >= '0' && c <= '9') { return number(text, mut at)? }
+    if word(text, at, b"true") { at += 4; return .Bool(true) }
+    if word(text, at, b"false") { at += 5; return .Bool(false) }
+    if word(text, at, b"null") { at += 4; return .Null }
+    fail bad(text, at, "expected value")
+}
+
+priv fn word(text: [u8], at: u64, w: [u8]) -> bool {
+    at + w.len <= text.len && text[at..at + w.len].eq(w)
+}
+
+priv fn object(text: [u8], mut at: u64, depth: u64) -> Vec<Field> fails { Bad } {
+    let out: Vec<Field> = []
+    at = std.json.skip_ws(text, at + 1)
+    if at < text.len && text[at] == '}' {
+        at += 1
+        return out
+    }
+    loop {
+        if at >= text.len { fail bad(text, at, "EOF while parsing an object") }
+        if text[at] != '"' { fail bad(text, at, if out.is_empty() { "key must be a string" } else { "trailing comma" }) }
+        let key = string(text, mut at)?
+        at = std.json.skip_ws(text, at)
+        if at >= text.len || text[at] != ':' { fail bad(text, at, "expected `:`") }
+        at = std.json.skip_ws(text, at + 1)
+        let v = value(text, mut at, depth + 1)?
+        let i = index(out, key)
+        if i < out.len() { out[i].value = v } else { out.push(Field { key, value: v }) }
+        at = std.json.skip_ws(text, at)
+        if at < text.len && text[at] == '}' {
+            at += 1
+            return out
+        }
+        if at >= text.len || text[at] != ',' { fail bad(text, at, "expected `,` or `}`") }
+        at = std.json.skip_ws(text, at + 1)
+    }
+}
+
+priv fn items(text: [u8], mut at: u64, depth: u64) -> Vec<Value> fails { Bad } {
+    let out: Vec<Value> = []
+    at = std.json.skip_ws(text, at + 1)
+    if at < text.len && text[at] == ']' {
+        at += 1
+        return out
+    }
+    loop {
+        out.push(value(text, mut at, depth + 1)?)
+        at = std.json.skip_ws(text, at)
+        if at < text.len && text[at] == ']' {
+            at += 1
+            return out
+        }
+        if at >= text.len || text[at] != ',' { fail bad(text, at, "expected `,` or `]`") }
+        at = std.json.skip_ws(text, at + 1)
+    }
+}
+
+priv fn number(text: [u8], mut at: u64) -> Value fails { Bad } {
+    let from = at
+    let i = at
+    let whole = true
+    while i < text.len {
+        let c = text[i]
+        if c == '.' || c == 'e' || c == 'E' {
+            whole = false
+        } else if !(c >= '0' && c <= '9') && c != '-' && c != '+' {
+            break
+        }
+        i += 1
+    }
+    let t = text[from..i]
+    if whole {
+        let n: Option<i64> = try std.num.parse_i64_bytes(t)
+        if n is .Some(n) && !lead_zero(t) {
+            at = i
+            return .Int(n)
+        }
+    }
+    if lead_zero(t) { fail bad(text, from, "invalid number") }
+    let f = std.num.parse_f64_bytes(t) ?? { fail bad(text, from, "invalid number") }
+    if f.is_infinite() { fail bad(text, from, "number out of range") }
+    at = i
+    .Float(f)
+}
+
+/// Does the number start with a 0 another digit follows, which JSON has not?
+priv fn lead_zero(t: [u8]) -> bool {
+    let d: [u8] = if t.len > 0 && t[0] == '-' { t[1..] } else { t }
+    d.len > 1 && d[0] == '0' && d[1] >= '0' && d[1] <= '9'
+}
+
+/// The string that starts at the quote at `at`.
+priv fn string(text: [u8], mut at: u64) -> str fails { Bad } {
+    let from = at + 1
+    let stop = std.json.stop_at(text, from)
+    while stop < text.len && text[stop] >= 0x80 { stop = std.json.stop_at(text, stop + 1) }
+    if stop < text.len && text[stop] == '"' {
+        at = stop + 1
+        return std.bytes.to_str(text[from..stop]) ?? { fail bad(text, from, "invalid unicode code point") }
+    }
+    let out = std.bytes.Bytes.new()
+    let run = from
+    loop {
+        if stop >= text.len { fail bad(text, stop, "EOF while parsing a string") }
+        out.push_bytes(text[run..stop])
+        let c = text[stop]
+        if c == '"' { break }
+        if c != '\\' {
+            fail bad(text, stop, "control character (\\u0000-\\u001F) found while parsing a string")
+        }
+        if stop + 1 >= text.len { fail bad(text, stop + 1, "EOF while parsing a string") }
+        run = stop + 2
+        match text[stop + 1] {
+            'n' => out.push_byte('\n'),
+            't' => out.push_byte('\t'),
+            'r' => out.push_byte('\r'),
+            'b' => out.push_byte(8),
+            'f' => out.push_byte(12),
+            '"' => out.push_byte('"'),
+            '\\' => out.push_byte('\\'),
+            '/' => out.push_byte('/'),
+            'u' => {
+                let hi = hex4(text, run)?
+                run += 4
+                let cp = hi
+                if hi >= 0xd800 && hi < 0xdc00 {
+                    if !word(text, run, b"\\u") { fail bad(text, run, "unexpected end of hex escape") }
+                    let lo = hex4(text, run + 2)?
+                    if lo < 0xdc00 || lo > 0xdfff { fail bad(text, run, "lone leading surrogate in hex escape") }
+                    run += 6
+                    cp = 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00)
+                } else if hi >= 0xdc00 && hi < 0xe000 {
+                    fail bad(text, run, "lone leading surrogate in hex escape")
+                }
+                push_utf8(mut out, cp)
+            },
+            _ => fail bad(text, stop + 1, "invalid escape"),
+        }
+        stop = std.json.stop_at(text, run)
+        while stop < text.len && text[stop] >= 0x80 { stop = std.json.stop_at(text, stop + 1) }
+    }
+    at = stop + 1
+    out.to_str() ?? { fail bad(text, from, "invalid unicode code point") }
+}
+
+priv fn hex4(text: [u8], at: u64) -> u32 fails { Bad } {
+    if at + 4 > text.len { fail bad(text, text.len, "EOF while parsing a string") }
+    let n: u32 = 0
+    for i in at..at + 4 {
+        let c = text[i]
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { fail bad(text, i, "invalid escape") }
+        n = n * 16 + d.to_u32()
+    }
+    n
+}
+
+/// The code point cp, in UTF-8.
+pub fn push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        out.push_byte((0xc0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte((0xe0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    } else {
+        out.push_byte((0xf0 | (cp >> 18)).to_u8())
+        out.push_byte((0x80 | ((cp >> 12) & 0x3f)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    }
+}
+
+// Files
+
+/// Why a file has no JSON to give: it can't be read, or doesn't parse.
+pub struct Unread { pub why: str }
+
+/// A file's JSON; None when it is missing.
+pub fn read(path: str) -> Option<Value> needs { bp.Sys } fails { Unread } {
+    let text = std.bytes.Bytes.new()
+    try { std.sys.Fs.read_into(path, mut text)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail Unread { why: bp.io_text(e) },
+    }
+    try { .Some(parse(text.view_of())?) } catch {
+        b => fail Unread { why: std.text.show(b) },
+    }
+}
+
+/// A file's JSON object; None when it is missing. A Fail when it doesn't parse or isn't an
+/// object, naming the file.
+pub fn read_obj(path: str) -> Option<Vec<Field>> needs { bp.Sys } fails { bp.Fail } {
+    let v = try { read(path)? } catch {
+        Unread { why } => {
+            if (try std.sys.Fs.stat(path)) is .Ok(st) && st.kind is .Dir {
+                fail bp.said("$path is a folder, not a file: move it away")
+            }
+            fail bp.said("$path doesn't parse ($why): fix it, or move it away")
+        },
+    }
+    match move v {
+        .None => .None,
+        .Some(.Dict(o)) => .Some(o),
+        .Some(_) => fail bp.said("$path isn't a JSON object ({...}): fix it, or move it away"),
+    }
+}
+
+/// Write JSON: dumps and a newline, into a temporary file in the same folder (.tmp-*) that then
+/// replaces the old one.
+pub fn write(path: str, v: Value) needs { bp.Sys } fails { std.sys.IoError } {
+    write_text(path, dumps(v))?
+}
+
+pub fn write_obj(path: str, o: [Field]) needs { bp.Sys } fails { std.sys.IoError } {
+    write_text(path, dumps_obj(o))?
+}
+
+priv fn write_text(path: str, move text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = std.path.parent(path) ?? "."
+    let pid = std.sys.Process.pid()
+    let tmp = "$dir/.tmp-$pid-${std.sys.Clock.wall().ns}-${std.sys.Clock.now()}"
+    text.push("\n")
+    let fd = try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => {
+            std.sys.Fs.make_dir_all(dir)?
+            std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
+        },
+        e => fail e,
+    }
+    errdefer { let _ = try std.sys.Fs.remove(tmp) }
+    {
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+    }
+    std.sys.Fs.rename(tmp, path)?
+}
+
+test "dumps is Python's" {
+    let v = parse("{\"b\": 1.0, \"a\": [1, {}, [], \"é😀\\u007f\\n\"], \"c\": 1e16, \"d\": 1.5e-5, \"e\": -0.25}")?
+    assert dumps(v) == "{\n  \"b\": 1.0,\n  \"a\": [\n    1,\n    {},\n    [],\n    \"\\u00e9\\ud83d\\ude00\\u007f\\n\"\n  ],\n  \"c\": 1e+16,\n  \"d\": 1.5e-05,\n  \"e\": -0.25\n}"
+    assert dumps_line(parse("{\"a\":[1,true],\"b\":null}")?) == "{\"a\": [1, true], \"b\": null}"
+}
+
+test "what isn't JSON says where" {
+    assert (try parse("{\"a\": x}")) is .Err(_)
+    assert (try parse("[1,]")) is .Err(_)
+    assert (try parse("01")) is .Err(_)
+    assert (try parse("\"a")) is .Err(_)
+    assert (try parse("1 2")) is .Err(_)
+}
+
+test "a set key keeps its place" {
+    let o: Vec<Field> = []
+    set(mut o, "a", .Int(1))
+    set(mut o, "b", .Str("x"))
+    set(mut o, "a", .Bool(true))
+    assert o[0].key == "a" && o.len() == 2
+    assert s(o, "b") == "x"
+    assert s(o, "zz") == ""
+    let p: Vec<Field> = [Field { key: "in", value: .Dict(o.clone()) }]
+    assert s(obj(p, "in"), "b") == "x"
+    assert obj(p, "no").len() == 0
+    assert remove(mut o, "a") is .Some(.Bool(true))
+    assert o.len() == 1
+}

@@ -1,0 +1,18 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+blood=${BLOOD:-$(command -v blood || echo "$HOME/.blood/bin/blood")}
+out=$here/../target/blood
+mkdir -p "$out"
+cd "$here"
+for p in ${*:-bullpen bullpen-board bullpen-web}; do
+    case $p in
+        bullpen) entry=cmd.main dir=cli ;;
+        bullpen-board) entry=board.main dir=board ;;
+        bullpen-web) entry=web.main dir=web ;;
+        *) echo "blood/build: no program $p" >&2; exit 2 ;;
+    esac
+    [ -d "$dir" ] || continue
+    "$blood" build "$entry" -o "$out/.$p.$$" >&2
+    mv "$out/.$p.$$" "$out/$p"
+done

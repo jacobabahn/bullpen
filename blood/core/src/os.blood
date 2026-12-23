@@ -1,0 +1,33 @@
+/// The few system calls std has no service for. bullpen's own C declarations are only here: a
+/// call that's missing goes into `LibC` (its symbol into core/package.blood), with a plain
+/// function around it that `needs { bp.Sys }`.
+namespace bp
+
+pub shareable extern service LibC {
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
+    fn getuid() -> u32 = "getuid";
+}
+
+/// May this process run the file at path (`access(path, X_OK)`)?
+pub fn runnable(path: str) -> bool needs { bp.Sys } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { return false }
+        LibC.access(c, 1) == 0
+    }
+}
+
+pub fn uid() -> u32 needs { bp.Sys } { LibC.getuid() }
+
+/// Run the program at path in this process's place, with this process's environment. Returns
+/// only when it can't: the errno.
+pub fn exec(path: str, argv: Vec<str>) -> i32 needs { bp.Sys } {
+    try {
+        std.sys.exec_replace(path, argv, std.sys.Env.snapshot())?
+        0
+    } catch {
+        std.os.Errno { code } => code,
+    }
+}
+
+/// The current folder; "" when it's gone.
+pub fn cwd() -> str needs { bp.Sys } { std.sys.cwd() ?? "" }

@@ -70,6 +70,8 @@ ROWS = [
     ("GLOSSARY.md", [], []),
     ("README.md", [], []),
     ("rustfmt.toml", ["test_format"], []),
+    ("bench/", [], []),
+    ("blood/", PYTHON, []),
     ("desktop/", [], []),
     ("opencode-desktop/", [], []),
     ("ios/", [], []),

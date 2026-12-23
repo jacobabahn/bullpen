@@ -1,0 +1,55 @@
+/// What the running program keeps for as long as it runs: Rust's `static`s, `OnceLock`s and
+/// `thread_local!`s. Blood has no global variables, so this is a service, part of `bp.Sys`.
+/// Name a key after the function or module that owns it ("paths.home").
+namespace bp
+
+pub shareable service Mem default Mem.Live {
+    /// The value kept at key.
+    fn get(key: str) -> Option<bp.json.Value>;
+    /// Keep v at key; what was there before.
+    fn swap(key: str, v: Option<bp.json.Value>) -> Option<bp.json.Value>;
+    /// One more at key: 0 the first time (an `AtomicU64`'s fetch_add).
+    fn count(key: str) -> i64;
+}
+
+/// The program's own memory, shared by its threads.
+pub layer Mem.Live: Mem {
+    let kept: std.sync.Mutex<Map<str, bp.json.Value>> = std.sync.Mutex.new(Map.new())
+    fn get(key: str) -> Option<bp.json.Value> {
+        kept.with { mut m => m.lookup(key) }
+    }
+    fn swap(key: str, v: Option<bp.json.Value>) -> Option<bp.json.Value> {
+        kept.with { mut m =>
+            let old = m.remove(key)
+            if v is .Some(new) { m.insert(key.clone(), new.clone()) }
+            old
+        }
+    }
+    fn count(key: str) -> i64 {
+        kept.with { mut m =>
+            let n: i64 = if m.lookup(key) is .Some(.Int(n)) { n } else { 0 }
+            m.insert(key.clone(), .Int(n + 1))
+            n
+        }
+    }
+}
+
+/// The text kept at key, or what `make` gives, kept from then on (a `OnceLock<String>`).
+pub fn once(key: str, make: () -> str) -> str needs { Mem } {
+    if Mem.get(key) is .Some(.Str(t)) { return t.clone() }
+    let t = make()
+    let _ = Mem.swap(key, .Some(.Str(t.clone())))
+    t
+}
+
+test "Mem keeps what it's given" {
+    provide { Mem.Live } {
+        assert Mem.count("n") == 0
+        assert Mem.count("n") == 1
+        assert Mem.get("x") is .None
+        let _ = Mem.swap("x", .Some(.Bool(true)))
+        assert Mem.get("x") is .Some(.Bool(true))
+        assert once("t", { => "a" }) == "a"
+        assert once("t", { => "b" }) == "a"
+    }
+}

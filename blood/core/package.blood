@@ -1,0 +1,6 @@
+/// bullpen's core: what the command line, the board and bullpen web share.
+Package {
+    name: "bp"
+    src: "src"
+    ffi: Ffi { symbols: ["access", "getuid"] }
+}

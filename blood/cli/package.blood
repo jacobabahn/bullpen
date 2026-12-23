@@ -1,0 +1,8 @@
+/// bullpen's command line, the program `bullpen`.
+Package {
+    name: "cmd"
+    src: "src"
+    entry: "cmd.main"
+    ffi: Ffi {}
+    deps: [Dep { name: "bp", allow_ffi: true }]
+}

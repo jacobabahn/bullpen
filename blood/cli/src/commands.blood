@@ -1,0 +1,12 @@
+/// Every command bullpen has, in `bullpen --help`'s order: its name, its group in the help and
+/// its help line; and `run`, which runs one by its name.
+namespace cmd.commands
+
+/// Run the command name with its arguments (after the name): its exit status, or None when
+/// there's no such command here.
+pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Sys } fails { bp.Fail } {
+    match name {
+        "_nop" => .Some(0),
+        _ => .None,
+    }
+}

@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")/.." && pwd)
+common=$(git -C "$here" rev-parse --path-format=absolute --git-common-dir)
+main=$(git -C "$here" worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/blood$/{print w}')
+[ -z "$(git -C "$here" status --porcelain)" ] || { echo "blood/land: commit first" >&2; exit 1; }
+exec 9>"$common/blood-land.lock"
+flock 9
+git -C "$here" rebase -q blood || { echo "blood/land: fix the conflicts, git rebase --continue, and land again" >&2; exit 1; }
+(cd "$here/blood" && "${BLOOD:-$HOME/.blood/bin/blood}" check) || { echo "blood/land: it doesn't check on top of blood; nothing landed" >&2; exit 1; }
+git -C "$main" merge -q --ff-only "$(git -C "$here" rev-parse HEAD)"
+git -C "$main" log --oneline -1

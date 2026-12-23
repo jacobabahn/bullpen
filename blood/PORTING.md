@@ -1,0 +1,101 @@
+# Porting bullpen to Blood
+
+The Rust in `core/`, `cli/`, `board/`, `web/` and `draw/` is being rewritten in
+[Blood](https://github.com/anomalyco/blood), whole. This page is what everyone who ports agrees on.
+What it is measured by is in `docs/experiments/blood.md`.
+
+**The Rust is the spec.** Same output to the byte, same files, same exit codes, same order of
+effects. Port what a function does, not its Rust: no redesign, no new features, no dropped edge
+cases. A bug you find in the Rust is ported as it is, and reported to your lead.
+
+## Before you write any
+
+- Blood's skill: `/tmp/opencode/blood-src/repo/skills/blood/SKILL.md`, then
+  `references/language.md` and `references/traps.md` beside it. Blood is new: don't guess at its
+  syntax or `std` from another language.
+- `std` and Blood's packages, as source: `/tmp/opencode/blood-src/repo/std` and `.../pkg`. Grep
+  them before you write a helper; look for one in `bp` (`blood/core/src`) before that.
+- `blood` is `~/.blood/bin/blood` (0.0.19). `blood guide TOPIC` works offline.
+- `blood/core/src/json.blood` is the example to write like.
+
+## Where things go
+
+| Rust | Blood | Namespace |
+|---|---|---|
+| `core/src/task.rs` | `blood/core/src/task.blood` | `bp.task` |
+| `core/src/chat/agy.rs`, `chat/mod.rs` | `blood/core/src/chat/agy.blood`, `chat/mod.blood` | `bp.chat.agy`, `bp.chat` |
+| `cli/src/accept/rebase.rs` | `blood/cli/src/accept/rebase.blood` | `cmd.accept.rebase` |
+| `board/src/ui/list.rs` | `blood/board/src/ui/list.blood` | `board.ui.list` |
+| `web/src/fleet.rs` | `blood/web/src/fleet.blood` | `web.fleet` |
+| `draw/src/font.rs` | `blood/draw/src/font.blood` | `draw.font` |
+
+One Rust file is one Blood file and one namespace, and functions keep their names, so anyone can
+find anything. A namespace of its own matters: two `priv` helpers of one name in one namespace
+clash even across files. When a name is a Blood keyword (`view`, `move`, `match`, `test`), use
+`r#view`. Tests go beside it in `task_tests.blood`, same namespace: port the Rust's
+(`core/src/tests/test_task.rs`) with the module.
+
+Keep the module's header comment, as `///` lines above `namespace`. Keep another comment only when
+it says why. Add no others. No file reaches 1000 lines; lines are at most 120 characters.
+
+## How Rust becomes Blood here
+
+| Rust | Blood |
+|---|---|
+| `&str`, `&Path`, `String`, `PathBuf` | `str` (borrowed as a parameter; `move p: str` to keep it). Paths are `str`: `std.path.join` |
+| `Obj` / `&Obj` / `&mut Obj` | `Vec<bp.json.Field>` / `[bp.json.Field]` / `mut t: Vec<bp.json.Field>` |
+| `Value`, `json!(…)` | `bp.json.Value`: `.Null .Bool(b) .Int(n) .Float(f) .Str(s) .List(v) .Dict(o)` |
+| `s(t, "id")`, `obj`, `get`, `truthy(t.get(k))` | `bp.json.s(t, "id")`, `.obj`, `.get`, `.yes(t, k)`; `bp.json.set(mut t, k, v)`, `.remove` |
+| `Res<T>`, `fail(format!(…))` | `-> T needs { bp.Sys } fails { bp.Fail }`, `fail bp.said("…")`; an io error is `bp.io(e)` |
+| `std::process::exit(n)` deep in a command | `fail bp.Fail.Exit { code: n }` |
+| anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
+| `static`, `OnceLock`, `thread_local!` | `bp.Mem` (`blood/core/src/mem.blood`), the key named for its owner: `"paths.home"` |
+| `libc::…` | `std.os.Libc`, `std.sys.*`; what they lack goes in `bp.LibC` (`blood/core/src/os.blood`) |
+| `Box<dyn Fn>` in a field, `dyn Trait`, a table of functions | an `enum` and a `match`: closures can't be stored, and a `fn(…)` type can't say `needs` |
+| `cmd_x(argv: &[String]) -> Res<i32>` | `pub fn cmd_x(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail }`, and a row in `cmd.commands.run` |
+| `catch_unwind` | nothing: Blood has no unwinding. Make it a failure and catch that |
+| `include_str!` | none: see how `blood/draw` or `blood/web` does it |
+
+A function that returns a reference returns a view: `-> view str from { t }`,
+`-> [Field] from { t }`. A struct can't be returned as an empty view, a slice (`o[0..0]`) or `""`
+can.
+Clone when the Rust clones, not to quiet the checker: speed is measured.
+
+## Signatures first
+
+Everything depends on everything, so a module's signatures land before its bodies:
+
+```blood
+pub fn whose_turn(t: [bp.json.Field]) -> Option<str> { bp.todo("task.whose_turn") }
+```
+
+`bp.todo` has any type and traps when called. Once those are in, all of bullpen checks, and any
+module can be filled in on its own. **A signature that has landed is a promise**: to change one, fix
+every caller in the same commit.
+
+A command `cmd.commands.run` doesn't know runs the Rust build instead, so the command line works at
+every step, and a command goes in that `match` only when all it calls is ported.
+`BULLPEN_BLOOD_STRICT=1` turns that off.
+
+## Working
+
+- A worktree each: `blood/worktree NAME` makes one, on a branch NAME off your own, ready to build
+  and test. One file that doesn't parse stops everyone in the same checkout, so never share one.
+- While you write: `cd blood && blood test FILE`, `blood check`. An error names the fix: read it.
+- Against the spec: `blood/build bullpen`, then `BULLPEN_IMPL=blood python3 tests/run.py WORD…` runs
+  the Python tests whose module, class or name has one of the words, on Blood. `python3 tests/run.py
+  WORD…` alone runs them on Rust. Two of them fail on Rust too, on this machine's git:
+  `test_a_task_left_in_review_that_conflicts_is_sent_back_when_approved` and
+  `test_an_auto_accept_refused_for_a_conflict_sends_it_back_to_rebase`.
+- For output no test covers, run both and `cmp`: `target/bullpen …` and `target/blood/bullpen …`,
+  with `BULLPEN_STATE`, `XDG_CONFIG_HOME` and `BULLPEN_REX` set to a scratch folder and
+  `target/fake-rex`. **Never** run either against the person's own state, Rex or repositories.
+- The machine is shared by about thirty agents: no whole suite but a lead's, before the end;
+  scratch files in `/tmp/opencode/NAME`, removed after; no cargo builds.
+- Don't edit the Rust, the Python tests or `bench/`.
+- Commit small and often, as `feat(blood): port cli/src/news`. No mention of AI anywhere in a
+  commit.
+- `blood/land` rebases your branch on `blood`, checks it, and moves `blood` to it. Leads land;
+  a child commits on its own branch, and its lead takes that in (`git rebase` or `cherry-pick`).
+
+Not done means not done: a stub, a skipped case or a failing test is said, by name, in your report.
