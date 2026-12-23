@@ -99,9 +99,11 @@ pub fn json_error(text: str, e: bp.json.Bad) -> str {
     }
     let what = e.what.clone()
     let ended = what.starts_with("EOF while parsing")
-    let byte_at = if ended { text.len() } else { line_start(text, e.line) + e.column.saturating_sub(1) }
     let chars = chars_of(text)
-    let pos: u64 = char_index(text, byte_at)
+    // the column is in bytes and taken as characters, as the Rust does: after an é on its
+    // line it's one too far
+    let at = char_index(text, line_start(text, e.line)) + e.column
+    let pos: u64 = if ended { chars.len() } else { std.num.min(at.saturating_sub(1), chars.len()) }
     let msg: str = if what == "EOF while parsing a value" || what == "expected value" || what == "expected ident" ||
         what == "invalid number" {
         // Python points at the start of the value
