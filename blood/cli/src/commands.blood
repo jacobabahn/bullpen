@@ -157,6 +157,12 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "keys" => .Some(cmd.keys.cmd_keys(argv)?),
         "_coordinator_gone" => .Some(cmd.coordinators.cmd_coordinator_gone(argv)?),
         "_rex" => .Some(cmd.rex.cmd.cmd_rex(argv)?),
+        "model" => .Some(cmd.start.cmd_model(argv)?),
+        "review-mode" => .Some(cmd.start.cmd_review_mode(argv)?),
+        "rules" => .Some(cmd.rules.cmd_rules(argv)?),
+        "note" => .Some(cmd.triage.cmd_note(argv)?),
+        "diff" => .Some(cmd.diff.cmd_diff(argv)?),
+        "_worker_stop" => .Some(cmd.stop_hook.turn.cmd_worker_stop(argv)?),
         _ => .None,
     }
 }

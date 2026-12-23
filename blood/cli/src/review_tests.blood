@@ -148,17 +148,17 @@ test "the_header_says_of_how_many_rounds_only_for_a_counted_round_within_the_lim
 
 test "shortstat_in_a_few_words" {
     let line = " 3 files changed, 120 insertions(+), 14 deletions(-)\n"
-    assert (shortstat_of(line) ?? "") == "3 files, +120 −14"
-    assert (shortstat_of(" 1 file changed, 2 insertions(+)\n") ?? "") == "1 file, +2 −0"
-    assert (shortstat_of(" 1 file changed, 1 deletion(-)\n") ?? "") == "1 file, +0 −1"
-    assert shortstat_of("") is .None
+    assert (cmd.review.since.shortstat_of(line) ?? "") == "3 files, +120 −14"
+    assert (cmd.review.since.shortstat_of(" 1 file changed, 2 insertions(+)\n") ?? "") == "1 file, +2 −0"
+    assert (cmd.review.since.shortstat_of(" 1 file changed, 1 deletion(-)\n") ?? "") == "1 file, +0 −1"
+    assert cmd.review.since.shortstat_of("") is .None
 }
 
 test "a_clipped_diff_says_what_to_run_when_too_long" {
-    assert clipped_diff("  \n", "git diff") == "(no changes)"
-    assert clipped_diff("a\nb\n", "git diff") == "a\nb"
-    let long = std.text.repeat("x\n", MAX_DIFF_LINES + 1)
-    assert clipped_diff(long, "git diff") == "(801 lines, too long to include: run `git diff`)"
+    assert cmd.review.since.clipped_diff("  \n", "git diff") == "(no changes)"
+    assert cmd.review.since.clipped_diff("a\nb\n", "git diff") == "a\nb"
+    let long = std.text.repeat("x\n", cmd.review.since.MAX_DIFF_LINES + 1)
+    assert cmd.review.since.clipped_diff(long, "git diff") == "(801 lines, too long to include: run `git diff`)"
 }
 
 test "docs_are_docs_prompts_and_markdown" {

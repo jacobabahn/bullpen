@@ -141,7 +141,7 @@ priv fn ready(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, a: cmd.args.Args) n
     cmd.conventional.refuse(repo, t, base_ref)? // before anything is pushed or saved
     cmd.attribution.refuse_commits(t, base_ref)?
     // for the board, worked out once per ready
-    bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.shortstat(wt, base_ref)?))
+    bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.since.shortstat(wt, base_ref)?))
     let published = cmd.modes.publish(repo, mut t, ahead, base_ref, summary)? // pushed and a PR, or nothing
     bp.json.set(mut t, "why", .Null)
     let kept = if summary.is_empty() { bp.json.cloned(t, "summary") } else { bp.json.opt(given) }
@@ -181,7 +181,7 @@ priv fn finish(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, a: cmd.args.Args) 
             fail bp.said("$none: run `finish $id` without --keep-branch")
         }
     } else if !bp.proc.git(wt, ["diff", "--quiet", "$base_ref...HEAD"], false)?.ok() {
-        let changes = cmd.review.shortstat(wt, base_ref)? ?? "files"
+        let changes = cmd.review.since.shortstat(wt, base_ref)? ?? "files"
         let some = "your branch changes $changes against $base_ref, so there is something to merge: run `ready` instead"
         let or = "or `finish $id --keep-branch` if your brief asked for the branch to be kept and not merged"
         fail bp.said("$some, $or")

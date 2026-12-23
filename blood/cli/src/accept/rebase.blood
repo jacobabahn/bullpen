@@ -81,7 +81,7 @@ pub fn rebase_task(
     let base = bp.json.cloned(t, "base")
     bp.json.set(mut t, "rebased", base)
     if bp.json.s(t, "status") == "ready" && bp.json.yes(t, "diffstat") {
-        bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.shortstat(wt, base_ref)?))
+        bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.since.shortstat(wt, base_ref)?))
     }
     let rebased = "$id rebased"
     if !both.is_empty() {

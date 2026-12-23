@@ -489,7 +489,7 @@ pub fn kind_by_size(files: i64, lines: Option<i64>, docs: bool, limit: i64) -> K
     KindWhy { kind: "full", why: .None }
 }
 
-priv fn plural(n: i64) -> str {
+pub fn plural(n: i64) -> str {
     if n != 1 {
         "s"
     } else {
@@ -539,147 +539,6 @@ priv fn review_model(repo: bp.repo.Repo, kind: str, reviewer: [str]) -> Option<s
         if bp.task.usable_model(reviewer, model) { return .Some(bp.json.py_str(model)) }
     }
     full
-}
-
-/// Longer, and a follow-up's brief gives the command instead.
-priv const MAX_DIFF_LINES: u64 = 800
-
-/// (command, diff) for what changed since the reviewed commit prev["commit"]: a plain
-/// diff when it's still in the branch's history, else (a rebase) a range-diff.
-priv fn since_last(wt: str, base_ref: str, prev: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
-    let c = bp.json.py_str(bp.json.cloned(prev, "commit"))
-    let check_args: Vec<str> = ["merge-base", "--is-ancestor", c.clone(), "HEAD"]
-    let ancestor = bp.proc.git(wt, check_args, false)?
-    let args: Vec<str> = []
-    if ancestor.ok() {
-        args.push("diff")
-        args.push("${short(c)}..HEAD")
-    } else {
-        let base = if bp.json.yes(prev, "base") {
-            bp.json.py_str(bp.json.cloned(prev, "base"))
-        } else {
-            c.clone()
-        }
-        args.push("range-diff")
-        args.push("${short(base)}..${short(c)}")
-        args.push("$base_ref..HEAD")
-    }
-    let p = bp.proc.git(wt, args, false)?
-    let ok = p.ok()
-    let text: str = if ok { p.stdout } else { "" }
-    let command = "git -C $wt ${std.text.join(args, " ")}"
-    if bp.rs.trim(text).is_empty() {
-        let said = if ok {
-            "(no changes)"
-        } else {
-            "(git couldn't show it: run the command)"
-        }
-        return (command, said.clone())
-    }
-    let lines = lines_of(text)
-    let n = lines.len()
-    if n > MAX_DIFF_LINES {
-        return (command, "($n lines, too long to include: run the command)")
-    }
-    (command, std.text.join(lines, "\n"))
-}
-
-priv fn short(x: str) -> str {
-    let out: str = ""
-    let i: u64 = 0
-    let taken: u64 = 0
-    while i < x.len() && taken < 12 {
-        let d = std.text.decode_char(x, i)
-        out.push(x[i..i + d.len])
-        i += d.len
-        taken += 1
-    }
-    out
-}
-
-/// A text's lines, without the empty ones at its end.
-priv fn lines_of(text: str) -> Vec<str> {
-    let lines = std.text.split(text, "\n")
-    let n = lines.len()
-    while n > 1 && lines[n - 1].is_empty() { n -= 1 }
-    lines.truncate(n)
-    lines
-}
-
-/// A diff for a reviewer's brief, or what to run when it's empty or too long.
-pub fn clipped_diff(text: str, command: str) -> str {
-    if bp.rs.trim(text).is_empty() {
-        return "(no changes)"
-    }
-    let lines = lines_of(text)
-    let n = lines.len()
-    if n > MAX_DIFF_LINES {
-        return "($n lines, too long to include: run `$command`)"
-    }
-    std.text.join(lines, "\n")
-}
-
-/// The conflicts a rebase met, as saved when it stopped, for a rebase check.
-priv fn conflict_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
-    if path.is_empty() || !bp.files.is_file(path) {
-        return "(not saved: the range-diff below shows how they were resolved)"
-    }
-    clipped_diff(read_text(path)?, "cat $path")
-}
-
-/// A file's text, as Path.read_text() reads it (universal newlines).
-priv fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
-    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail bp.io(e) }
-    let text = std.text.from_utf8_lossy(bytes)
-    text.replace("\r\n", "\n").replace("\r", "\n")
-}
-
-/// The branch's change against its base in a few words: "3 files, +120 −14".
-pub fn shortstat(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    let range = "$base_ref...HEAD"
-    let args: Vec<str> = ["diff", "--shortstat", range]
-    let done = bp.proc.git(wt, args, true)?
-    shortstat_of(done.stdout)
-}
-
-/// shortstat from `git diff --shortstat`'s line: each "<n> file", "<n> insertion" and
-/// "<n> deletion" in it (the last of each, as a dict keeps it).
-pub fn shortstat_of(out: str) -> Option<str> {
-    let files: Option<i64> = .None
-    let ins: i64 = 0
-    let del: i64 = 0
-    let words = std.text.split(out, " ")
-    let i: u64 = 0
-    while i + 1 < words.len() {
-        let w = words[i]
-        let start = w.len()
-        while start > 0 && std.text.is_ascii_digit(w.byte(start - 1)) {
-            start -= 1
-        }
-        if start == w.len() {
-            i += 1
-            continue
-        }
-        let digits: view str = w[start..]
-        let parsed: Option<i64> = (try std.num.parse_i64(digits)).ok()
-        if parsed is .Some(n) {
-            let second = words[i + 1]
-            if second.starts_with("file") {
-                files = .Some(n)
-            } else if second.starts_with("insertion") {
-                ins = n
-            } else if second.starts_with("deletion") {
-                del = n
-            }
-        }
-        i += 1
-    }
-    let .Some(count) = files else { return .None }
-    if count == 0 {
-        return .None
-    }
-    let ls = plural(count)
-    .Some("$count file$ls, +$ins −$del")
 }
 
 /// Fill a brief's {name} with this.
@@ -773,10 +632,10 @@ pub fn start_review(
     put(mut vals, "brief_changed", cmd.brief.changed_since(t, bp.json.lent(prev)))
     put(mut vals, "verify", cmd.verify_skill.brief_line(wt, "   "))
     if sent is .Some(sent_item) {
-        let (since, diff) = since_last(wt, base_ref, sent_item)?
+        let (since, diff) = cmd.review.since.since_last(wt, base_ref, sent_item)?
         let file = bp.json.py_str(bp.json.cloned(sent_item, "file"))
         let comments = if bp.files.is_file(file) {
-            let text = read_text(file)?
+            let text = cmd.review.since.read_text(file)?
             bp.rs.trim(text).to_owned()
         } else {
             "(the file is gone)"
@@ -787,14 +646,14 @@ pub fn start_review(
         put(mut vals, "count", bp.json.py_str(bp.json.cloned(sent_item, "count")))
         put(mut vals, "comments", comments)
     } else if prev is .Some(p) {
-        let (since, diff) = since_last(wt, base_ref, p)?
+        let (since, diff) = cmd.review.since.since_last(wt, base_ref, p)?
         let file: Option<str> = if bp.json.yes(p, "findings") {
             .Some(bp.json.py_str(bp.json.cloned(p, "findings")))
         } else {
             .None
         }
         let findings = if file is .Some(f) && bp.files.is_file(f) {
-            let text = read_text(f)?
+            let text = cmd.review.since.read_text(f)?
             bp.rs.trim(text).to_owned()
         } else {
             "(none)"
@@ -828,17 +687,17 @@ pub fn start_review(
             quoted.push("`${cmd.git_names.shown(f)}`")
         }
         put(mut vals, "conflict_files", std.text.join(quoted, ", "))
-        put(mut vals, "conflicts", conflict_text(bp.json.s(old, "conflict_diff"))?)
-        put(mut vals, "now", clipped_diff(now, command))
+        put(mut vals, "conflicts", cmd.review.since.conflict_text(bp.json.s(old, "conflict_diff"))?)
+        put(mut vals, "now", cmd.review.since.clipped_diff(now, command))
     }
     let look = cmd.start.launch.py_format(
-        read_text(std.path.join(bp.paths.prompts(), "review-$kind.md"))?,
+        cmd.review.since.read_text(std.path.join(bp.paths.prompts(), "review-$kind.md"))?,
         vals,
     )
     if kind == "full" && prev is .Some(_) {
         // a later round made full: the last round's findings still want checking
         look.push("\n")
-        let later = read_text(std.path.join(bp.paths.prompts(), "review-full-later.md"))?
+        let later = cmd.review.since.read_text(std.path.join(bp.paths.prompts(), "review-full-later.md"))?
         look.push(cmd.start.launch.py_format(later, vals))
     }
     let name = if sent is .Some(sent_item) {
@@ -856,7 +715,8 @@ pub fn start_review(
     bp.json.set(mut said_kind, "why", bp.json.opt(why))
     put(mut kind_vals, "kind", review_kind(said_kind))
     put(mut kind_vals, "look", look)
-    let text = cmd.start.launch.py_format(read_text(std.path.join(bp.paths.prompts(), "reviewer.md"))?, kind_vals)
+    let told = cmd.review.since.read_text(std.path.join(bp.paths.prompts(), "reviewer.md"))?
+    let text = cmd.start.launch.py_format(told, kind_vals)
     try { std.sys.write_text(prompt, text)? } catch { e => fail bp.io(e) }
     let first = "You are the reviewer for bullpen task $id. Read $prompt and follow it."
     let reviewer: Vec<str> = bp.json.strs(repo.cfg, "reviewer")
