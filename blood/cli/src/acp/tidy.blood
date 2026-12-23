@@ -17,18 +17,206 @@
 namespace cmd.acp.tidy
 
 pub const SETTLE_WAIT_SECS: i64 = 60
+const BUSY: [str; 8] = [
+    "preparing", "starting", "running", "in_progress", "pending", "queued", "waiting", "blocked",
+]
 
 pub fn saved(repo: bp.repo.Repo, t: [bp.json.Field], old: [bp.json.Field]) needs { bp.Sys } {
-    bp.todo("acp.tidy.saved")
+    let was = bp.task.has_ended(old)
+    let now = bp.task.has_ended(t)
+    if !was && now {
+        settle_soon(repo, bp.json.s(t, "id"))
+    } else if was && !now && cmd.acp.mirror.on(repo) {
+        let id = bp.json.s(t, "id")
+        if done_with(cmd.acp.map.entry(repo, id)) {
+            cmd.acp.map.change(repo, id, { mut e =>
+                let _ = bp.json.remove(mut e, "settle")
+                let _ = bp.json.remove(mut e, "settled")
+            })
+        }
+    }
+}
+
+priv fn settle_soon(repo: bp.repo.Repo, id: str) needs { bp.Sys } {
+    if !cmd.acp.mirror.on(repo) || bp.json.s(cmd.acp.map.entry(repo, id), "thread").is_empty() { return }
+    cmd.acp.map.change(repo, id, { mut e =>
+        let _ = bp.json.set(mut e, "settle", bp.json.text(bp.timeutil.iso_now()))
+    })
+    let args: Vec<str> = ["_mirror", "--settle", "$id"]
+    cmd.acp.mirror.job(repo.root, repo.dir, args)
 }
 
 pub fn done_with(entry: [bp.json.Field]) -> bool {
     bp.json.has(entry, "settle") || bp.json.has(entry, "settled")
 }
 
-pub fn to_settle(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } { bp.todo("acp.tidy.to_settle") }
+pub fn to_settle(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
+    let agents = cmd.acp.map.agents(repo)
+    let out: Vec<str> = []
+    for a in agents {
+        if a.value is .Dict(e) && bp.json.has(e, "settle") && !bp.json.has(e, "settled") {
+            out.push(a.key.clone())
+        }
+    }
+    out
+}
+
+priv fn shown(thread: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    match cmd.acp.group.shown(thread) {
+        .Ok(t) => .Some(t),
+        .Err(_) => .None,
+    }
+}
 
 /// Settle the thread of a task that ended, waiting this long for its runs to end.
-pub fn settle(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes, wait: std.time.Duration) needs { bp.Sys } {
-    bp.todo("acp.tidy.settle")
+pub fn settle(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes, wait: std.time.Duration)
+    needs { bp.Sys } {
+    let e = cmd.acp.map.entry(repo, id)
+    let thread = bp.json.s(e, "thread").to_owned()
+    let mark: bp.json.Value = match bp.json.at(e, "settle") {
+        .Some(v) => v.to_owned(),
+        .None => return,
+    }
+    if thread.is_empty() || bp.json.has(e, "settled") { return }
+    match cmd.acp.map.hold(repo, id) {
+        .None => return,
+        .Some(lock) => {
+            defer bp.lock.release(move lock)
+            let before = match shown(thread) {
+                .Some(t) => t,
+                .None => return,
+            }
+            let a = cmd.acp.agent.named(repo, id)
+            let caught_up = false
+            if a is .Some(agent) { caught_up = cmd.acp.mirror.held(repo, agent, homes, .Look, .None) }
+            cmd.acp.spock.step(repo, id, "settle_begin", homes)
+            let until = std.sys.Clock.now() + wait.ns.to_u64()
+            let last = loop {
+                let now = match shown(thread) {
+                    .Some(t) => t,
+                    .None => return gave_up(repo, id, homes),
+                }
+                if !marked(repo, id, mark) { return gave_up(repo, id, homes) }
+                let ran = !caught_up || different(latest_run(now), latest_run(before))
+                if ran && !busy(now) {
+                    let all = if a is .Some(agent) { all_shown(repo, agent, homes) } else { true }
+                    if all { break now }
+                    bp.println("${id}'s thread hasn't shown its last turn yet: it's settled once it has.")
+                    return gave_up(repo, id, homes)
+                }
+                if std.sys.Clock.now() >= until {
+                    bp.println("${id}'s thread still has a run to end: it's settled once that's done.")
+                    return gave_up(repo, id, homes)
+                }
+                std.time.sleep(std.time.seconds(1))
+            }
+            let settled = bp.json.at(last, "settled") is .Some(.Bool(true))
+            if !marked(repo, id, mark) { return gave_up(repo, id, homes) }
+            if settled {
+                if note_settled(repo, id, mark) {
+                    cmd.acp.spock.step(repo, id, "settle_ok", homes)
+                } else {
+                    gave_up(repo, id, homes)
+                }
+                return
+            }
+            let commands: Vec<bp.json.Value> = [cmd.acp.rpc.settle(thread, latest_run(last))]
+            let done = cmd.acp.rpc.dispatch(commands)
+            match done[0] {
+                .Ok(_) => {
+                    if note_settled(repo, id, mark) {
+                        cmd.acp.spock.step(repo, id, "settle_ok", homes)
+                    } else {
+                        gave_up(repo, id, homes)
+                    }
+                },
+                .Err(why) => {
+                    cmd.acp.mirror.log(repo, "${id}'s thread ${thread} isn't settled yet: ${why}")
+                    gave_up(repo, id, homes)
+                },
+            }
+        },
+    }
+}
+
+priv fn gave_up(repo: bp.repo.Repo, id: str, homes: cmd.acp.agent.Homes) needs { bp.Sys } {
+    cmd.acp.spock.step(repo, id, "settle_gives_up", homes)
+}
+
+priv fn marked(repo: bp.repo.Repo, id: str, mark: bp.json.Value) -> bool needs { bp.Sys } {
+    let e = cmd.acp.map.entry(repo, id)
+    match bp.json.at(e, "settle") {
+        .Some(v) => v.to_owned() == mark,
+        .None => false,
+    }
+}
+
+priv fn note_settled(repo: bp.repo.Repo, id: str, mark: bp.json.Value) -> bool needs { bp.Sys } {
+    let ours = false
+    cmd.acp.map.change(repo, id, { mut e =>
+        ours = match bp.json.at(e, "settle") {
+            .Some(v) => v.to_owned() == mark,
+            .None => false,
+        }
+        if ours {
+            let _ = bp.json.remove(mut e, "settle")
+            let _ = bp.json.set(mut e, "settled", bp.json.text(bp.timeutil.iso_now()))
+        }
+    })
+    ours
+}
+
+priv fn all_shown(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, homes: cmd.acp.agent.Homes)
+    -> bool needs { bp.Sys } {
+    let path = a.transcript(homes) ?? { return true }
+    let whole = cmd.acp.turns.Reader.new(path, 0)
+    let _ = try whole.read()
+    let open = false
+    if !whole.turns.is_empty() {
+        let last = whole.turns[whole.turns.len() - 1]
+        if last.end is .None { open = true }
+    }
+    if open {
+        if a.pane(repo) is .Some(p) {
+            let alive = try { p.alive()? } catch { _ => true }
+            if alive { return false }
+        }
+    }
+    let cursor = cmd.acp.map.Cursor.of(cmd.acp.map.entry(repo, a.id))
+    let r = cmd.acp.turns.Reader.new(path, cursor.in_file(path))
+    let _ = try r.read()
+    r.done().is_empty()
+}
+
+priv fn busy(thread: [bp.json.Field]) -> bool {
+    if running(thread) is .Some(_) { return true }
+    let status = bp.json.s(thread, "status")
+    for b in BUSY {
+        if b == status { return true }
+    }
+    false
+}
+
+priv fn latest_run(t: [bp.json.Field]) -> Option<str> {
+    if bp.json.get(t, "latestRunId") is .Some(v) {
+        if v is .Str(s) && !s.is_empty() { return .Some("$s") }
+    }
+    .None
+}
+
+priv fn running(t: [bp.json.Field]) -> Option<str> {
+    if bp.json.get(t, "activeRunId") is .Some(v) {
+        if v is .Str(s) && !s.is_empty() { return .Some("$s") }
+    }
+    .None
+}
+
+priv fn different(a: Option<str>, b: Option<str>) -> bool {
+    match a {
+        .None => b is .Some(_),
+        .Some(x) => match b {
+            .Some(y) => x != y,
+            .None => true,
+        },
+    }
 }

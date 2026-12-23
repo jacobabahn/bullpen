@@ -1,0 +1,373 @@
+namespace cmd.acp.ready
+
+priv fn set_ready(w: cmd.acp.fake.World, verdict: str, findings: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let file = "${w.repo.dir}/BP-1.review-2.findings.md"
+    std.sys.write_text(file, findings)?
+    w.task("status", "\"ready\"")
+    w.task("risk", "{\"level\": \"medium\", \"why\": \"touches the login\"}")
+    let r = "{\"round\": 2, \"verdict\": ${cmd.acp.fake.q(verdict)}, \"findings\": ${cmd.acp.fake.q(file)}}"
+    w.task("review", r)
+    cmd.acp.map.change(w.repo, "BP-1", { mut e => let _ = bp.json.set(mut e, "ready", .Int(1)) })
+}
+
+priv fn sent(w: cmd.acp.fake.World) -> bp.json.Value needs { bp.Sys } {
+    bp.json.cloned(cmd.acp.map.entry(w.repo, "BP-1"), "ready_sent")
+}
+
+priv fn asking(mut t3: cmd.acp.fake.Client) -> (i64, Vec<bp.json.Value>, bp.json.Value) needs { bp.Sys } {
+    let sid = t3.session()
+    let id = t3.prompt(sid, cmd.acp.marker.ready("BP-1", 1))
+    let a = t3.asked()
+    cmd.acp.fake.same(cmd.acp.fake.text_at(a.it, "method"), "elicitation/create")
+    cmd.acp.fake.same(cmd.acp.fake.text_at(a.it, "params.sessionId"), sid)
+    (id, a.updates, a.it)
+}
+
+priv fn options(question: bp.json.Value) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let found = cmd.acp.fake.at(question, "params.requestedSchema.properties.decision.oneOf")
+    if found is .List(items) {
+        for o in items {
+            out.push((cmd.acp.fake.text_at(o, "const"), cmd.acp.fake.text_at(o, "title")))
+        }
+    }
+    out
+}
+
+priv fn option_values(q: bp.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in options(q) { out.push(pair.0.clone()) }
+    out
+}
+
+priv fn option_names(q: bp.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    for pair in options(q) { out.push(pair.1.clone()) }
+    out
+}
+
+priv fn chose(choice: str) -> str {
+    "{\"action\": \"accept\", \"content\": {\"decision\": ${cmd.acp.fake.q(choice)}}}"
+}
+
+priv fn last_text(updates: [bp.json.Value]) -> str {
+    let all = cmd.acp.fake.texts(updates)
+    if all.is_empty() { "".clone() } else { all[all.len() - 1].clone() }
+}
+
+priv fn serving_paced(
+    w: cmd.acp.fake.World,
+    mut t3: cmd.acp.fake.Client,
+    pace: cmd.acp.stream.Pace,
+    body: |mut cmd.acp.fake.Client| -> (),
+) needs { bp.Threads, cmd.acp.fake.Stage } {
+    let input = t3.input
+    provide { cmd.acp.link.Link.Live(t3.out), cmd.acp.link.Bullpen.Staged } {
+        scope {
+            let server = fork {
+                cmd.acp.server.serve(input, cmd.acp.reload.Carry.none(), w.homes(), pace, w.repo.root)
+            }
+            body(mut t3)
+            t3.hang_up()
+            let _ = server.join_ok()
+        }
+    }
+}
+
+test "it shows the risk and the verdict then asks accept drop or later and accept runs accept" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "Looks right.\n")?
+        cmd.acp.fake.Stage.says("accept", true, "Merging...\nBP-1 accepted: merged into main.\n")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (id, shown, question) = asking(mut t3)
+            let said = std.text.join(cmd.acp.fake.texts(shown), "")
+            cmd.acp.fake.holds(said.contains("**BP-1 is ready**: Fix the login"))
+            cmd.acp.fake.holds(said.contains("risk: medium · touches the login"))
+            cmd.acp.fake.holds(said.contains("Review: approved, round 2."))
+            cmd.acp.fake.holds(!said.contains("Looks right."))
+            cmd.acp.fake.all_same(option_names(question), ["Accept", "Drop", "Later"])
+            t3.reply(question, chose("accept"))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            let ran = cmd.acp.fake.Stage.ran()
+            cmd.acp.fake.holds(ran.len() == 1 && ran[0].len() == 2 && ran[0][0] == "accept" && ran[0][1] == "BP-1")
+            cmd.acp.fake.same(last_text(a.updates), "**Accepted.** BP-1 accepted: merged into main.")
+        })
+    }
+}
+
+test "open findings are shown and fix first tells the worker to fix them" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "changes", "1. The redirect loses the query.\n2. No test for it.\n")?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (id, shown, question) = asking(mut t3)
+            let said = std.text.join(cmd.acp.fake.texts(shown), "")
+            cmd.acp.fake.holds(said.contains("still asks for changes after round 2"))
+            cmd.acp.fake.holds(said.contains("> 1. The redirect loses the query."))
+            cmd.acp.fake.all_same(option_values(question), ["accept", "fix", "drop", "later"])
+            t3.reply(question, chose("fix"))
+            let a = t3.answer(id)
+            let ran = cmd.acp.fake.Stage.ran()
+            cmd.acp.fake.holds(ran.len() == 1)
+            cmd.acp.fake.holds(ran[0].len() >= 2 && ran[0][0] == "tell" && ran[0][1] == "BP-1")
+            let findings = "${w.repo.dir}/BP-1.review-2.findings.md"
+            cmd.acp.fake.holds(ran[0].len() >= 3 && ran[0][2].contains("Read ${findings}, fix what you agree with"))
+            cmd.acp.fake.holds(last_text(a.updates).starts_with("**Sent back to its worker"))
+        })
+    }
+}
+
+test "fix first resumes a worker whose pane is gone and says what failed" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "changes", "1. Add a test.\n")?
+        cmd.acp.fake.Stage.says("tell", false, "bullpen: BP-1's agent isn't running; use `resume BP-1 \"...\"`\n")
+        cmd.acp.fake.Stage.says("resume", false, "bullpen: BP-1's worktree is gone\n")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (id, _, question) = asking(mut t3)
+            t3.reply(question, chose("fix"))
+            let a = t3.answer(id)
+            let names: Vec<str> = []
+            for row in cmd.acp.fake.Stage.ran() {
+                if !row.is_empty() { names.push(row[0].clone()) }
+            }
+            cmd.acp.fake.all_same(names, ["tell", "resume"])
+            cmd.acp.fake.same(last_text(a.updates), "**Not sent back:** BP-1's worktree is gone")
+        })
+    }
+}
+
+test "drop asks once more and drops only on drop" {
+    provide { cmd.acp.fake.Staged } {
+        for second in ["drop", "cancel"] {
+            let env = bp.testenv.new()?
+            defer bp.testenv.close(move env)
+            let w = cmd.acp.fake.World.new(env)?
+            set_ready(w, "approved", "ok\n")?
+            let before = cmd.acp.fake.Stage.ran().len()
+            let t3 = cmd.acp.fake.Client.new()?
+            let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+                let (id, _, question) = asking(mut t3)
+                t3.reply(question, chose("drop"))
+                let again = t3.asked()
+                cmd.acp.fake.all_same(option_values(again.it), ["drop", "cancel"])
+                cmd.acp.fake.all_same(option_names(again.it), ["Drop", "Cancel"])
+                t3.reply(again.it, chose(second))
+                let a = t3.answer(id)
+                if second == "drop" {
+                    let ran = cmd.acp.fake.Stage.ran()
+                    cmd.acp.fake.holds(ran.len() == 1 && ran[0].len() == 2 && ran[0][0] == "drop"
+                        && ran[0][1] == "BP-1")
+                    cmd.acp.fake.same(last_text(a.updates), "**Dropped.** Done.")
+                } else {
+                    cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().len() == before)
+                    cmd.acp.fake.same(last_text(a.updates), "Not dropped: BP-1 stays ready.")
+                }
+            })
+        }
+    }
+}
+
+test "later or a dismissed question leaves it ready and runs nothing" {
+    provide { cmd.acp.fake.Staged } {
+        let answers: [str; 2] = [chose("later"), "{\"action\": \"cancel\"}"]
+        for answer in answers {
+            let env = bp.testenv.new()?
+            defer bp.testenv.close(move env)
+            let w = cmd.acp.fake.World.new(env)?
+            set_ready(w, "approved", "ok\n")?
+            let t3 = cmd.acp.fake.Client.new()?
+            let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+                let (id, _, question) = asking(mut t3)
+                t3.reply(question, answer.clone())
+                let a = t3.answer(id)
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().is_empty())
+                cmd.acp.fake.same(last_text(a.updates), "BP-1 stays ready.")
+            })
+        }
+    }
+}
+
+test "a task accepted elsewhere or ready again ends the ask saying so" {
+    provide { cmd.acp.fake.Staged } {
+        for kind in 0u64..3 {
+            let env = bp.testenv.new()?
+            defer bp.testenv.close(move env)
+            let w = cmd.acp.fake.World.new(env)?
+            set_ready(w, "approved", "ok\n")?
+            let said = if kind == 0 {
+                "_BP-1 was accepted elsewhere: this question is gone._"
+            } else if kind == 1 {
+                "_BP-1 went back to work: this question is gone._"
+            } else {
+                "_BP-1 changed and is ready again: this question is gone._"
+            }
+            let t3 = cmd.acp.fake.Client.new()?
+            let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+                let (id, _, _) = asking(mut t3)
+                if kind == 0 {
+                    w.task("status", "\"done\"")
+                } else if kind == 1 {
+                    w.task("status", "\"working\"")
+                } else {
+                    cmd.acp.map.change(w.repo, "BP-1", { mut e => let _ = bp.json.set(mut e, "ready", .Int(2)) })
+                }
+                let a = t3.answer(id)
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.same(last_text(a.updates), said)
+                cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().is_empty())
+            })
+        }
+    }
+}
+
+test "an answer to an ask gone stale is refused" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "ok\n")?
+        let t3 = cmd.acp.fake.Client.new()?
+        let pace = cmd.acp.stream.Pace {
+            poll: std.time.seconds(5),
+            grace: std.time.millis(300),
+            quiet: std.time.millis(200),
+        }
+        serving_paced(w, mut t3, pace, { mut t3 =>
+            let (id, _, question) = asking(mut t3)
+            w.task("status", "\"dropped\"")
+            t3.reply(question, chose("accept"))
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().is_empty())
+            cmd.acp.fake.same(
+                last_text(a.updates),
+                "**Not done:** BP-1 was dropped elsewhere while this asked.",
+            )
+        })
+    }
+}
+
+test "an ask for an older readiness isnt asked" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "ok\n")?
+        cmd.acp.map.change(w.repo, "BP-1", { mut e => let _ = bp.json.set(mut e, "ready", .Int(2)) })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, cmd.acp.marker.ready("BP-1", 1))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.same(last_text(a.updates), "_Not asked: BP-1 changed and is ready again._")
+        })
+    }
+}
+
+test "a question cut off by t3 going away is to be asked again" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "ok\n")?
+        cmd.acp.map.change(w.repo, "BP-1", { mut e => let _ = bp.json.set(mut e, "ready_sent", .Int(1)) })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, _, _) = asking(mut t3)
+            t3.hang_up()
+            for _ in 0u64..1000 {
+                if sent(w) == .Int(0) { break }
+                std.time.sleep(std.time.millis(10))
+            }
+            cmd.acp.fake.holds(sent(w) == .Int(0))
+            cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().is_empty())
+        })
+    }
+}
+
+test "stopping the run in t3 leaves it ready" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "ok\n")?
+        cmd.acp.map.change(w.repo, "BP-1", { mut e => let _ = bp.json.set(mut e, "ready_sent", .Int(1)) })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (id, _, _) = asking(mut t3)
+            let sid = bp.json.s(cmd.acp.map.entry(w.repo, "BP-1"), "session").to_owned()
+            t3.cancel(sid)
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "cancelled")
+            cmd.acp.fake.holds(cmd.acp.fake.Stage.ran().is_empty())
+            cmd.acp.fake.holds(cmd.acp.fake.Stage.done().is_empty())
+            cmd.acp.fake.holds(sent(w) == .Int(1))
+        })
+    }
+}
+
+test "ask 0 is never asked so t3 going away leaves ready sent alone" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "ok\n")?
+        cmd.acp.map.change(w.repo, "BP-1", { mut e =>
+            let _ = bp.json.set(mut e, "ready", .Int(0))
+            let _ = bp.json.set(mut e, "ready_sent", .Int(0))
+        })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, cmd.acp.marker.ready("BP-1", 0))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.same(
+                last_text(a.updates),
+                "_Not asked: readinesses count from 1, and bullpen never sends `ask 0`._",
+            )
+        })
+        assert sent(w) == .Int(0)
+        assert cmd.acp.fake.Stage.ran().is_empty()
+    }
+}
+
+test "a rebuild while the question is open waits for its answer" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_ready(w, "approved", "Looks right.\n")?
+        let t3 = cmd.acp.fake.Client.new()?
+        let carry = cmd.acp.fake.serving_on(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (id, _, question) = asking(mut t3)
+            cmd.acp.fake.Stage.rebuild()
+            t3.reply(question, chose("accept"))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            let ran = cmd.acp.fake.Stage.ran()
+            cmd.acp.fake.holds(ran.len() == 1 && ran[0].len() == 2 && ran[0][0] == "accept"
+                && ran[0][1] == "BP-1")
+            cmd.acp.fake.holds(last_text(a.updates).starts_with("**Accepted.**"))
+            let _ = t3.request("session/list", "{\"cwd\": \"/p\"}")
+        })
+        if carry is .Some(c) {
+            assert (c.pending.to_str() ?? "").contains("session/list")
+        } else {
+            assert false
+        }
+    }
+}

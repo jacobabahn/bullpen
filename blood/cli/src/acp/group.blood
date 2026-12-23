@@ -8,16 +8,162 @@
 /// moved.
 namespace cmd.acp.group
 
-pub fn join(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, thread: str) needs { bp.Sys } { bp.todo("acp.group.join") }
+pub fn join(repo: bp.repo.Repo, a: cmd.acp.agent.Agent, thread: str) needs { bp.Sys } {
+    let id: view str = match a.whose {
+        .Worker(id) => id,
+        _ => return,
+    }
+    let (c, theirs) = match coordinators(repo, id) {
+        .Ok(pair) => pair,
+        .Err(why) => {
+            missed(repo, id, thread, why)
+            return
+        },
+    }
+    let group = match in_group(c, theirs) {
+        .Ok(group) => group,
+        .Err(why) => {
+            missed(repo, id, thread, why)
+            return
+        },
+    }
+    if group is .Some(g) {
+        set(repo, id, thread, g)
+    } else {
+        missed(repo, id, thread, "${c}'s thread is in no group")
+    }
+}
 
 /// The groups a sweep has read, by coordinator.
 pub struct Groups { priv read: Map<str, Result<Option<bp.json.Value>, str>> = Map.new() }
 
 pub fn Groups.new() -> Groups { Groups {} }
 
-pub fn again(repo: bp.repo.Repo, id: str, mut groups: Groups) needs { bp.Sys } { bp.todo("acp.group.again") }
+priv fn Groups.of(mut g: Groups, coordinator: str, thread: str) -> Result<Option<bp.json.Value>, str>
+    needs { bp.Sys } {
+    if g.read.get_view(coordinator) is .Some(kept) { return kept.to_owned() }
+    let got = in_group(coordinator, thread)
+    let _ = g.read.insert("$coordinator", got.clone())
+    got
+}
 
-pub fn group_of(thread: [bp.json.Field]) -> Option<bp.json.Value> { bp.todo("acp.group.group_of") }
+pub fn again(repo: bp.repo.Repo, id: str, mut groups: Groups) needs { bp.Sys } {
+    if !missing(repo, id) { return }
+    match cmd.acp.map.hold(repo, id) {
+        .None => return,
+        .Some(lock) => {
+            defer bp.lock.release(move lock)
+            let e = cmd.acp.map.entry(repo, id)
+            let thread: view str = bp.json.s(e, "thread")
+            if !lacks_group(e) { return }
+            let (c, theirs) = match coordinators(repo, id) {
+                .Ok(pair) => pair,
+                .Err(_) => return,
+            }
+            let looked = groups.of(c, theirs)
+            let group: bp.json.Value = match move looked {
+                .Ok(.Some(g)) => g,
+                .Ok(.None) => return,
+                .Err(why) => {
+                    missed(repo, id, thread, why)
+                    return
+                },
+            }
+            match shown(thread) {
+                .Ok(t) => match group_of(t) {
+                    .Some(already) => {
+                        note(repo, id, already)
+                        cmd.acp.mirror.log(repo, "${id}'s thread ${thread} is in a group already: left there")
+                    },
+                    .None => set(repo, id, thread, group),
+                },
+                .Err(why) => missed(repo, id, thread, "its own thread couldn't be read: ${why}"),
+            }
+        },
+    }
+}
+
+priv fn missing(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } {
+    let worker = if cmd.acp.agent.named(repo, id) is .Some(a) {
+        !a.ended && a.whose is .Worker(_)
+    } else {
+        false
+    }
+    worker && lacks_group(cmd.acp.map.entry(repo, id))
+}
+
+priv fn lacks_group(e: [bp.json.Field]) -> bool {
+    !bp.json.s(e, "thread").is_empty() && !bp.json.has(e, "group") && !cmd.acp.tidy.done_with(e)
+}
+
+priv fn coordinators(repo: bp.repo.Repo, id: str) -> Result<(str, str), str> needs { bp.Sys } {
+    let task = match (try repo.task(id)) {
+        .Ok(t) => t,
+        .Err(e) => return .Err("$e"),
+    }
+    let c = bp.json.s(task, "coordinator").to_owned()
+    if c.is_empty() { return .Err("the task has no coordinator") }
+    let theirs = bp.json.s(cmd.acp.map.entry(repo, c), "thread").to_owned()
+    if theirs.is_empty() { return .Err("its coordinator ${c} has no thread") }
+    .Ok((c, theirs))
+}
+
+priv fn in_group(coordinator: str, thread: str) -> Result<Option<bp.json.Value>, str> needs { bp.Sys } {
+    let t = match shown(thread) {
+        .Ok(t) => t,
+        .Err(why) => return .Err("${coordinator}'s thread ${thread} couldn't be read: ${why}"),
+    }
+    .Ok(group_of(t))
+}
+
+priv fn set(repo: bp.repo.Repo, id: str, thread: str, group: bp.json.Value) needs { bp.Sys } {
+    let commands: Vec<bp.json.Value> = [cmd.acp.rpc.group_set(thread, group)]
+    let done = cmd.acp.rpc.dispatch(commands)
+    match done[0] {
+        .Ok(_) => note(repo, id, group),
+        .Err(why) => missed(repo, id, thread, why),
+    }
+}
+
+priv fn note(repo: bp.repo.Repo, id: str, group: bp.json.Value) needs { bp.Sys } {
+    let gid: bp.json.Value = if bp.json.in_(group, "id") is .Some(v) { v.to_owned() } else { .Null }
+    cmd.acp.map.change(repo, id, { mut e =>
+        let _ = bp.json.set(mut e, "group", gid.clone())
+    })
+}
+
+priv fn missed(repo: bp.repo.Repo, id: str, thread: str, why: str) needs { bp.Sys } {
+    cmd.acp.mirror.log(repo, "${id}'s thread ${thread} joined no group: ${why}")
+}
+
+pub fn group_of(thread: [bp.json.Field]) -> Option<bp.json.Value> {
+    let g = bp.json.obj(thread, "group")
+    let id = bp.json.s(g, "id")
+    let name = bp.json.s(g, "name")
+    if !id.is_empty() && !name.is_empty() {
+        .Some(.Dict([bp.json.of("id", bp.json.text(id)), bp.json.of("name", bp.json.text(name))]))
+    } else {
+        .None
+    }
+}
 
 /// The thread as T3 shows it, or why it can't be read.
-pub fn shown(thread: str) -> Result<Vec<bp.json.Field>, str> needs { bp.Sys } { bp.todo("acp.group.shown") }
+pub fn shown(thread: str) -> Result<Vec<bp.json.Field>, str> needs { bp.Sys } {
+    let args: Vec<str> = [
+        "thread", "show", "$thread", "--json",
+        "--messages", "0",
+    ]
+    let out = match cmd.acp.t3.ran(args) {
+        .Ok(out) => out,
+        .Err(why) => return .Err(why),
+    }
+    let parsed: bp.json.Value = match (try bp.json.parse(bp.rs.trim(out))) {
+        .Ok(v) => v,
+        .Err(e) => return .Err("T3's answer doesn't parse: $e"),
+    }
+    if bp.json.in_(parsed, "thread") is .Some(.Dict(o)) {
+        .Ok(o.view_of().to_vec())
+    } else {
+        .Err("T3's answer has no thread")
+    }
+}

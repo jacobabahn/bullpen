@@ -1,0 +1,184 @@
+namespace cmd.acp.review
+
+priv fn reviewing(w: cmd.acp.fake.World) needs { bp.Sys } {
+    w.task("status", "\"review\"")
+    let r = "{\"round\": 1, \"block\": \"blk-r\", \"chat\": \"${cmd.acp.fake.REVIEWER_CHAT}\", "
+    r.push("\"commit\": \"abc1\", \"verdict\": null}")
+    w.task("review", r)
+}
+
+priv fn review_json(
+    round: u64, block: str, commit: str, verdict: str, findings: str,
+) -> str {
+    let r = "{\"round\": $round, \"block\": $block, \"chat\": \"${cmd.acp.fake.REVIEWER_CHAT}\", "
+    r.push("\"commit\": $commit, \"verdict\": $verdict")
+    if !findings.is_empty() { r.push(", \"findings\": ${cmd.acp.fake.q(findings)}") }
+    r.push("}")
+    r
+}
+
+priv fn text_of(u: bp.json.Value) -> str {
+    cmd.acp.fake.text_at(u, "content.0.content.text")
+}
+
+priv fn review_run(mut t3: cmd.acp.fake.Client) -> (str, i64) needs { bp.Sys } {
+    let sid = t3.session()
+    let id = t3.prompt(sid, "[bullpen attach BP-1]")
+    let _ = t3.answer(id)
+    let id = t3.prompt(sid, cmd.acp.marker.review("BP-1", 1))
+    let call = t3.next_update()
+    cmd.acp.fake.same(cmd.acp.fake.text_at(call, "sessionUpdate"), "tool_call")
+    cmd.acp.fake.same(cmd.acp.fake.text_at(call, "title"), "Review")
+    cmd.acp.fake.same(cmd.acp.fake.text_at(call, "status"), "in_progress")
+    (sid, id)
+}
+
+priv fn last_update(updates: [bp.json.Value]) -> bp.json.Value {
+    if updates.is_empty() { .Null } else { updates[updates.len() - 1].clone() }
+}
+
+test "a round is in progress with the reviewers latest words then completed with its approval" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        reviewing(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, id) = review_run(mut t3)
+            w.write("reviewer", [
+                cmd.acp.fake.typed("r-in", "review it"), cmd.acp.fake.said("r1", "Reading the diff."),
+            ])
+            let u = t3.next_update()
+            cmd.acp.fake.same(cmd.acp.fake.text_at(u, "sessionUpdate"), "tool_call_update")
+            cmd.acp.fake.same(text_of(u), "Reading the diff.")
+            cmd.acp.fake.holds(bp.json.in_(u, "status") is .None)
+            w.write("reviewer", [cmd.acp.fake.said("r2", "The tests pass.")])
+            cmd.acp.fake.same(text_of(t3.next_update()), "The tests pass.")
+            let findings = "${w.repo.dir}/BP-1.review-1.findings.md"
+            let _ = try std.sys.write_text(findings, "Looks right.\n")
+            w.task("review", review_json(1, "\"blk-r\"", "\"abc1\"", "\"approved\"", findings))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            let last = last_update(a.updates)
+            cmd.acp.fake.same(cmd.acp.fake.text_at(last, "status"), "completed")
+            cmd.acp.fake.same(text_of(last), "**Approved.**\n\nLooks right.")
+        })
+    }
+}
+
+test "changes asked for fail the call with the findings" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        reviewing(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, id) = review_run(mut t3)
+            w.task("review", review_json(1, "\"blk-r\"", "\"abc1\"", "\"changes\"", ""))
+            let a = t3.answer(id)
+            let last = last_update(a.updates)
+            cmd.acp.fake.same(cmd.acp.fake.text_at(last, "status"), "failed")
+            cmd.acp.fake.same(text_of(last), "**Changes asked for.**")
+        })
+    }
+}
+
+test "a round whose reviewer closes without a verdict fails" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        reviewing(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, id) = review_run(mut t3)
+            w.task("review", review_json(1, "null", "\"abc1\"", "null", ""))
+            let a = t3.answer(id)
+            let last = last_update(a.updates)
+            cmd.acp.fake.same(cmd.acp.fake.text_at(last, "status"), "failed")
+            cmd.acp.fake.same(text_of(last), "_Ended without a verdict: its reviewer closed._")
+        })
+    }
+}
+
+test "each round is a call of its own" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        reviewing(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, id) = review_run(mut t3)
+            w.task("review", review_json(1, "\"blk-r\"", "\"abc1\"", "\"changes\"", ""))
+            let first = t3.answer(id)
+            w.task("review", review_json(2, "\"blk-r2\"", "\"abc2\"", "\"approved\"", ""))
+            let id2 = t3.prompt(sid, cmd.acp.marker.review("BP-1", 2))
+            let second = t3.answer(id2)
+            cmd.acp.fake.holds(!first.updates.is_empty() && !second.updates.is_empty())
+            if !first.updates.is_empty() && !second.updates.is_empty() {
+                let f0 = first.updates[0]
+                let s0 = second.updates[0]
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(f0, "toolCallId")
+                    != cmd.acp.fake.text_at(s0, "toolCallId"))
+                cmd.acp.fake.holds(cmd.acp.fake.at(s0, "rawInput.round") == .Int(2))
+                let last = last_update(second.updates)
+                cmd.acp.fake.same(cmd.acp.fake.text_at(last, "status"), "completed")
+            }
+        })
+    }
+}
+
+test "stopping the run in t3 interrupts the reviewer" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        reviewing(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, id) = review_run(mut t3)
+            t3.cancel(sid)
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "cancelled")
+            let did = cmd.acp.fake.Stage.done()
+            cmd.acp.fake.holds(did.len() == 1 && did[0].what == "interrupt" && did[0].pane == "blk-r"
+                && did[0].words.is_empty())
+            cmd.acp.fake.same(cmd.acp.fake.text_at(last_update(a.updates), "status"), "failed")
+        })
+    }
+}
+
+test "a task with no review says so" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, cmd.acp.marker.review("BP-1", 1))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.all_same(a.texts(), ["_It has no review to show._"])
+        })
+    }
+}
+
+test "a rounds key and whether it goes on" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let empty: Vec<bp.json.Field> = []
+        assert key(empty) == ""
+        reviewing(w)
+        let t = w.repo.task("BP-1")?
+        assert key(bp.json.obj(t, "review")) == "1:abc1:${cmd.acp.fake.REVIEWER_CHAT}"
+        assert going(t)
+        w.task("review", review_json(1, "\"blk-r\"", "\"abc1\"", "\"approved\"", ""))
+        assert !going(w.repo.task("BP-1")?)
+    }
+}

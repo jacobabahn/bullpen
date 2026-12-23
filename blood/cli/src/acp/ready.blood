@@ -17,9 +17,42 @@
 /// they say is the run's last line.
 namespace cmd.acp.ready
 
-pub fn readied(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } { bp.todo("acp.ready.readied") }
+const FINDINGS_LINES: u64 = 12
 
-pub fn send(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } { bp.todo("acp.ready.send") }
+pub fn readied(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } {
+    if !cmd.acp.mirror.on(repo) { return }
+    let id = bp.json.s(t, "id")
+    cmd.acp.map.change(repo, id, { mut e =>
+        let n = number(e, "ready") + 1
+        let _ = bp.json.set(mut e, "ready", .Int(n.to_i64()))
+    })
+    cmd.acp.mirror.soon(repo, id)
+}
+
+pub fn send(repo: bp.repo.Repo, id: str) -> bool needs { bp.Sys } {
+    let e = cmd.acp.map.entry(repo, id)
+    let n = number(e, "ready")
+    if n == 0 || number(e, "ready_sent") >= n { return false }
+    let ready_task = try {
+        let t = repo.task(id)?
+        bp.json.s(t, "status") == "ready"
+    } catch { _ => false }
+    if !ready_task {
+        cmd.acp.map.change(repo, id, { mut e =>
+            let _ = bp.json.set(mut e, "ready_sent", .Int(n.to_i64()))
+        })
+        return false
+    }
+    let thread = bp.json.s(e, "thread").to_owned()
+    let args: Vec<str> = ["thread", "send", thread, cmd.acp.marker.ready(id, n)]
+    let sent = cmd.acp.t3.run(args).is_some()
+    if sent {
+        cmd.acp.map.change(repo, id, { mut e =>
+            let _ = bp.json.set(mut e, "ready_sent", .Int(n.to_i64()))
+        })
+    }
+    sent
+}
 
 /// A choice of a form question.
 pub struct Choice {
@@ -29,12 +62,283 @@ pub struct Choice {
 }
 
 /// The params of an `elicitation/create` that asks for one of choices.
-pub fn form(title: str, question: str, choices: [Choice]) -> Vec<bp.json.Field> { bp.todo("acp.ready.form") }
+pub fn form(title: str, question: str, choices: [Choice]) -> Vec<bp.json.Field> {
+    let one_of: Vec<bp.json.Value> = []
+    for c in choices {
+        one_of.push(.Dict([
+            bp.json.of("const", bp.json.text(c.value)),
+            bp.json.of("title", bp.json.text(c.name)),
+            bp.json.of("description", bp.json.text(c.what)),
+        ]))
+    }
+    let field: bp.json.Value = .Dict([
+        bp.json.of("type", bp.json.text("string")),
+        bp.json.of("title", bp.json.text(title)),
+        bp.json.of("description", bp.json.text(question)),
+        bp.json.of("oneOf", .List(one_of)),
+    ])
+    [
+        bp.json.of("mode", bp.json.text("form")),
+        bp.json.of("message", bp.json.text(question)),
+        bp.json.of("requestedSchema", .Dict([
+            bp.json.of("type", bp.json.text("object")),
+            bp.json.of("properties", .Dict([bp.json.of("decision", field)])),
+            bp.json.of("required", .List([.Str("decision")])),
+        ])),
+    ]
+}
+
+priv fn number(e: [bp.json.Field], key: str) -> u64 {
+    if bp.json.at(e, key) is .Some(.Int(n)) && n >= 0 { n.to_u64() } else { 0 }
+}
+
+priv fn outdated(repo: bp.repo.Repo, id: str, n: u64) -> Option<str> needs { bp.Sys } {
+    let t = match (try repo.task(id)) {
+        .Ok(t) => t,
+        .Err(_) => return .Some("$id is gone"),
+    }
+    let status = bp.json.s(t, "status")
+    if status == "ready" {
+        if number(cmd.acp.map.entry(repo, id), "ready") == n { return .None }
+        return .Some("$id changed and is ready again")
+    }
+    if status == "done" { return .Some("$id was ${bp.timeline.outcome(t)} elsewhere") }
+    if status == "dropped" { return .Some("$id was dropped elsewhere") }
+    if status == "working" { return .Some("$id went back to work") }
+    .Some("$id is ${bp.task.status_words(status)} now")
+}
+
+priv fn open_findings(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let r = bp.json.obj(t, "review")
+    if bp.json.s(r, "verdict") != "changes" { return .None }
+    let path = bp.json.s(r, "findings").to_owned()
+    let text: str = match (try bp.files.read(path)) {
+        .Ok(.Some(v)) => v,
+        .Ok(.None) => "",
+        .Err(_) => "",
+    }
+    if !bp.rs.trim(text).is_empty() { .Some(path) } else { .None }
+}
+
+priv fn summary(t: [bp.json.Field]) -> str needs { bp.Sys } {
+    let id = bp.json.s(t, "id")
+    let lines: Vec<str> = ["**$id is ready**: ${bp.json.s(t, "title")}"]
+    if bp.risk.shown(t) is .Some((level, why)) {
+        lines.push(bp.risk.label(level, why))
+    }
+    let r = bp.json.obj(t, "review")
+    let round = if bp.json.at(r, "round") is .Some(.Int(n)) { n } else { 0 }
+    let verdict = bp.json.s(r, "verdict")
+    if verdict == "approved" {
+        lines.push("Review: approved, round $round.")
+    } else if verdict == "changes" {
+        lines.push("Review: still asks for changes after round $round.")
+    } else {
+        lines.push("Review: none.")
+    }
+    if open_findings(t) is .Some(path) {
+        lines.push("")
+        lines.push("Open findings:")
+        let text: str = match (try bp.files.read(path)) {
+            .Ok(.Some(v)) => v,
+            .Ok(.None) => "",
+            .Err(_) => "",
+        }
+        lines.push(quoted(text, path))
+    }
+    std.text.join(lines, "\n")
+}
+
+priv fn quoted(text: str, path: str) -> str {
+    let all = bp.rs.lines(bp.rs.trim(text))
+    let out: str = ""
+    let n = std.num.min(all.len(), FINDINGS_LINES)
+    for i in 0..n {
+        if i > 0 { out.push("\n") }
+        out.push("> ")
+        out.push(all[i])
+    }
+    if all.len() > FINDINGS_LINES {
+        out.push("\n\n_${all.len() - FINDINGS_LINES} more lines in ${path}_")
+    }
+    out
+}
+
+priv fn first_question(t: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let id = bp.json.s(t, "id")
+    let choices: Vec<Choice> = [
+        Choice { value: "accept", name: "Accept", what: "bullpen accept $id" },
+    ]
+    if open_findings(t) is .Some(_) {
+        choices.push(Choice {
+            value: "fix", name: "Fix first", what: "send the open findings back to its worker",
+        })
+    }
+    choices.push(Choice {
+        value: "drop", name: "Drop", what: "bullpen drop ${id}, after one more question",
+    })
+    choices.push(Choice { value: "later", name: "Later", what: "leave it ready" })
+    form("${id} is ready", "What now with ${id}?", choices)
+}
+
+priv fn drop_question(id: str) -> Vec<bp.json.Field> {
+    let choices: Vec<Choice> = [
+        Choice { value: "drop", name: "Drop", what: "stop it, close its PR, remove its worktree" },
+        Choice { value: "cancel", name: "Cancel", what: "leave it ready" },
+    ]
+    form("Drop $id?", "Drop $id? Its work is lost.", choices)
+}
+
+priv enum Asked {
+    Chose(Option<str>)
+    Ended(cmd.acp.stream.Stop)
+}
+
+priv fn ask(mut run: cmd.acp.stream.Run, id: str, n: u64, move question: Vec<bp.json.Field>) -> Asked
+    needs { cmd.acp.link.Served } {
+    let qid = run.ask("elicitation/create", move question)
+    defer { cmd.acp.link.Link.forget(qid) }
+    loop {
+        if cmd.acp.link.Link.answer(qid, run.pace.poll) is .Some(answer) {
+            let chose: Option<str> = if bp.json.in_(answer, "action") is .Some(.Str(a)) && a == "accept" {
+                if bp.json.in_(answer, "content") is .Some(.Dict(c)) {
+                    if bp.json.at(c, "decision") is .Some(.Str(d)) { .Some("$d") } else { .None }
+                } else {
+                    .None
+                }
+            } else {
+                .None
+            }
+            return .Chose(chose)
+        }
+        if run.cancelled() { return .Ended(.Cancelled) }
+        if outdated(run.repo, id, n) is .Some(why) {
+            run.note("gone", "_${why}: this question is gone._")
+            return .Ended(.EndTurn)
+        }
+    }
+}
 
 pub fn show(mut run: cmd.acp.stream.Run, id: str, n: u64) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
-    bp.todo("acp.ready.show")
+    let a = run.agent(id) ?? { return .EndTurn }
+    if cmd.acp.map.by_session(run.repo, run.session) is .None { cmd.acp.map.bind(run.repo, a.id, run.session) }
+    let t = match (try run.repo.task(a.id)) {
+        .Ok(t) => t,
+        .Err(_) => return .EndTurn,
+    }
+    run.traced(id, "t3_run")
+    if n == 0 {
+        run.note("outdated", "_Not asked: readinesses count from 1, and bullpen never sends `ask 0`._")
+        return .EndTurn
+    }
+    if outdated(run.repo, id, n) is .Some(why) {
+        run.note("outdated", "_Not asked: ${why}._")
+        return .EndTurn
+    }
+    run.note("summary", summary(t))
+    let chose = match ask(mut run, id, n, first_question(t)) {
+        .Chose(chose) => chose,
+        .Ended(stop) => return cut_off(run, id, n, stop),
+    }
+    let chose: str = match move chose {
+        .Some(c) => match c {
+            "drop" => match ask(mut run, id, n, drop_question(id)) {
+                .Chose(again) => if again is .Some("drop") { "drop" } else { "keep" },
+                .Ended(stop) => return cut_off(run, id, n, stop),
+            },
+            "accept" => c,
+            "fix" => if open_findings(t) is .Some(_) { c } else { "later" },
+            _ => "later",
+        },
+        .None => "later",
+    }
+    let said = answer(run, t, n, chose)
+    run.note("answer", said)
+    run.traced(id, "ask_answered")
+    run.ended()
+}
+
+priv fn cut_off(run: cmd.acp.stream.Run, id: str, n: u64, stop: cmd.acp.stream.Stop) -> cmd.acp.stream.Stop
+    needs { cmd.acp.link.Served } {
+    if stop == .EndTurn { run.traced(id, "ask_outdated") }
+    if stop == .Cancelled && !run.stopped() {
+        cmd.acp.map.change(run.repo, id, { mut e =>
+            if number(e, "ready") == n && number(e, "ready_sent") >= n {
+                let back = if n > 0 { n - 1 } else { 0 }
+                let _ = bp.json.set(mut e, "ready_sent", .Int(back.to_i64()))
+            }
+        })
+    }
+    stop
+}
+
+priv fn answer(run: cmd.acp.stream.Run, t: [bp.json.Field], n: u64, chose: str) -> str
+    needs { cmd.acp.link.Served } {
+    let id = bp.json.s(t, "id")
+    if chose == "accept" || chose == "fix" || chose == "drop" {
+        if outdated(run.repo, id, n) is .Some(why) {
+            return "**Not done:** ${why} while this asked."
+        }
+    }
+    let args: Vec<str> = match chose {
+        "accept" => ["accept", "$id"],
+        "drop" => ["drop", "$id"],
+        "fix" => ["tell", "$id", fix_first(t)],
+        "keep" => return "Not dropped: ${id} stays ready.",
+        _ => return "${id} stays ready.",
+    }
+    let done: str = match chose {
+        "accept" => "Accepted",
+        "drop" => "Dropped",
+        _ => "Sent back to its worker with the open findings",
+    }
+    let refused: str = match chose {
+        "accept" => "Not accepted",
+        "drop" => "Not dropped",
+        _ => "Not sent back",
+    }
+    let (ok, said) = cmd.acp.link.Bullpen.run(run.repo.root, args)
+    if chose == "fix" && !ok && said.contains("isn't running") {
+        let again: Vec<str> = ["resume", "$id", fix_first(t)]
+        let (a_ok, a_said) = cmd.acp.link.Bullpen.run(run.repo.root, again)
+        ok = a_ok
+        said = a_said
+    }
+    let lines = bp.rs.lines(bp.rs.trim(said))
+    let top: view str = if lines.is_empty() { "" } else { lines[lines.len() - 1] }
+    let line: view str = top
+    while line.starts_with("bullpen: ") { line = line["bullpen: ".len()..] }
+    if ok {
+        if line.is_empty() { return "**${done}.**" }
+        return "**${done}.** ${line}"
+    }
+    "**${refused}:** ${line}"
+}
+
+priv fn fix_first(t: [bp.json.Field]) -> str {
+    let findings = bp.json.s(bp.json.obj(t, "review"), "findings")
+    let out = "The person asks you to fix the review's open findings first. Read $findings, "
+    out.push("fix what you agree with, commit, and run your ready command again. ")
+    out.push("If you disagree with a finding, say why in your ready summary.")
+    out
 }
 
 /// Run bullpen's own command with args in the folder root, away from any pane: whether it worked,
 /// and what it printed (its stderr when it failed).
-pub fn in_bullpen(root: str, args: [str]) -> (bool, str) needs { bp.Sys } { bp.todo("acp.ready.in_bullpen") }
+pub fn in_bullpen(root: str, args: [str]) -> (bool, str) needs { bp.Sys } {
+    let c = std.sys.command(bp.paths.self_bin())
+    c.args = args.to_vec()
+    c.cwd = "$root"
+    let env: Vec<str> = []
+    for e in bp.child_env_with([]) {
+        if !e.starts_with("REX_BLOCK=") { env.push(e.clone()) }
+    }
+    c.env = .Some(env)
+    let out = try { std.sys.Process.run_status(c)? } catch {
+        e => return (false, "can't run bullpen: ${bp.io_text(e)}"),
+    }
+    match out.status {
+        .Code { code } if code == 0 => (true, out.stdout),
+        _ => (false, out.stderr),
+    }
+}
