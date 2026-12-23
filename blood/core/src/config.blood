@@ -155,8 +155,9 @@ pub const OLD_STOPS: [(str, str, str); 11] = [
 pub fn stop_from_why(why: Option<str>) -> Option<bp.json.Value> {
     let why = why ?? { return .None }
     if why.is_empty() { return .None }
-    for i in 0..OLD_STOPS.len() {
-        if why.starts_with(OLD_STOPS[i].0) { return .Some(stop(OLD_STOPS[i].1, OLD_STOPS[i].2)) }
+    let stops: [(str, str, str)] = OLD_STOPS
+    for s in stops {
+        if why.starts_with(s.0) { return .Some(stop(s.1, s.2)) }
     }
     .Some(stop("worker", "other"))
 }

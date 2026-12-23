@@ -143,6 +143,12 @@ every step, and a command goes in that `match` only when all it calls is ported.
   (`items[i] is .Dict(d)`) is sound.
 - A `for` binder can't be returned as a view: loop over the index and return `xs[i]`. A `const`
   table is a sized array (`[T; 3]`), passed as `[T]`; a slice of owners as a `const` is refused.
+- Loop over a `const` table as a slice, `let table: [Setting] = SETTINGS`, then `for s in table`.
+  `TABLE[i].name` given to a function can copy the whole table, each time round.
+- A `std.ffi.CStr` costs a guarded page of its own (four system calls and a page fault), so not in
+  what runs often: a short text goes to C in a flat struct, as `bp.Env.var` gives `getenv` its name.
+- To compare speed, `cp` every program first: one the linker has just written runs about 8% slower
+  than a copy of it (more page faults), Rust's or Blood's.
 
 ## Working
 
