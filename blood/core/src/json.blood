@@ -851,6 +851,7 @@ pub fn read(path: str) -> Option<Value> needs { bp.Sys } fails { Unread } {
         std.sys.IoError { kind: .NotFound, .. } => return .None,
         e => fail Unread { why: bp.io_text(e) },
     }
+    if bp.rs.utf8_error(text.view_of()) is .Some(why) { fail Unread { why } }
     try { .Some(parse(text.view_of())?) } catch {
         b => fail Unread { why: std.text.show(b) },
     }

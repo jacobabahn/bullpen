@@ -59,7 +59,7 @@ pub fn io_text(e: std.sys.IoError) -> str {
         .UnexpectedEof => 0,
         .Other { code } => code,
     }
-    let said = e.kind.message()
+    let said: str = if e.kind is .TimedOut { "Connection timed out" } else { e.kind.message() }
     if code == 0 { said } else { "$said (os error $code)" }
 }
 

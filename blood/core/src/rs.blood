@@ -81,6 +81,46 @@ pub fn lossy(bytes: [u8]) -> str {
     out.into_str_lossy()
 }
 
+/// What `String::from_utf8`'s error says of bytes that aren't UTF-8; None when they are.
+pub fn utf8_error(bytes: [u8]) -> Option<str> {
+    let i: u64 = 0
+    while i < bytes.len {
+        let b = bytes[i]
+        if b < 0x80 {
+            i += 1
+            continue
+        }
+        // how many bytes follow, and what the first of them can be
+        let (more, low, high): (u64, u8, u8) = if b >= 0xc2 && b <= 0xdf { (1, 0x80, 0xbf) }
+            else if b == 0xe0 { (2, 0xa0, 0xbf) }
+            else if b == 0xed { (2, 0x80, 0x9f) }
+            else if b >= 0xe1 && b <= 0xef { (2, 0x80, 0xbf) }
+            else if b == 0xf0 { (3, 0x90, 0xbf) }
+            else if b >= 0xf1 && b <= 0xf3 { (3, 0x80, 0xbf) }
+            else if b == 0xf4 { (3, 0x80, 0x8f) }
+            else { (0, 0, 0) }
+        if more == 0 { return .Some("invalid utf-8 sequence of 1 bytes from index $i") }
+        for k in 1..more + 1 {
+            if i + k == bytes.len { return .Some("incomplete utf-8 byte sequence from index $i") }
+            let c = bytes[i + k]
+            let good = if k == 1 { c >= low && c <= high } else { c >= 0x80 && c <= 0xbf }
+            if !good { return .Some("invalid utf-8 sequence of $k bytes from index $i") }
+        }
+        i += more + 1
+    }
+    .None
+}
+
+test "what isn't UTF-8 says where" {
+    assert utf8_error("aé😀\u{ffff}") is .None
+    assert utf8_error(b"a\xffb") == .Some("invalid utf-8 sequence of 1 bytes from index 1")
+    assert utf8_error(b"\xc0\x80") == .Some("invalid utf-8 sequence of 1 bytes from index 0")
+    assert utf8_error(b"ab\xe2\x82") == .Some("incomplete utf-8 byte sequence from index 2")
+    assert utf8_error(b"\xe2\x82x") == .Some("invalid utf-8 sequence of 2 bytes from index 0")
+    assert utf8_error(b"\xf0\x9f\x98x") == .Some("invalid utf-8 sequence of 3 bytes from index 0")
+    assert utf8_error(b"\xed\xa0\x80") == .Some("invalid utf-8 sequence of 1 bytes from index 0")
+}
+
 /// `format!("{s:?}")` of a str. (Of the characters past ASCII that Rust escapes for not being
 /// printable, only the controls, the spaces, the marks of direction and joining, and U+FEFF.)
 pub fn debug(s: str) -> str {

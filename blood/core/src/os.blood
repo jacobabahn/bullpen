@@ -67,17 +67,18 @@ pub fn exec(path: str, argv: Vec<str>) -> i32 needs { bp.Sys } {
 
 /// This program's environment, for a child: what it was given, with what `bp.Env.put` changed.
 pub fn child_env() -> std.sys.EnvMap needs { bp.Sys } {
-    let out = std.sys.EnvMap.empty()
-    for e in std.sys.inherited_env() {
+    let entries: Vec<std.sys.EnvEntryBytes> = []
+    for e in child_env_with([]) {
         let at = e.find("=") ?? { continue }
-        out = std.sys.EnvMap.set(out.clone(), e[..at], e[at + 1..]) ?? out
+        if at == 0 { continue } // no name: a child can't be given it
+        entries.push(std.sys.EnvEntryBytes { key: bytes_of(e[..at]), value: bytes_of(e[at + 1..]) })
     }
-    for c in Env.changed() {
-        out = match c.value {
-            .Some(v) => std.sys.EnvMap.set(out.clone(), c.name, v) ?? out,
-            .None => std.sys.EnvMap.unset(out, c.name),
-        }
-    }
+    std.sys.EnvMap.from_entries_in(std.sys.EnvCase.host(), entries) ?? std.sys.EnvMap.empty()
+}
+
+priv fn bytes_of(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(s)
     out
 }
 
