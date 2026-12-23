@@ -1,0 +1,193 @@
+namespace web.chat
+
+priv fn made(repo: str, id: str, reviewer: bool) -> Target {
+    Target { repo: repo.clone(), id: id.clone(), reviewer }
+}
+
+priv fn target_of(repo: str, id: str, who: Option<str>) -> Target {
+    match (try Target.new(repo, id, who)) {
+        .Ok(t) => t,
+        .Err(_) => {
+            assert false
+            Target { repo: "", id: "", reviewer: false }
+        },
+    }
+}
+
+priv fn snapshot() -> Vec<bp.json.Field> {
+    web.object(r#"{"repos": [{
+        "name": "proj",
+        "root": "/src/proj",
+        "coordinators": [{"id": "c1", "chat": {"session": "c-chat", "since": "2026-11-29T09:00:00.000000-08:00"}}],
+        "tasks": [{"task": {"id": "BP-1", "worktree": "/wt/BP-1", "chat": "w-chat", "review": {"chat": "r-chat"}}}]
+    }]}"#)
+}
+
+priv fn value_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn wrong(r: Result<Where, Missing>) -> bool {
+    match r {
+        .Err(.Wrong { .. }) => true,
+        _ => false,
+    }
+}
+
+priv fn unknown(r: Result<Where, Missing>) -> bool {
+    match r {
+        .Err(.Unknown { .. }) => true,
+        _ => false,
+    }
+}
+
+priv fn you(n: u64) -> bp.chat.items.Item {
+    bp.chat.items.Item { id: "i$n", at: "", kind: .You { text: "$n" } }
+}
+
+priv fn ids(all: [bp.chat.items.Item], start: u64, end: u64) -> (str, str, u64) {
+    if end == start {
+        return ("", "", 0)
+    }
+    (all[start].id.clone(), all[end - 1].id.clone(), end - start)
+}
+
+test "a watch names a repo an id and maybe who" {
+    assert Target.watched("proj/BP-1") == .Some(made("proj", "BP-1", false))
+    assert Target.watched("proj/BP-1/reviewer") == .Some(made("proj", "BP-1", true))
+    assert Target.watched("proj/c1/worker") == .Some(made("proj", "c1", false))
+    for bad in ["", "proj", "proj/", "/BP-1", "proj/BP-1/boss", "proj/BP-1/reviewer/x"] {
+        assert Target.watched(bad) is .None
+    }
+}
+
+test "a chat is located from the snapshot" {
+    provide { web.Testing } {
+        let snap = snapshot()
+        let w = locate(snap, target_of("proj", "BP-1", .None)) ?? { assert false; return }
+        let want_agent: bp.json.Value = .Dict([
+            bp.json.of("repo", .Str("proj")),
+            bp.json.of("id", .Str("BP-1")),
+            bp.json.of("who", .Str("worker")),
+        ])
+        assert bp.json.dict(w.agent.clone()) == want_agent
+        assert w.chat == "w-chat" && w.cwd == "/wt/BP-1"
+        assert w.whose == bp.chat.Agent.Worker("BP-1")
+        let r = locate(snap, target_of("proj", "BP-1", .Some("reviewer"))) ?? { assert false; return }
+        assert r.chat == "r-chat" && r.whose == bp.chat.Agent.Reviewer("BP-1")
+        let c = locate(snap, target_of("proj", "c1", .None)) ?? { assert false; return }
+        assert bp.json.s(c.agent, "who") == "coordinator"
+        assert c.chat == "c-chat" && c.cwd == "/src/proj"
+        assert c.whose == bp.chat.Agent.Coordinator("proj")
+        assert c.since == bp.timeutil.parse("2026-11-29T09:00:00-08:00")
+        assert w.since is .None
+        assert wrong(try locate(snap, target_of("proj", "c1", .Some("reviewer"))))
+        assert unknown(try locate(snap, target_of("proj", "BP-2", .None)))
+        assert unknown(try locate(snap, target_of("other", "BP-1", .None)))
+    }
+}
+
+test "an empty chat says why when its guess is too old" {
+    provide { web.Testing } {
+        let w = locate(snapshot(), target_of("proj", "c1", .None)) ?? { assert false; return }
+        assert bp.json.cloned(answer(w, .Not(.Old), .None), "why") == .Null
+        assert w.awaited(.Title) && !w.awaited(.Recorded)
+        w.chat = ""
+        let old = answer(w, .Not(.Old), .None)
+        assert bp.json.cloned(old, "source") == .Str("none")
+        assert bp.json.cloned(old, "items") == .List([])
+        assert bp.json.cloned(old, "cursor") == .Int(0)
+        assert bp.json.s(old, "why").contains("up --here")
+        assert bp.json.cloned(answer(w, .Not(.Nothing), .None), "why") == .Null
+        assert bp.json.cloned(answer(w, .As(.Title), .None), "why") == .Null
+        assert !w.awaited(.Title)
+    }
+}
+
+test "a page is the last 200 or the 200 before one" {
+    let all: Vec<bp.chat.items.Item> = []
+    for n in 0..450 {
+        all.push(you(n))
+    }
+    let refs: Vec<view bp.chat.items.Item> = []
+    for i in 0..all.len() {
+        match all.get_view(i) {
+            .Some(x) => refs.push(move x),
+            .None => assert false,
+        }
+    }
+    match page(refs, .None) {
+        .Some((start, end, more)) => assert (ids(all, start, end), more) == (("i250", "i449", 200), true),
+        .None => assert false,
+    }
+    match page(refs, .Some("i250")) {
+        .Some((start, end, more)) => assert (ids(all, start, end), more) == (("i50", "i249", 200), true),
+        .None => assert false,
+    }
+    match page(refs, .Some("i50")) {
+        .Some((start, end, more)) => assert (ids(all, start, end), more) == (("i0", "i49", 50), false),
+        .None => assert false,
+    }
+    match page(refs, .Some("i0")) {
+        .Some((start, end, more)) => assert start == end && end == 0 && !more,
+        .None => assert false,
+    }
+    assert page(refs, .Some("nothing")) is .None
+}
+
+test "what was said goes out as html alone" {
+    provide { web.Testing } {
+        let i = bp.chat.items.Item { id: "a", at: "t", kind: .Said { text: "**Done** <b>" } }
+        let want: bp.json.Value = .Dict([
+            bp.json.of("kind", .Str("said")),
+            bp.json.of("id", .Str("a")),
+            bp.json.of("at", .Str("t")),
+            bp.json.of("html", .Str("<p><strong>Done</strong> &lt;b&gt;</p>")),
+        ])
+        assert item(i) == want
+    }
+}
+
+test "a question keeps its own fields alone" {
+    provide { web.Testing } {
+        let questions = bp.json.parse(
+            r#"[{"question": "Which?", "header": "Pick", "multiSelect": false, "extra": "x",
+                "options": [{"label": "A", "description": "a", "secret": "y"}]}]"#,
+        ) ?? { assert false; .Null }
+        let answers = bp.json.parse(r#"{"Which?": "A", "odd": {"n": 1}}"#) ?? { assert false; .Null }
+        let i = bp.chat.items.Item {
+            id: "q",
+            at: "t",
+            kind: .Question { questions, answers: .Some(answers), error: .None },
+        }
+        let v = item(i)
+        let want_questions = bp.json.parse(
+            r#"[{"question": "Which?", "header": "Pick", "multiSelect": false,
+                "options": [{"label": "A", "description": "a"}]}]"#,
+        ) ?? { assert false; .Null }
+        assert value_at(v, "questions") == want_questions
+        let want_answers = bp.json.parse(r#"{"Which?": "A"}"#) ?? { assert false; .Null }
+        assert value_at(v, "answers") == want_answers
+    }
+}
+
+test "an opencode agent's chat is its session and says so" {
+    provide { web.Testing } {
+        let snap = web.object(r#"{"repos": [{
+            "name": "proj", "root": "/src/proj",
+            "coordinators": [{"id": "c1", "chat": {"session": "ses_c", "since": null, "opencode": true}}],
+            "tasks": [{"task": {"id": "BP-1", "worktree": "/wt/BP-1", "chat": "ses_w", "agent": "opencode"}}]
+        }]}"#)
+        for id in ["c1", "BP-1"] {
+            let w = locate(snap, target_of("proj", id, .None)) ?? { assert false; return }
+            assert w.kind == bp.task.AgentKind.OpenCode
+            let ans = answer(w, .Not(.Nothing), .None)
+            let agent = bp.json.obj(ans, "agent")
+            assert bp.json.flag(agent, "opencode")
+            assert bp.json.at(agent, "agy") is .None
+        }
+    }
+}
