@@ -1,0 +1,104 @@
+/// test_helpers.py's picker cases.
+namespace cmd.pick
+
+priv fn picker(lines: [str], colors: [str]) -> Picker { Picker.new(lines.to_vec(), colors.to_vec()) }
+
+priv fn same(got: [u64], want: [u64]) -> bool { got == want }
+
+test "the picker shows marks in colour" {
+    let p = picker(["● BP-1  Fix login", "◌ BP-2  Cover logout"], ["1;33", "2"])
+    let out = p.screen(80, 5)
+    assert out[2] == "\x1b[7m> \x1b[1;33m●\x1b[22;39m BP-1  Fix login\x1b[0m" // still reversed after
+    assert out[3] == "  \x1b[2m◌\x1b[22;39m BP-2  Cover logout"
+    // what's searched has no colour
+    assert p.lines[0] == "● BP-1  Fix login" && p.lines[1] == "◌ BP-2  Cover logout"
+}
+
+test "a task from the backlog has its arrow dim" {
+    let p = picker(["◌↻BP-3  From the backlog"], ["2"])
+    let out = p.screen(80, 4)
+    assert out[2] == "\x1b[7m> \x1b[2m◌\x1b[22;39m\x1b[2m↻\x1b[22mBP-3  From the backlog\x1b[0m"
+}
+
+test "fuzzy matches each word in order, ignoring case" {
+    assert fuzzy_score("lgn", "Fix the LOGIN redirect") is .Some(_)
+    assert fuzzy_score("ngl", "Fix the login redirect") is .None // out of order
+    assert fuzzy_score("redirect fix", "Fix the login redirect") is .Some(_) // words in any order
+    assert fuzzy_score("fix logout", "Fix the login redirect") is .None // every word must match
+    assert fuzzy_score("digest", "Migrate sessions table") is .None // each word in one word
+    assert fuzzy_score("rl", "Rate-limit the endpoint") is .Some(_)
+    assert fuzzy_score("", "anything") == .Some(0)
+}
+
+test "fuzzy ranks letters together and word starts first" {
+    assert same(pick_filter("log", ["lxoxg", "a login"]), [1, 0]) // together
+    assert same(pick_filter("log", ["l o g", "a login"]), [1]) // not across words
+    assert same(pick_filter("re", ["more", "redirect"]), [1, 0]) // the start of a word
+    assert same(pick_filter("42", ["BP-142", "BP-42"]), [1, 0])
+    assert same(pick_filter("bp", ["BP-1", "BP-2"]), [0, 1]) // ties keep their order
+    assert pick_filter("x", ["a", "b"]).is_empty()
+}
+
+test "picker keys" {
+    let p = picker(["BP-1  working  Fix login", "BP-2  queued  Cover logout", "BP-3  ready  Docs"], [])
+    assert same(p.shown, [0, 1, 2])
+    for k in ["l", "o"] { let _ = p.key(k) }
+    assert p.query() == "lo" && same(p.shown, [0, 1]) && p.sel == 0
+    let _ = p.key("\x1b[B")
+    let _ = p.key("\x1b[B") // can't go past the last
+    assert p.sel == 1
+    assert p.key("\r") == .Some(.Choose)
+    assert p.chosen() == .Some(1)
+    let _ = p.key("\x7f")
+    assert p.query() == "l" && p.sel == 0 // a new search starts at the top
+    let _ = p.key("\x10") // ctrl+p: can't go above the first
+    assert p.sel == 0
+    for k in [" ", "z", "z"] { let _ = p.key(k) }
+    assert p.shown.is_empty()
+    assert p.key("\r") is .None // nothing to choose
+    let _ = p.key("\x17") // ctrl+w: the last word
+    assert p.query() == "l "
+    let _ = p.key("\x15") // ctrl+u: all of it
+    assert p.query() == "" && same(p.shown, [0, 1, 2])
+    assert p.key("\x04") == .Some(.Cancel) // ctrl+d with nothing typed
+    assert p.key("\x1b") == .Some(.Cancel)
+    assert p.key("\x03") == .Some(.Cancel)
+    let _ = p.key("\x1b[C") // another escape sequence does nothing
+    assert p.query() == ""
+}
+
+test "the picker's screen keeps the selected task in view" {
+    let lines: Vec<str> = []
+    for n in 1..11 { lines.push("BP-$n  queued  Task number $n") }
+    let p = picker(lines, [])
+    for _ in 0..6 { let _ = p.key("\x0e") } // ctrl+n
+    let out = p.screen(13, 5) // the query, a hint and three tasks
+    assert out[0] == "jump to> "
+    assert out[1].contains("10/10")
+    assert out.len() == 5
+    assert out[2] == "  BP-5  queu…" && out[3] == "  BP-6  queu…" && out[4] == "\x1b[7m> BP-7  queu…\x1b[0m"
+    let none = picker([], [])
+    assert none.screen(80, 5)[1].contains("no open tasks in any repository")
+}
+
+test "the picker says a failure in the normal weight, after the count" {
+    let p = picker(["◌ BP-1  Fix login", "◌ BP-2  Cover logout"], [])
+    assert p.screen(42, 5)[1] == "\x1b[2m2/2  ⏎ go · esc close · ↑↓ move\x1b[0m"
+    p.msg = "no board: run `bullpen up`"
+    assert p.screen(42, 5)[1] == "\x1b[2m2/2\x1b[0m  no board: run `bullpen up`"
+    assert p.screen(20, 5)[1] == "\x1b[2m2/2\x1b[0m  no board: run …" // cut to the width
+}
+
+test "the picker edits its query at the cursor" {
+    let p = picker(["BP-1  working  Fix login", "BP-2  queued  Cover logout"], [])
+    for k in ["l", "g", "n"] { let _ = p.key(k) }
+    let _ = p.key("\x1b[D")
+    let _ = p.key("\x1b[B") // down moves the selection, not the cursor
+    assert p.sel == (if p.shown.len() > 1 { 1u64 } else { 0u64 })
+    let _ = p.key("o")
+    assert p.query() == "lgon" && p.sel == 0 // a new search starts at the top
+    assert p.typed(42) == ("lgon", 13) // the cursor before n
+    let _ = p.key("\x1b[D")
+    assert p.sel == 0 // moving the cursor isn't a new search
+    assert p.screen(42, 5)[0] == "jump to> lgon"
+}

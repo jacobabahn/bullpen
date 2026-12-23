@@ -164,6 +164,14 @@ pub fn extend(mut o: Vec<Field>, move more: Vec<Field>) {
     for f in move more { set(mut o, f.key, f.value.clone()) }
 }
 
+/// `Option::as_ref` of an object: what takes an `Option<&Obj>` is given `bp.json.lent(o)`.
+pub fn lent(o: Option<Vec<Field>>) -> Option<[Field]> from { o } {
+    match o {
+        .Some(fields) => .Some(fields),
+        .None => .None,
+    }
+}
+
 /// The object v is; None when it isn't one (`v.as_object()`).
 pub fn as_obj(v: Value) -> Option<[Field]> from { v } {
     match v {
