@@ -1,0 +1,456 @@
+namespace bp.chat.opencode
+
+priv const MAIN: str = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+priv const LIMITED: str = "ses_bp387pickedid000000000001"
+
+priv fn json(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+/// v, an object, with key's value changed.
+priv fn with(v: bp.json.Value, key: str, move value: bp.json.Value) -> bp.json.Value {
+    let o: Vec<bp.json.Field> = (bp.json.as_obj(v) ?? []).to_vec()
+    bp.json.set(mut o, key, value)
+    .Dict(o)
+}
+
+/// The value at key.
+priv fn at(v: bp.json.Value, key: str) -> bp.json.Value { bp.json.cloned(bp.json.as_obj(v) ?? [], key) }
+
+/// A message still being written: its time without `completed`.
+priv fn going(m: bp.json.Value) -> bp.json.Value {
+    let time: Vec<bp.json.Field> = (bp.json.as_obj(at(m, "time")) ?? []).to_vec()
+    let _ = bp.json.remove(mut time, "completed")
+    with(m, "time", .Dict(time))
+}
+
+/// A message's parts.
+priv fn content(m: bp.json.Value) -> Vec<bp.json.Value> {
+    match at(m, "content") {
+        .List(l) => l,
+        _ => [],
+    }
+}
+
+/// The kinds of the chat's items, in order.
+priv fn kinds(t: bp.chat.Transcript) -> str needs { bp.Sys } {
+    let out: str = ""
+    for i in t.chat.items() {
+        if !out.is_empty() { out.push(" ") }
+        out.push(bp.json.str_at(i.json(), "kind"))
+    }
+    out
+}
+
+priv fn read_all(db: str, session: str) -> bp.chat.Transcript needs { bp.Sys } fails { std.sys.IoError } {
+    let t = bp.chat.Transcript.new(session_path(db, session), .Recorded)
+    let _ = t.read()?
+    t
+}
+
+/// The calls of the n-th item.
+priv fn calls(t: bp.chat.Transcript, n: u64) -> Vec<bp.chat.items.ToolCall> {
+    let items = t.chat.items()
+    if n < items.len() && items[n].kind is .Tools { calls, .. } { calls.clone() } else { [] }
+}
+
+priv fn count(words: str, word: str) -> u64 {
+    let n: u64 = 0
+    for w in words.split(" ") { if w == word { n += 1 } }
+    n
+}
+
+test "a session reads into the chat its screens showed" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load(db, MAIN)?
+        let t = read_all(db, MAIN)?
+        assert kinds(t) == "you tools said you question said you tools said you tools interrupted you tools you said you tools interrupted you question said you tools said said said news said you said"
+        let first = calls(t, 1)
+        assert first[0].name == "Bash" && first[0].state is .Done
+        assert first[0].command == "touch made-by-oc.txt && sleep 8 && echo finished"
+        assert first[0].out == .Some("finished")
+        let declined = calls(t, 10)
+        assert declined[0].what == ".env" && declined[0].state is .Failed
+        assert declined[0].error == .Some("The user declined this tool call")
+        let agents = calls(t, 23)
+        assert agents.len() == 2 && agents[0].what == "Run sleep 15" && agents[1].what == "Run sleep 30"
+        let items = t.chat.items()
+        assert items[14].kind is .You { text } && text == "Also, at the end, say the word BANANA."
+        assert items[15].kind is .Said { text } && text == "finished\n\nBANANA"
+        assert items[27].kind is .News { task, .. } && task == .Some("BP-9")
+        assert t.chat.turns_ended() == 12
+    }
+}
+
+test "a question is a card with its options, and once answered its answers" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load(db, MAIN)?
+        let t = read_all(db, MAIN)?
+        let cards: Vec<bp.json.Value> = []
+        for i in t.chat.items() { if i.kind is .Question { .. } { cards.push(i.json()) } }
+        assert cards.len() == 2
+        let one = at(cards[0], "questions")
+        let q = (bp.json.as_list(one) ?? [])[0]
+        assert bp.json.str_at(q, "question") == "Which color do you prefer?"
+        assert bp.json.str_at(q, "header") == "Preferred color"
+        assert at(q, "multiSelect") == .Bool(false)
+        assert (bp.json.as_list(at(q, "options")) ?? [])[1] == json("{\"label\": \"Blue\", \"description\": \"Cool, calm color\"}")
+        assert at(cards[0], "answers") == json("{\"Which color do you prefer?\": \"Blue\"}")
+        assert at((bp.json.as_list(at(cards[1], "questions")) ?? [])[0], "multiSelect") == .Bool(true)
+        assert at(cards[1], "answers") == json("{\"Which fruits do you like?\": \"Apple, Cherry\"}")
+    }
+}
+
+test "a question not answered yet is a card waiting" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 5)?)
+        let parts = content(all[5])
+        let state: Vec<bp.json.Field> = [
+            bp.json.of("status", .Str("running")), bp.json.of("input", at(at(parts[1], "state"), "input")),
+        ]
+        parts[1] = with(parts[1], "state", .Dict(state))
+        bp.chat.opencode_db.message(db, MAIN, 60, with(going(all[5]), "content", .List(parts)))?
+        let t = read_all(db, MAIN)?
+        {
+            let items = t.chat.items()
+            assert items[items.len() - 1].kind is .Question { answers: .None, error: .None, .. }
+        }
+        bp.chat.opencode_db.message(db, MAIN, 60, all[5])?
+        let changed = t.read()?
+        assert changed.len() == 1
+        assert changed[0].kind is .Question { answers: .Some(_), .. }
+    }
+}
+
+test "a running call is read again until it ends, and words wait until they are whole" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 1)?)
+        let step = with(going(all[1]), "content", .List([]))
+        let id = bp.json.str_at(step, "id").to_owned()
+        let parts = content(all[1])
+        bp.chat.opencode_db.message(db, MAIN, 20, step)?
+        bp.chat.opencode_db.part(db, MAIN, id, 0, parts[0], 0)?
+        let t = read_all(db, MAIN)?
+        assert kinds(t) == "you"
+        let pending = with(parts[1], "state", json("{\"status\": \"pending\", \"input\": {}}"))
+        bp.chat.opencode_db.part(db, MAIN, id, 1, pending, 0)?
+        let _ = t.read()?
+        assert calls(t, 1)[0].state is .Running && calls(t, 1)[0].doing == "Running Bash"
+        let state: Vec<bp.json.Field> = [
+            bp.json.of("status", .Str("running")), bp.json.of("input", at(at(parts[1], "state"), "input")),
+        ]
+        bp.chat.opencode_db.part(db, MAIN, id, 1, with(parts[1], "state", .Dict(state)), 0)?
+        assert t.read()?.len() == 1 // its input came whole
+        assert calls(t, 1)[0].doing == "Running touch made-by-oc.txt && sleep 8 && echo finished"
+        assert t.read()?.is_empty()
+        bp.chat.opencode_db.part(db, MAIN, id, 1, parts[1], 0)?
+        assert t.read()?.len() == 1
+        assert calls(t, 1)[0].state is .Done
+        let answer = with(going(all[2]), "content", .List([]))
+        bp.chat.opencode_db.message(db, MAIN, 30, answer)?
+        bp.chat.opencode_db.part(db, MAIN, bp.json.str_at(answer, "id"), 0, content(all[2])[0], 0)?
+        let _ = t.read()?
+        assert kinds(t) == "you tools" // a text still being written waits
+        bp.chat.opencode_db.message(db, MAIN, 30, all[2])?
+        let _ = t.read()?
+        assert kinds(t) == "you tools said"
+        let _ = t.read()?
+        assert kinds(t) == "you tools said"
+    }
+}
+
+test "a turn refused for a limit says its error" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load(db, "limit-free-tier")?
+        let t = read_all(db, LIMITED)?
+        assert kinds(t) == "you error"
+        assert t.chat.items()[1].kind is .Error { text } && text.starts_with("Free usage limit reached.")
+        assert t.chat.turns_ended() == 1
+    }
+}
+
+priv const SHELL: str = "<background-result kind=\"shell\" id=\"sh_1\" state=\"completed\" command=\"bullpen news --wait\">\nbullpen · news: BP-7 is ready for review.\n  It <passed> its checks.\n\n</background-result>"
+
+/// {"id": "m<seq>", "type": kind, "time": {"created": seq}, "text": text}.
+priv fn a_message(seq: i64, kind: str, text: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("id", .Str("m$seq")),
+        bp.json.of("type", bp.json.text(kind)),
+        bp.json.of("time", .Dict([bp.json.of("created", .Int(seq))])),
+        bp.json.of("text", bp.json.text(text)),
+    ])
+}
+
+/// The database with one session, ses_c, and these messages.
+priv fn a_session(db: str, move messages: Vec<bp.json.Value>) needs { bp.Sys } fails { bp.Fail } {
+    let info = json("{\"id\": \"ses_c\", \"location\": {\"directory\": \"/r\"}, \"time\": {\"created\": 1, \"updated\": 1}}")
+    let steps: Vec<bp.json.Value> = [bp.chat.opencode_db.a_session(info)]
+    let seq: i64 = 0
+    for m in messages {
+        seq += 1
+        steps.push(bp.chat.opencode_db.a_message("ses_c", seq, m))
+    }
+    bp.chat.opencode_db.write(db, steps)?
+}
+
+test "news a background command printed is news, and other results say nothing" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let opening = "You are the bullpen coordinator for /r.\nNews follows.${bp.chat.agy.GUIDE_FOLLOWS}\n\n# The guide"
+        let from_shell = json("{\"source\": \"shell\", \"shellID\": \"sh_1\", \"state\": \"completed\", \"exit\": 0}")
+        a_session(db, [
+            a_message(1, "user", opening),
+            with(a_message(2, "synthetic", SHELL), "metadata", from_shell),
+            with(
+                a_message(3, "synthetic", "<background-result kind=\"shell\">\nok\n</background-result>"),
+                "metadata",
+                json("{\"source\": \"shell\"}"),
+            ),
+        ])?
+        let t = read_all(db, "ses_c")?
+        assert kinds(t) == "brief news"
+        let items = t.chat.items()
+        assert items[0].kind == .Brief { text: "You are the bullpen coordinator for /r.\nNews follows.", file: .None }
+        assert items[1].kind == .News {
+            text: "news: BP-7 is ready for review.\n  It <passed> its checks.", task: .Some("BP-7"),
+        }
+    }
+}
+
+test "a session is found by its recorded id alone" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        assert (try find(db, MAIN)) is .Err(.Nothing)
+        let _ = bp.chat.opencode_db.load(db, MAIN)?
+        let (path, source) = find(db, MAIN)?
+        assert path == "$db/$MAIN" && source is .Recorded
+        for id in ["ses_da3587b82ffeUnknownSession", "", "../etc"] { assert (try find(db, id)) is .Err(.Nothing) }
+        assert session_of("$db/$MAIN") == .Some(("$db", "$MAIN"))
+        assert session_of("/p/-w/1b5e8c2a.jsonl") is .None
+        assert session_of("/p/.db/ses_1") is .None && session_of("ses_1") is .None
+        // a file that is no database holds nothing
+        std.sys.write_text("${env.dir}/bad.db", "not SQLite")?
+        assert (try find("${env.dir}/bad.db", MAIN)) is .Err(.Nothing)
+        assert (try read_lines("${env.dir}/bad.db/$MAIN", 0)) is .Err(_)
+    }
+}
+
+test "a turn began at its first message after the last idle" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 4)?)
+        let path = "$db/$MAIN"
+        assert turn_began(path) is .None
+        bp.chat.opencode_db.message(db, MAIN, 50, all[4])?
+        bp.chat.opencode_db.message(db, MAIN, 60, all[5])?
+        assert turn_began(path) == .Some("2026-12-09T21:14:00.126Z")
+        // with no idle at all, its first message
+        let other = "${env.dir}/other.db"
+        a_session(other, [a_message(7, "user", "hello")])?
+        assert turn_began("$other/ses_c") == .Some("1970-01-01T00:00:00.007Z")
+        let export = bp.chat.opencode_db.export(MAIN)?
+        let updated = bp.json.as_i64(at(at(at(export, "info"), "time"), "updated")) ?? 0
+        assert written(path) is .Some(w) && w.ns == updated * 1_000_000
+        assert written("$db/ses_none") is .None
+    }
+}
+
+test "stamps are chrono's" {
+    for (ms, want) in [
+        (1796850840126i64, "2026-12-09T21:14:00.126Z"), (0, "1970-01-01T00:00:00.000Z"), (-1, "1969-12-31T23:59:59.999Z"),
+        (951782400000, "2000-02-29T00:00:00.000Z"), (253402300800000, "+10000-01-01T00:00:00.000Z"),
+        (-62167219200001, "-0001-12-31T23:59:59.999Z"), (9223372036854775807, ""), (-9223372036854775807, ""),
+    ] {
+        assert stamp(ms) == want
+    }
+}
+
+test "a step's calls after a running one are read, and its words once" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 28)?)
+        let step = with(going(all[28]), "content", .List([]))
+        let id = bp.json.str_at(step, "id").to_owned()
+        let parts = content(all[28])
+        let running = with(parts[1], "state", with(at(parts[1], "state"), "status", .Str("running")))
+        bp.chat.opencode_db.message(db, MAIN, 290, step)?
+        bp.chat.opencode_db.part(db, MAIN, id, 0, parts[0], 0)?
+        bp.chat.opencode_db.part(db, MAIN, id, 1, running, 0)?
+        bp.chat.opencode_db.part(db, MAIN, id, 2, parts[2], 0)?
+        bp.chat.opencode_db.part(db, MAIN, id, 3, json("{\"type\": \"text\", \"text\": \"Both started.\"}"), 0)?
+        bp.chat.opencode_db.part(db, MAIN, id, 4, parts[0], 0)?
+        let t = read_all(db, MAIN)?
+        let last = t.chat.items().len() - 2
+        let now = calls(t, last)
+        assert now.len() == 2 && now[0].state is .Running && now[1].state is .Done
+        let said = count(kinds(t), "said")
+        assert kinds(t).ends_with(" said")
+        assert t.read()?.is_empty() // read again, nothing changed
+        bp.chat.opencode_db.part(db, MAIN, id, 1, parts[1], 0)?
+        assert t.read()?.len() == 1
+        let now = calls(t, t.chat.items().len() - 2)
+        assert now.len() == 2 && now[0].state is .Done && now[1].state is .Done
+        assert count(kinds(t), "said") == said
+    }
+}
+
+test "each line read says where the next read would start, and an idle's is the next message" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load_upto(db, MAIN, 4)?
+        let path = session_path(db, MAIN)
+        let (lines, end) = read_lines(path, 0)?
+        let (rows, to) = read_from(path, 0)?
+        assert rows.len() == lines.len() && to == end
+        for i in 0..rows.len() {
+            assert rows[i] == lines[i].0
+            assert i == 0 || lines[i - 1].1 <= lines[i].1
+        }
+        let last: view (str, u64) = lines[lines.len() - 1]
+        assert last.0.contains("\"row\":\"idle\"")
+        assert last.1 == 41u64 << 32 && end == 41u64 << 32 // past seq 40, the idle
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 6)?)
+        bp.chat.opencode_db.message(db, MAIN, 60, going(all[5]))?
+        let (lines, end) = read_lines(path, 41u64 << 32)?
+        assert !lines.is_empty()
+        for (_, at) in lines { assert at >= 41u64 << 32 && at <= end }
+        assert end >> 32 == 60 // within the step still going
+    }
+}
+
+test "the plugin's go-on for a coordinator with no wait isn't in its chat" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        a_session(db, [
+            a_message(1, "user", "bullpen · news: BP-1 is ready for review."),
+            a_message(2, "user", "${bp.marks.NO_WAIT} Run `bullpen news --wait` with your shell tool's `background` set."),
+            a_message(3, "user", "Coordinator: and BP-2?"),
+        ])?
+        assert kinds(read_all(db, "ses_c")?) == "news coordinator"
+    }
+}
+
+test "a message steered in is typed once its step takes it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let all = bp.chat.opencode_db.messages(bp.chat.opencode_db.load_upto(db, MAIN, 17)?)
+        let path = "$db/$MAIN"
+        let steer = "Also, at the end,  say the word BANANA.\n"
+        assert !typed_since(path, steer, .None)
+        assert typed_since(
+            path, "Use the shell tool to run: sleep 25 && echo slept. Then reply with the word finished.", .None,
+        )
+        bp.chat.opencode_db.message(db, MAIN, 180, all[17])?
+        assert typed_since(path, steer, .None)
+        assert typed_since(path, steer, .Some(1796850947307))
+        assert !typed_since(path, steer, .Some(1796850947308))
+        assert !typed_since(path, "say the word BANANA", .None)
+        bp.chat.opencode_db.message(db, MAIN, 190, all[18])?
+        bp.chat.opencode_db.message(db, MAIN, 200, all[19])?
+        assert !typed_since(path, steer, .None) // its turn has ended since
+        assert !typed_since("$db/ses_da3587b82ffeUnknownSession", steer, .Some(0))
+    }
+}
+
+test "a turn that failed last is read with its error, time and model" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        let _ = bp.chat.opencode_db.load(db, "limit-free-tier")?
+        let path = "$db/$LIMITED"
+        let .Some(f) = failed(path) else { assert false; return }
+        assert f.at == 1796851112002
+        assert f.model == .Some("opencode/deepseek-v4.1-flash-free")
+        assert bp.json.str_at(f.error, "type") == "provider.free-limit"
+        assert at(f.error, "retryAfterMs") == .Int(9689000)
+        let again = json("{\"id\": \"m9\", \"type\": \"user\", \"time\": {\"created\": 1796851200000}, \"text\": \"go on\"}")
+        bp.chat.opencode_db.message(db, LIMITED, 100, again)?
+        assert failed(path) is .None // a message after it: it was continued
+        let _ = bp.chat.opencode_db.load(db, MAIN)?
+        assert failed("$db/$MAIN") is .None
+    }
+}
+
+/// OpenCode's server, writing on while it is read: a message every few milliseconds, each with a part
+/// in the same transaction, the log checkpointed now and then, and one transaction left open.
+priv const LIVE: str = r#"
+import sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1], isolation_level=None)
+c.execute("PRAGMA wal_autocheckpoint=20")
+for n in range(100, 500):
+    c.execute("BEGIN IMMEDIATE")
+    c.execute("INSERT INTO session_message VALUES (?,?,?,?,?,?,?)", (f"live{n}", "ses_c", "assistant", n, n, n,
+        '{"time":{"created":%d,"completed":%d},"content":[]}' % (n, n)))
+    if n % 40 == 0: time.sleep(0.02)
+    c.execute("INSERT INTO session_part VALUES (?,?,?,?,?,?,?,?)", (f"live{n}", "ses_c", 0, "text", None, n, n,
+        '{"type":"text","text":"%s"}' % ("word " * (n % 50) + str(n))))
+    c.execute("COMMIT")
+    time.sleep(0.002)
+c.execute("BEGIN IMMEDIATE")
+c.execute("INSERT INTO session_message VALUES ('never', 'ses_c', 'user', 900, 1, 1, '{}')")
+print("written", flush=True)
+sys.stdin.read()
+"#
+
+test "a database is read while another program writes to it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode.db"
+        a_session(db, [a_message(1, "user", "hello")])?
+        let cmd = std.sys.command("python3")
+        cmd.args = ["-c", "$LIVE", "$db"]
+        let child = std.sys.spawn_io(cmd, std.sys.SpawnOptions.piped())?
+        defer std.sys.IoChild.abort(move child)
+        let path = "$db/ses_c"
+        let offset: u64 = 0
+        let seen: u64 = 0
+        let reads: u64 = 0
+        let until = std.sys.Clock.now() + 30_000_000_000
+        // every read is whole: each message with its part, none twice, none left out, never an error
+        while offset >> 32 < 500 && std.sys.Clock.now() < until {
+            let (lines, end) = read_lines(path, offset)?
+            assert end >= offset
+            for (line, _) in lines {
+                if line.contains("\"row\":\"user\"") { continue }
+                assert line.contains(" ${100 + seen}\"") || line.contains("\"text\":\"${100 + seen}\"")
+                seen += 1
+            }
+            offset = end
+            reads += 1
+        }
+        assert seen == 400 && reads > 20
+        // a transaction not committed isn't seen
+        std.time.sleep(std.time.millis(50))
+        assert read_lines(path, offset)?.0.is_empty()
+        assert (std.sys.Fs.stat("$db-wal")?).len > 0
+    }
+}
