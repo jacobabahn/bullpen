@@ -211,4 +211,87 @@ priv fn is_digits(s: str) -> bool {
 /// A tour as the page reads it: each note as HTML (`html`, from markdown.blood) in place of
 /// its Markdown, each check as HTML too (`check_html`, beside its text, which an Ask
 /// quotes), a step's patch as hunks (`change`, diff.blood), and not the tour file's path.
-pub fn tour(v: bp.json.Value) -> bp.json.Value { bp.todo("act_routes.tour") }
+pub fn tour(v: bp.json.Value) -> bp.json.Value {
+    let copy = v.clone()
+    let root: Vec<bp.json.Field> = match move copy {
+        .Dict(o) => o,
+        _ => return v.clone(),
+    }
+    let pi = bp.json.index(root, "path")
+    if pi < root.len() {
+        match (try root.swap_remove(pi)) {
+            .Ok(_) => (),
+            .Err(_) => (),
+        }
+    }
+    let di = bp.json.index(root, "diff")
+    if di < root.len() {
+        match (try root.swap_remove(di)) {
+            .Ok(f) => {
+                let text = match move f.value {
+                    .Str(t) => t,
+                    _ => "",
+                }
+                let change = web.diff.parse(text)
+                bp.json.set(mut root, "change", change)
+            },
+            .Err(_) => (),
+        }
+    }
+    if bp.json.has(root, "note") {
+        let ni = bp.json.index(root, "note")
+        match (try root.swap_remove(ni)) {
+            .Ok(f) => {
+                let shown = match move f.value {
+                    .Str(t) => web.markdown.html(t),
+                    _ => web.markdown.html(""),
+                }
+                bp.json.set(mut root, "html", .Str(shown))
+            },
+            .Err(_) => (),
+        }
+    }
+    let ci = bp.json.index(root, "check")
+    if ci < root.len() {
+        let shown = match root[ci].value {
+            .Str(t) => web.markdown.html(t),
+            _ => web.markdown.html(""),
+        }
+        bp.json.set(mut root, "check_html", .Str(shown))
+    }
+    let si = bp.json.index(root, "steps")
+    if si < root.len() && root[si].value is .List(_) {
+        let old = std.mem.replace(mut root[si].value, .Null)
+        let steps: Vec<bp.json.Value> = match move old { .List(items) => items, _ => [] }
+        for i in 0..steps.len() {
+            if steps[i] is .Dict(_) {
+                let st_old = std.mem.replace(mut steps[i], .Null)
+                let st: Vec<bp.json.Field> = match move st_old { .Dict(o) => o, _ => [] }
+                if bp.json.has(st, "note") {
+                    let ni = bp.json.index(st, "note")
+                    match (try st.swap_remove(ni)) {
+                        .Ok(f) => {
+                            let shown = match move f.value {
+                                .Str(t) => web.markdown.html(t),
+                                _ => web.markdown.html(""),
+                            }
+                            bp.json.set(mut st, "html", .Str(shown))
+                        },
+                        .Err(_) => (),
+                    }
+                }
+                let ci = bp.json.index(st, "check")
+                if ci < st.len() {
+                    let shown = match st[ci].value {
+                        .Str(t) => web.markdown.html(t),
+                        _ => web.markdown.html(""),
+                    }
+                    bp.json.set(mut st, "check_html", .Str(shown))
+                }
+                steps[i] = .Dict(st)
+            }
+        }
+        root[si].value = .List(steps)
+    }
+    .Dict(root)
+}

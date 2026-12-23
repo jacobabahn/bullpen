@@ -1,0 +1,74 @@
+/// Tests of reading a tour as the page does.
+namespace web.act_routes
+
+priv fn jv(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+priv fn at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn nth(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match bp.json.as_list(v) {
+        .Some(xs) => xs[i].clone(),
+        .None => .Null,
+    }
+}
+
+priv fn keys(v: bp.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    match v {
+        .Dict(o) => {
+            for f in o {
+                let k = f.key
+                out.push("$k")
+            }
+        },
+        _ => (),
+    }
+    out
+}
+
+priv fn same_keys(got: Vec<str>, want: [str]) -> bool {
+    if got.len() != want.len() {
+        return false
+    }
+    for i in 0..want.len() {
+        if got[i] != want[i] {
+            return false
+        }
+    }
+    true
+}
+
+test "a tours notes come as html and a steps patch as hunks" {
+    let shown = tour(jv(r#"{"id": "BP-1", "state": "current", "path": "/state/tours/BP-1.json",
+                        "steps": [{"n": 1, "title": "The parser", "note": "Reads **one** line <b>",
+                                   "check": "Is `x` kept?", "hunks": []},
+                                  {"n": 2, "title": "Old", "note": "", "hunks": []}]}"#))
+    assert bp.json.in_(shown, "path") is .None
+    let steps = at(shown, "steps")
+    let step0 = nth(steps, 0)
+    assert at(step0, "html") == bp.json.text("<p>Reads <strong>one</strong> line &lt;b&gt;</p>")
+    assert bp.json.in_(step0, "note") is .None
+    assert at(step0, "check_html") == bp.json.text("<p>Is <code>x</code> kept?</p>")
+    assert at(step0, "check") == bp.json.text("Is `x` kept?") // for an Ask
+    let step1 = nth(steps, 1)
+    assert bp.json.in_(step1, "check_html") is .None // a tour that's older than checks
+
+    let step = tour(jv(r#"{"n": 1, "of": 2, "title": "The parser", "note": "Look.",
+                       "diff": "diff --git a/x b/x\n@@ -1 +1 @@\n-a\n+b\n"}"#))
+    let files = at(at(step, "change"), "files")
+    let file = nth(files, 0)
+    let hunks = at(file, "hunks")
+    let hunk = nth(hunks, 0)
+    assert at(hunk, "lines") == bp.json.Value.List([bp.json.text("-a"), bp.json.text("+b")])
+    assert bp.json.in_(step, "diff") is .None
+
+    assert same_keys(keys(shown), ["id", "state", "steps"])
+    assert same_keys(keys(step0), ["n", "title", "hunks", "check", "html", "check_html"])
+    assert same_keys(keys(step1), ["n", "title", "hunks", "html"])
+    assert same_keys(keys(step), ["n", "of", "title", "change", "html"])
+}
