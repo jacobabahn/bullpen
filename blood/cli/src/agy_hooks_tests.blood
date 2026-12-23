@@ -1,0 +1,10 @@
+/// Tests of agy_hooks.blood.
+namespace cmd.agy_hooks
+
+test "each agent's file, and what a task keeps of its hook" {
+    assert Hooks.Agy.file() == ".agents/hooks.json"
+    assert Hooks.OpenCode.file() == ".opencode/plugins/bullpen.js"
+    assert Hooks.Agy.stop_hook() == "agy"
+    assert Hooks.OpenCode.stop_hook() == "opencode"
+    assert Hooks.Agy.path("/r") == "/r/.agents/hooks.json"
+}

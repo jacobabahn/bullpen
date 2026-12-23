@@ -163,6 +163,18 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "note" => .Some(cmd.triage.cmd_note(argv)?),
         "diff" => .Some(cmd.diff.cmd_diff(argv)?),
         "_worker_stop" => .Some(cmd.stop_hook.turn.cmd_worker_stop(argv)?),
+        "chief" => .Some(cmd.chief.cmd_chief(argv)?),
+        "news" => .Some(cmd.news.read.cmd_news(argv)?),
+        "handoff" => .Some(cmd.handoff.cmd_handoff(argv)?),
+        "_handoff" => .Some(cmd.handoff.cmd_handoff_bg(argv)?),
+        "_coordinator_blocked" => .Some(cmd.news.chief.cmd_coordinator_blocked(argv)?),
+        "_flush" => .Some(cmd.notifications.cmd_flush(argv)?),
+        "_wake_check" => .Some(cmd.news.wake.cmd_wake_check(argv)?),
+        "_agy_stop" => .Some(cmd.news.agy.cmd_stop(argv)?),
+        "_agy_started" => .Some(cmd.agy_resume.cmd_started(argv)?),
+        "_opencode_stop" => .Some(cmd.news.opencode.cmd_stop(argv)?),
+        "_chief_agy_stop" => .Some(cmd.chief.agy.cmd_stop(argv)?),
+        "_chief_tool" => .Some(cmd.chief.agy.cmd_tool(argv)?),
         _ => .None,
     }
 }
