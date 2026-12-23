@@ -291,9 +291,15 @@ priv fn two(req: http.Request, a: str, b: str) -> (str, str) fails { No } { (par
 
 /// The part of the path at i, decoded; a 400 when it isn't text.
 priv fn part(req: http.Request, i: u64, name: str) -> str fails { No } {
-    req.param(i) ?? {
+    text_of(req.param(i) ?? "") ?? {
         fail No { answer: said(400, "Invalid URL: Invalid UTF-8 in `$name`") }
     }
+}
+
+/// A part of a path, decoded; None when its bytes aren't text.
+priv fn text_of(raw: str) -> Option<str> {
+    let bytes: Option<Vec<u8>> = try std.enc.percent_decode_bytes(raw)
+    (try std.bytes.to_str(bytes ?? { return .None })).ok()
 }
 
 /// The query's keys and values, decoded (`+` is a space; bytes that aren't text are replaced).
@@ -397,6 +403,11 @@ test "a query's pairs, as a form has them" {
     assert value(q, "d") == .Some("\u{fffd}")
     assert value(q, "e") == .Some("%zz")
     assert value(q, "f") is .None
+}
+
+test "a part of a path is decoded" {
+    assert text_of("a%2Fb%20c+d") == .Some("a/b c+d")
+    assert text_of("%ff") is .None
 }
 
 test "what a path allows" {
