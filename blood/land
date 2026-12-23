@@ -7,6 +7,13 @@ main=$(git -C "$here" worktree list --porcelain | awk '/^worktree /{w=$2} /^bran
 exec 9>"$common/blood-land.lock"
 flock 9
 git -C "$here" rebase -q blood || { echo "blood/land: fix the conflicts, git rebase --continue, and land again" >&2; exit 1; }
+# A squash onto a stale base puts others' files back as they were: refuse a file whose new content is one it had before.
+if [ -z "${LAND_UNDO:-}" ]; then
+  undone=$(git -C "$here" diff --raw --no-abbrev --no-renames refs/heads/blood HEAD | while read -r _ _ _ new _ file; do
+    git -C "$here" log -20 --raw --no-abbrev --no-renames --format= refs/heads/blood -- ":/$file" | awk -v new="$new" -v f="$file" '$3 == new {print "  " f; exit}'
+  done)
+  [ -z "$undone" ] || { printf 'blood/land: this puts files back to an older version:\n%s\nSee "To squash" in PORTING.md; if you mean it, LAND_UNDO=1 blood/land\n' "$undone" >&2; exit 1; }
+fi
 (cd "$here/blood" && "${BLOOD:-$HOME/.blood/bin/blood}" check) || { echo "blood/land: it doesn't check on top of blood; nothing landed" >&2; exit 1; }
 git -C "$main" merge -q --ff-only "$(git -C "$here" rev-parse HEAD)"
 git -C "$main" log --oneline -1

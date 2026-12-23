@@ -886,16 +886,11 @@ pub fn write_obj(path: str, o: [Field]) needs { bp.Sys } fails { std.sys.IoError
 
 priv fn write_text(path: str, move text: str) needs { bp.Sys } fails { std.sys.IoError } {
     let dir = std.path.parent(path) ?? "."
-    let pid = std.sys.Process.pid()
-    let tmp = "$dir/.tmp-$pid-${std.sys.Clock.wall().ns}-${std.sys.Clock.now()}"
+    std.sys.Fs.make_dir_all(dir)?
+    // a name no other writer uses at the same time: the process, the clock and a count
+    let tmp = "$dir/.tmp-${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}-${bp.Mem.count("json.tmp")}"
     text.push("\n")
-    let fd = try { std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)? } catch {
-        std.sys.IoError { kind: .NotFound, .. } => {
-            std.sys.Fs.make_dir_all(dir)?
-            std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
-        },
-        e => fail e,
-    }
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(tmp), .CreateNew, 0o600)?
     errdefer { let _ = try std.sys.Fs.remove(tmp) }
     {
         defer std.sys.Fs.close_quiet(move fd)

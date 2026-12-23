@@ -1,0 +1,27 @@
+namespace bp.rex
+
+test "the session is what block inspect says" {
+    let said = r#"{"session_id": "session:01a1", "block": {"block_id": "block:01a2", "label": "bullpen: BP-1"}}"#
+    let found = resolved_in(said)
+    assert found.session == "session:01a1" && found.id() == "block:01a2"
+    assert bp.json.s(found.block, "label") == "bullpen: BP-1"
+}
+
+test "no session from what isn't one" {
+    for said in ["", "Error: block target \"blk9\" not found", "{}", r#"{"session_id": ""}"#, r#"{"session_id": 3}"#] {
+        assert resolved_in(said).session == ""
+    }
+}
+
+test "no block asks Rex nothing" {
+    provide { bp.Testing } {
+        assert session_of_block("") is .None
+        assert resolve_block("session:1", "")? is .None
+        bp.Env.put("REX_BLOCK", .None)
+        bp.Env.put("REX_SESSION", .Some("old"))
+        assert session_here() == "old"
+        bp.Env.put("REX_BLOCK", .Some("b1"))
+        bp.Env.put("BULLPEN_REX", .Some("/bin/echo"))
+        assert session_here() == "old"
+    }
+}

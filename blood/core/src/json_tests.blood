@@ -1,0 +1,138 @@
+namespace bp.json
+
+/// A JSON file with every kind of value, and what Python's json.dumps writes for it (indent=2, then
+/// on one line): python3 printed them.
+priv const INPUT: str = r#"{"b": [], "a": {"x": "é\u001b\u007f\\ \"q\" \t\b\f\r\n😀/"}, "e": {}, "n": null, "l": [1, true, 2.5, [], {"k": [false]}], "f": 1e16, "g": 1.0, "h": -0.0}"#
+priv const INDENTED: str = r#"{
+  "b": [],
+  "a": {
+    "x": "\u00e9\u001b\u007f\\ \"q\" \t\b\f\r\n\ud83d\ude00/"
+  },
+  "e": {},
+  "n": null,
+  "l": [
+    1,
+    true,
+    2.5,
+    [],
+    {
+      "k": [
+        false
+      ]
+    }
+  ],
+  "f": 1e+16,
+  "g": 1.0,
+  "h": -0.0
+}"#
+priv const ONE_LINE: str = r#"{"b": [], "a": {"x": "\u00e9\u001b\u007f\\ \"q\" \t\b\f\r\n\ud83d\ude00/"}, "e": {}, "n": null, "l": [1, true, 2.5, [], {"k": [false]}], "f": 1e+16, "g": 1.0, "h": -0.0}"#
+
+test "dumps writes what Python writes" {
+    let v = parse(INPUT)?
+    assert dumps(v) == INDENTED
+    let .Some(o) = as_obj(v) else { assert false; return }
+    assert dumps_obj(o) == INDENTED
+    assert dumps_line(v) == ONE_LINE
+}
+
+test "keys keep their order" {
+    let v = parse(r#"{"z": 1, "a": 2, "m": 3}"#)?
+    assert dumps_line(v) == r#"{"z": 1, "a": 2, "m": 3}"#
+    let .Some(o) = as_obj(v) else { assert false; return }
+    let o = o.to_vec()
+    set(mut o, "a", .Int(9)) // a key set again keeps its place
+    let _ = remove(mut o, "z")
+    set(mut o, "b", .Null)
+    assert dumps_line_obj(o) == r#"{"a": 9, "m": 3, "b": null}"#
+}
+
+test "empty containers and scalars" {
+    for (text, want) in [("[]", "[]"), ("{}", "{}"), ("null", "null"), ("\"x\"", "\"x\""),
+        ("{\"a\": [[]]}", "{\n  \"a\": [\n    []\n  ]\n}")] {
+        assert dumps(parse(text)?) == want
+    }
+}
+
+test "floats as Python writes them" {
+    for (f, want) in [
+        (1.0f64, "1.0"), (0.5, "0.5"), (1e16, "1e+16"), (1.5e-5, "1.5e-05"), (0.0001, "0.0001"), (9.999e-5, "9.999e-05"),
+        (123456.789, "123456.789"), (1731400000.25, "1731400000.25"), (-2.5e20, "-2.5e+20"),
+        (1e15, "1000000000000000.0"), (0.1 + 0.2, "0.30000000000000004"), (5e-324, "5e-324"),
+        (1.7976931348623157e308, "1.7976931348623157e+308"), (-0.0, "-0.0"),
+    ] {
+        assert float_repr(f) == want
+    }
+}
+
+test "truth as Python sees it" {
+    for t in ["null", "false", "0", "0.0", "\"\"", "[]", "{}"] { assert !truthy(parse(t)?) }
+    for t in ["true", "1", "-0.5", "\"x\"", "[0]", "{\"a\": null}"] { assert truthy(parse(t)?) }
+    assert !yes([], "a")
+}
+
+test "getters" {
+    let v = parse(r#"{"a": null, "b": "x", "c": {"d": 1}, "e": ["p", 2, "q"], "f": 1.0, "g": -1, "h": true}"#)?
+    let .Some(o) = as_obj(v) else { assert false; return }
+    assert get(o, "a") is .None && at(o, "a") is .Some(.Null)
+    assert get(o, "b") is .Some(.Str("x"))
+    assert s(o, "b") == "x" && s(o, "c") == ""
+    assert obj(o, "c").len() == 1 && obj(o, "b").is_empty()
+    assert strs(o, "e") == ["p", "q"]
+    assert cloned(o, "zz") == .Null && cloned(o, "g") == .Int(-1)
+    assert str_at(v, "b") == "x" && str_at(.Null, "b") == ""
+    assert flag(o, "h") && !flag(o, "b")
+    assert as_i64(cloned(o, "f")) is .None && as_f64(cloned(o, "g")) == .Some(-1.0)
+    assert as_u64(cloned(o, "g")) is .None && as_bool(cloned(o, "h")) == .Some(true)
+}
+
+test "str and repr as Python" {
+    for (text, want) in [
+        ("\"it's\"", "it's"),
+        ("[\"claude\", \"--model\", \"it's\"]", "['claude', '--model', \"it's\"]"),
+        ("{\"a\": [true, null, 1.0, 2]}", "{'a': [True, None, 1.0, 2]}"),
+        ("[\"it's \\\"q\\\"\", \"\\u001b\\u007fé\"]", "['it\\'s \"q\"', '\\x1b\\x7fé']"),
+    ] {
+        assert py_str(parse(text)?) == want
+    }
+    assert py_repr(.Str("a\nb\\")) == "'a\\nb\\\\'"
+}
+
+priv fn why(path: str) -> str needs { bp.Sys } {
+    try {
+        let _ = read_obj(path)?
+        ""
+    } catch {
+        bp.Fail.Said { msg } => msg,
+        _ => "",
+    }
+}
+
+test "files are written whole, with a newline" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/deep/sub/t.json"
+        let v = parse(r#"{"id": "BP-1", "n": [1]}"#)?
+        write(path, v)?
+        assert std.sys.Fs.read_text(path)? == "{\n  \"id\": \"BP-1\",\n  \"n\": [\n    1\n  ]\n}\n"
+        assert std.sys.Fs.stat(path)?.mode & 0o777 == 0o600
+        let left = std.sys.Fs.list("${env.dir}/deep/sub")?
+        assert left.len() == 1 && left[0].name == "t.json" // no .tmp-* left behind
+        assert read(path)? == .Some(v.clone())
+        assert read("${env.dir}/none.json")? is .None
+        std.sys.write_text("${env.dir}/bad.json", "{")?
+        assert (try read("${env.dir}/bad.json")) is .Err(_)
+        assert why("${env.dir}/bad.json").ends_with(
+            "doesn't parse (EOF while parsing an object at line 1 column 1): fix it, or move it away")
+        std.sys.write_text("${env.dir}/list.json", "[]")?
+        assert why("${env.dir}/list.json").ends_with("isn't a JSON object ({...}): fix it, or move it away")
+        assert why("${env.dir}/deep") == "${env.dir}/deep is a folder, not a file: move it away"
+        std.sys.Fs.write("${env.dir}/raw.json", b"\"a\xffb\"".to_vec())?
+        assert why("${env.dir}/raw.json").ends_with(
+            "doesn't parse (invalid utf-8 sequence of 1 bytes from index 2): fix it, or move it away")
+        // a write that fails leaves no temporary file
+        std.sys.Fs.make_dir_all("${env.dir}/w/d.json/x")?
+        assert (try write("${env.dir}/w/d.json", v)) is .Err(_)
+        assert std.sys.Fs.list("${env.dir}/w")?.len() == 1
+    }
+}
