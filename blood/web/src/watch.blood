@@ -1,7 +1,7 @@
-/// `pkg/watch` on the state folder: every repo's tasks and settings, and the watcher's
-/// doing/ notes, under one recursive watch, as mission control has it. Each change is
+/// The state folder watched (tree.blood; `pkg/watch` where there's no inotify): every repo's tasks
+/// and settings, and the watcher's doing/ notes, as mission control has it. Each change is
 /// a `Heard.Changed` for the snapshot's reader (fleet.blood); its own socket and log
-/// aren't changes. And on the folders of the transcripts someone has open (`Folders`),
+/// aren't changes. And `pkg/watch` on the folders of the transcripts someone has open (`Folders`),
 /// and only those.
 namespace web.watch
 
@@ -21,6 +21,10 @@ priv fn own() -> Vec<str> { ["web.sock", "web.log", web.sends.FILE.clone()] }
 /// one), the snapshot is still read every second.
 pub fn state_folder() needs { web.Web } {
     let state = web.state()
+    if std.os.target() is .Linux {
+        let e = web.tree.watch(state, own())
+        return std.sys.Stdio.eprintln("bullpen web: can't watch $state (${bp.io_text(e)}): reading it every second")
+    }
     let w = try { open(state, own())? } catch {
         e => return std.sys.Stdio.eprintln("bullpen web: can't watch $state (${bp.io_text(e)}): reading it every second"),
     }

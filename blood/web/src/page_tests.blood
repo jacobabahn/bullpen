@@ -2,9 +2,11 @@
 namespace web.page
 
 priv fn some(files: [(str, str)]) -> str {
-    let all: Vec<(str, std.bytes.Bytes)> = []
-    for (path, text) in files { all.push((path.clone(), std.bytes.Bytes.from_vec(std.bytes.of_str(text)))) }
-    version_of(all)
+    let names: Vec<str> = []
+    for (path, _) in files { names.push(path.clone()) }
+    let h = std.hash.fnv1a(b"")
+    for i in in_order(names) { h = hashed(h, names[i], std.bytes.Bytes.from_vec(std.bytes.of_str(files[i].1))) }
+    shown(h)
 }
 
 test "the version is another when a file is, and only then" {

@@ -27,8 +27,6 @@ const WAITING: u64 = 4096
 const BODY: u64 = 2097152
 /// No time limit on a client that says nothing, or reads slowly (a day).
 const NEVER: u64 = 86_400_000
-/// How often the server's thread looks at its streams when nothing wakes it: a ping is as late.
-const TICK: u64 = 500
 
 priv fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
     let state: Option<str> = .None
@@ -65,9 +63,7 @@ priv fn run(program: str, argv: [str]) needs { Serving } fails { bp.Fail } {
     let gate = web.auth.Gate.new(args.state)?
     let sock = std.path.join(args.state, "web.sock")
     free(sock)?
-    let config = http.ServerConfig {
-        config: http.Config { idle_ms: NEVER, write_ms: NEVER, max_body: BODY }, tick_ms: .Some(TICK),
-    }
+    let config = http.ServerConfig { config: http.Config { idle_ms: NEVER, write_ms: NEVER, max_body: BODY } }
     let (server, handle) = try { http.BoundServer.bind_unix(sock, config)? } catch {
         e => fail bp.said("couldn't make the socket $sock: ${bp.io_text(e)}"),
     }
@@ -190,7 +186,7 @@ priv fn reload_on_rebuild(sock: str, exe: str, args: [str]) needs { bp.Sys } {
     if !exe.starts_with("/") { return }
     let was = bp.files.stat(exe) ?? { return }
     while true {
-        std.sys.Clock.sleep(std.time.millis(1000))
+        web.crew.pause(1000)
         let now = bp.files.stat(exe) ?? { continue }
         if now.modified == was.modified && now.inode == was.inode { continue }
         std.sys.Stdio.eprintln("bullpen web: its program was rebuilt: reloading")

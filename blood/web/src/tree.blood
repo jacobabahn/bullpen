@@ -1,0 +1,98 @@
+/// A folder watched with everything in it, by inotify, told as "something changed" to the snapshot's
+/// reader. `pkg/watch` does this too, but waits without telling Blood's runtime, which then takes the
+/// thread for one at work and samples the machine's load four times a second for as long as it waits:
+/// most of what an idle server cost. `std.sys.Poll` tells it.
+namespace web.tree
+
+/// Attributes, writes, closes after a write, moves in and out, making and removing, and the folder
+/// itself moved or removed.
+const CHANGES: u32 = 0x0fce
+/// A folder and never a link to one; nothing of a file that's removed but still open.
+const FOLDER: u32 = 0x0700_0000
+/// The same, but the folder may be a link: the one asked for.
+const TOP: u32 = 0x0500_0000
+const OVERFLOW: u32 = 0x4000
+const IS_FOLDER: u32 = 0x4000_0000
+/// An event's bytes before its name.
+const HEAD: u64 = 16
+
+/// Tell the snapshot's reader of each change under `dir` but to files called one of `ignore`, for as
+/// long as it can be watched: why it can't is the answer.
+pub fn watch(dir: str, ignore: [str]) -> std.sys.IoError needs { web.Web } {
+    let h = try { std.sys.pal_watch_linux_open()? } catch { e => return e }
+    defer std.sys.pal_watch_linux_close(h.ifd, h.ep)
+    provide { std.sys.Poll.Live } {
+        let poll = try { std.sys.Poll.open()? } catch { e => return e }
+        defer { let _ = try std.sys.Poll.close(mut poll) }
+        try { follow(mut poll, h.ifd, dir, ignore)? } catch { e => return e }
+        std.sys.io(.NotFound, dir)
+    }
+}
+
+priv fn follow(mut poll: std.sys.Poller, fd: i32, dir: str, ignore: [str]) needs { web.Web, std.sys.Poll } fails { std.sys.IoError } {
+    std.sys.Poll.register(mut poll, fd, std.sys.Token { raw: 1 }, std.sys.Interest.of(.Readable))?
+    if !add(fd, dir) { fail std.sys.io(.NotFound, dir) }
+    let ready: Vec<std.sys.PollEvent> = []
+    let buf = std.bytes.Bytes.zeroed(16384).into_vec()
+    while true {
+        let _ = std.sys.Poll.wait(mut poll, mut ready, .None)?
+        let seen = Seen { changed: false, folders: false }
+        while true {
+            let n = std.sys.pal_watch_linux_read(fd, mut buf)
+            if n <= 0 { break }
+            look(buf[0..n.to_u64()], ignore, mut seen)
+        }
+        // a folder made may have been filled before it was watched: it's watched, then told of
+        if seen.folders { let _ = add(fd, dir) }
+        if seen.changed { web.fleet.Latest.tell(.Changed) }
+    }
+}
+
+/// What some events say.
+priv struct Seen {
+    changed: bool
+    /// a folder came, or events were lost: the folders are gone through again
+    folders: bool
+}
+
+priv fn look(events: [u8], ignore: [str], mut seen: Seen) {
+    let at: u64 = 0
+    while at + HEAD <= events.len() {
+        let mask = std.bytes.load_u32_le(events, at + 4)
+        let end = at + HEAD + std.bytes.load_u32_le(events, at + 12).to_u64()
+        if end > events.len() { break }
+        if mask & OVERFLOW != 0 || mask & IS_FOLDER != 0 && mask & 0x180 != 0 { seen.folders = true }
+        if mask & (OVERFLOW | CHANGES) != 0 {
+            let name = events[at + HEAD..end]
+            if !ignore.any(|i| named(name, i)) { seen.changed = true }
+        }
+        at = end
+    }
+}
+
+/// Whether an event's name, which NULs pad, is this one.
+priv fn named(padded: [u8], name: str) -> bool {
+    let n = name.len()
+    padded.len() > n && padded[n] == 0 && padded[0..n] == std.bytes.of_str(name).view_of()
+}
+
+/// Watch a folder and those in it; one that's watched already stays so. Whether the folder could be.
+priv fn add(fd: i32, dir: str) -> bool needs { web.Web } {
+    let top = std.bytes.of_str(dir)
+    if std.sys.pal_watch_linux_add_watch(fd, top, CHANGES | TOP) < 0 { return false }
+    let left: Vec<std.bytes.Bytes> = [std.bytes.Bytes.from_vec(top)]
+    let first = true
+    while (try left.pop()) is .Ok(d) {
+        let names: Vec<std.bytes.Bytes> = []
+        let _ = std.sys.pal_watch_linux_list_subdirs(d.view_of(), first, mut names)
+        first = false
+        for name in names {
+            let sub = std.bytes.Bytes.new()
+            sub.push_bytes(d.view_of())
+            sub.push_bytes(b"/")
+            sub.push_bytes(name.view_of())
+            if std.sys.pal_watch_linux_add_watch(fd, sub.view_of(), CHANGES | FOLDER) >= 0 { left.push(sub) }
+        }
+    }
+    true
+}

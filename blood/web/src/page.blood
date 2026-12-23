@@ -89,28 +89,36 @@ pub fn body(which: u64) -> std.bytes.Bytes needs { web.Web } {
 /// The version of the page this program serves: another only when a file of page/ is.
 pub fn version() -> str needs { web.Web } {
     if bp.Mem.get("web.page.version") is .Some(.Str(v)) { return v }
-    let files: Vec<(str, std.bytes.Bytes)> = []
-    for i in 0..FILES.len() { files.push((FILES[i].0.clone(), raw(i))) }
-    let v = version_of(files)
+    let names: Vec<str> = []
+    for f in FILES { names.push(f.0.clone()) }
+    let h = std.hash.fnv1a(b"")
+    // a file at a time: all of them at once is memory the server then keeps
+    for i in in_order(names) { h = hashed(h, names[i], raw(i)) }
+    let v = shown(h)
     let _ = bp.Mem.swap("web.page.version", .Some(.Str(v.clone())))
     v
 }
 
-/// The 64-bit FNV-1a hash of each file's name and bytes, in their names' order.
-priv fn version_of(files: [(str, std.bytes.Bytes)]) -> str {
+/// Where each name is, in the names' order.
+priv fn in_order(names: [str]) -> Vec<u64> {
     let order: Vec<u64> = []
-    for i in 0..files.len() {
+    for i in 0..names.len() {
         let at = order.len()
-        while at > 0 && files[i].0 < files[order[at - 1]].0 { at -= 1 }
+        while at > 0 && names[i] < names[order[at - 1]] { at -= 1 }
         order.insert(at, i) ?? ()
     }
-    let h = std.hash.fnv1a(b"")
-    for i in order {
-        h = std.hash.fnv1a_from(h, files[i].0)
-        h = std.hash.fnv1a_from(h, b"\0")
-        h = std.hash.fnv1a_from(h, files[i].1.view_of())
-        h = std.hash.fnv1a_from(h, b"\0")
-    }
+    order
+}
+
+/// The 64-bit FNV-1a hash so far, and a file's name and bytes.
+priv fn hashed(h: u64, name: str, bytes: std.bytes.Bytes) -> u64 {
+    let out = std.hash.fnv1a_from(h, name)
+    out = std.hash.fnv1a_from(out, b"\0")
+    out = std.hash.fnv1a_from(out, bytes.view_of())
+    std.hash.fnv1a_from(out, b"\0")
+}
+
+priv fn shown(h: u64) -> str {
     let out = std.bytes.Bytes.new()
     out.push_hex(h, 16, .Lower)
     out.into_str_lossy()

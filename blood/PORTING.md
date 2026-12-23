@@ -147,6 +147,11 @@ every step, and a command goes in that `match` only when all it calls is ported.
   `TABLE[i].name` given to a function can copy the whole table, each time round.
 - A `std.ffi.CStr` costs a guarded page of its own (four system calls and a page fault), so not in
   what runs often: a short text goes to C in a flat struct, as `bp.Env.var` gives `getenv` its name.
+- A thread waiting in `pkg/watch` counts as one at work, so for as long as it waits Blood's runtime
+  samples the machine's load four times a second (about 2 ms/s of CPU). `std.sys.Poll`, a channel's
+  `recv_timeout` and a sleep say they're waiting; `web/src/tree.blood` is inotify that way. And
+  `Clock.sleep` wakes twice a second: a long rest is a channel's `recv_timeout` (`web.crew.pause`).
+- A thread costs about 100 KB of memory, waiting or not.
 - To compare speed, `cp` every program first: one the linker has just written runs about 8% slower
   than a copy of it (more page faults), Rust's or Blood's.
 

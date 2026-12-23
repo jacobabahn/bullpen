@@ -67,6 +67,13 @@ priv fn done(move jobs: std.sync.Channel<Job>) { jobs.release() }
 
 priv fn done_pokes(move pokes: std.sync.Channel<bool>) { pokes.release() }
 
+/// Do nothing for this many milliseconds. `Clock.sleep` wakes twice a second, for all of a long one.
+pub fn pause(ms: u64) {
+    let never: std.sync.Channel<bool> = std.sync.Channel.new<bool>(1)
+    let _ = never.recv_timeout(ms * 1_000_000)
+    never.release()
+}
+
 /// Tells the server that a stream has something to send.
 pub shareable service Bell default Bell.None {
     fn ring();
