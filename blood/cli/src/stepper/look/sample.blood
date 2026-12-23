@@ -1,0 +1,10 @@
+/// `_sharpness_sample`: the sample `bin/kitty-sharpness-check` places several ways, to
+/// see where drawn text loses its sharpness on screen. A PNG on standard output, black
+/// with white on it: a line of code drawn as the tour draws it (`Ink::cells`, at the
+/// cell's size, on its grid), then a row of one-pixel lines (upright at the left, across
+/// at the right), then a row of checkerboards (squares one pixel across at the left, two
+/// at the right). The image can be bigger than the cells it's drawn on (the check's
+/// image a pixel over its cells): the patterns fill it, the text stays on the grid.
+namespace cmd.stepper.look.sample
+
+pub fn cmd_sharpness_sample(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("stepper.look.sample.cmd_sharpness_sample") }

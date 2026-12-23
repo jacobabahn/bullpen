@@ -1,0 +1,5 @@
+/// `pick`: jump to any open task by typing part of it. `--filter` prints the matches,
+/// best first; `--pane` opens the picker in a floating pane (the jump key).
+namespace cmd.pick
+
+pub fn cmd_pick(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("pick.cmd_pick") }

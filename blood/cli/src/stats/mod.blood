@@ -1,0 +1,7 @@
+/// `stats`: where tasks' time went, from their timelines (bullpen_core::timeline). With
+/// an ID, one task's timeline and totals; without, the totals across closed tasks, with
+/// medians, the slowest tasks in each phase and how often tasks went back. In words, or
+/// with `--json` as JSON (docs/stats.md).
+namespace cmd.stats
+
+pub fn cmd_stats(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("stats.cmd_stats") }

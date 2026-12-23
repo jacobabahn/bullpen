@@ -1,0 +1,6 @@
+/// `repos`: every repository bullpen knows, one line each (its coordinators, alive or
+/// gone, working or idle; what needs you, what's ready, what's running), or with --json
+/// the whole snapshot (core/src/fleet.rs). It answers "is everything up?" from any shell.
+namespace cmd.repos
+
+pub fn cmd_repos(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("repos.cmd_repos") }

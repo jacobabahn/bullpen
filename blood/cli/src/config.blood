@@ -1,0 +1,5 @@
+/// `config`: showing and changing settings, the repo's and the
+/// global ones. Its flags come from core's settings table, one per setting that has one.
+namespace cmd.config
+
+pub fn cmd_config(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("config.cmd_config") }

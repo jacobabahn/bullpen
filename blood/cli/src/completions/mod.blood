@@ -1,0 +1,8 @@
+/// `completions zsh|bash|fish`: a shell's completion script for bullpen. Its commands and
+/// their options come from each command's own arguments (args::probe); the open tasks' IDs
+/// and the known repositories' names come, as you type, from `_complete`, a quick hidden call.
+namespace cmd.completions
+
+pub fn cmd_completions(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("completions.cmd_completions") }
+
+pub fn cmd_complete(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("completions.cmd_complete") }

@@ -1,0 +1,7 @@
+/// The tour agent (tours.py's write_tour): `_tour` runs it on a task's code, away from
+/// whoever asked, checks its answer against the diff and writes the tour. If the person
+/// asked on the board to open the tour once written, it opens in the stepper there.
+/// The stepper starts `_tour` (`tour`, `tour --wait` and the board's g: stepper/).
+namespace cmd.tours.write
+
+pub fn cmd_tour_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.write.cmd_tour_bg") }

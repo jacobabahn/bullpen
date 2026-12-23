@@ -1,0 +1,12 @@
+/// `bullpen prompt` on a terminal: the prompt an agent is at, read as `show` reads a task
+/// (its question, its options and how to answer), from the JSON it prints when piped. A
+/// `Target` is whose pane it is and how `answer` and `peek` name it: `BP-1`,
+/// `--coordinator c1` or `--chief`, with `--repo` as it was given.
+namespace cmd.prompt_view
+
+pub struct Target {
+    pub whose: str
+    pub named: Vec<str>
+}
+
+pub fn lines(printed: [bp.json.Field], target: Target, cols: Option<i64>) -> Vec<str> { bp.todo("prompt_view.lines") }
