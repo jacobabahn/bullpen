@@ -131,6 +131,91 @@ pub fn strs(o: [Field], key: str) -> Vec<str> {
     out
 }
 
+/// An object that is a value: `json!({…})`.
+pub fn dict(move fields: Vec<Field>) -> Value { .Dict(fields) }
+
+/// The text, or null (`json!(option)`).
+pub fn opt(t: Option<str>) -> Value {
+    match t {
+        .Some(t) => .Str(t.clone()),
+        .None => .Null,
+    }
+}
+
+/// The value at key, cloned, or null: `json!(o.get(key))`.
+pub fn cloned(o: [Field], key: str) -> Value {
+    let i = index(o, key)
+    if i < o.len() { o[i].value.clone() } else { .Null }
+}
+
+/// Set each of more's keys: `o.extend(more)`.
+pub fn extend(mut o: Vec<Field>, move more: Vec<Field>) {
+    for f in move more { set(mut o, f.key, f.value.clone()) }
+}
+
+/// The object v is; None when it isn't one (`v.as_object()`).
+pub fn as_obj(v: Value) -> Option<[Field]> from { v } {
+    match v {
+        .Dict(o) => .Some(o.view_of()),
+        _ => .None,
+    }
+}
+
+/// The items of the list v is; None when it isn't one (`v.as_array()`).
+pub fn as_list(v: Value) -> Option<[Value]> from { v } {
+    match v {
+        .List(items) => .Some(items.view_of()),
+        _ => .None,
+    }
+}
+
+/// The string v is; None when it isn't one (`v.as_str()`).
+pub fn as_str(v: Value) -> Option<view str> {
+    match v {
+        .Str(t) => .Some(t),
+        _ => .None,
+    }
+}
+
+/// `v.as_i64()`: a float isn't one, whatever its value.
+pub fn as_i64(v: Value) -> Option<i64> { if v is .Int(n) { .Some(n) } else { .None } }
+
+/// `v.as_u64()`.
+pub fn as_u64(v: Value) -> Option<u64> {
+    if v is .Int(n) && n >= 0 { .Some(n.to_u64()) } else { .None }
+}
+
+/// `v.as_f64()`: an integer's too.
+pub fn as_f64(v: Value) -> Option<f64> {
+    match v {
+        .Int(n) => .Some(n.to_f64()),
+        .Float(f) => .Some(f),
+        _ => .None,
+    }
+}
+
+/// `v.as_bool()`.
+pub fn as_bool(v: Value) -> Option<bool> { if v is .Bool(b) { .Some(b) } else { .None } }
+
+/// The value at key in v (`v.get(key)`, `v[key]`); None when v isn't an object or has no such key.
+pub fn in_(v: Value, key: str) -> Option<view Value> {
+    match v {
+        .Dict(o) => at(o, key),
+        _ => .None,
+    }
+}
+
+/// The string at key in v, or "" (`str_at`).
+pub fn str_at(v: Value, key: str) -> view str from { v } {
+    match v {
+        .Dict(o) => s(o, key),
+        _ => "",
+    }
+}
+
+/// Is the value at key the boolean true?
+pub fn flag(o: [Field], key: str) -> bool { at(o, key) is .Some(.Bool(true)) }
+
 /// A list of strings, as a value.
 pub fn of_strs(xs: [str]) -> Value {
     let out: Vec<Value> = []
@@ -259,6 +344,88 @@ priv fn push_serde_float(mut out: str, f: f64) {
     out.push(t[..e])
     out.push("e+")
     out.push(t[e + 1..])
+}
+
+/// Python's str() of a value: a string as it is, others as Python prints them.
+pub fn py_str(v: Value) -> str {
+    match v {
+        .Str(t) => t.clone(),
+        _ => py_repr(v),
+    }
+}
+
+/// Python's repr() of a value read from JSON.
+pub fn py_repr(v: Value) -> str {
+    let out: str = ""
+    put_repr(mut out, v)
+    out
+}
+
+priv fn put_repr(mut out: str, v: Value) {
+    match v {
+        .Null => out.push("None"),
+        .Bool(b) => out.push(if b { "True" } else { "False" }),
+        .Int(n) => out.push_i64(n),
+        .Float(f) => {
+            if f.is_nan() {
+                out.push("nan")
+            } else if f.is_infinite() {
+                out.push(if f > 0.0 { "inf" } else { "-inf" })
+            } else {
+                push_float(mut out, f)
+            }
+        },
+        .Str(t) => str_repr(mut out, t),
+        .List(items) => {
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(", ") }
+                put_repr(mut out, items[i])
+            }
+            out.push("]")
+        },
+        .Dict(o) => {
+            out.push("{")
+            for i in 0..o.len() {
+                if i > 0 { out.push(", ") }
+                str_repr(mut out, o[i].key)
+                out.push(": ")
+                put_repr(mut out, o[i].value)
+            }
+            out.push("}")
+        },
+    }
+}
+
+/// Python's repr() of a str: in single quotes unless it has one and no double quote.
+priv fn str_repr(mut out: str, t: str) {
+    let q: u8 = if t.contains("'") && !t.contains("\"") { '"' } else { '\'' }
+    let quote: view str = if q == '"' { "\"" } else { "'" }
+    out.push(quote)
+    let from: u64 = 0
+    for i in 0..t.len() {
+        let c = t.byte(i)
+        if c >= ' ' && c != 0x7f && c != q && c != '\\' { continue }
+        if from < i { out.push(t[from..i]) }
+        match c {
+            '\\' => out.push("\\\\"),
+            '\n' => out.push("\\n"),
+            '\r' => out.push("\\r"),
+            '\t' => out.push("\\t"),
+            _ => {
+                if c == q {
+                    out.push("\\")
+                    out.push(quote)
+                } else {
+                    out.push("\\x")
+                    out.push_hex_u64(c.to_u64(), 2)
+                }
+            },
+        }
+        from = i + 1
+    }
+    if from < t.len() { out.push(t[from..]) }
+    out.push(quote)
 }
 
 /// Write v at depth (in indents) into out; without indent, on one line.

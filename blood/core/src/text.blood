@@ -25,11 +25,11 @@ pub fn lstrip(s: str) -> view str from { s } { bp.todo("text.lstrip") }
 
 pub fn rstrip(s: str) -> view str from { s } { bp.todo("text.rstrip") }
 
-pub fn split(s: str) -> Vec<view str> from { s } { bp.todo("text.split") }
+pub fn split(s: view str) -> Vec<view str> { bp.todo("text.split") }
 
 pub fn squash(s: str) -> str { bp.todo("text.squash") }
 
-pub fn splitlines(s: str) -> Vec<view str> from { s } { bp.todo("text.splitlines") }
+pub fn splitlines(s: view str) -> Vec<view str> { bp.todo("text.splitlines") }
 
 pub fn textwrap(text: str, width: u64) -> Vec<str> { bp.todo("text.textwrap") }
 
