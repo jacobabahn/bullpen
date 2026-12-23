@@ -1,0 +1,420 @@
+/// The terminal's screen as cells: styles, spans and lines, the buffer a frame is drawn into, and
+/// the bytes that turn the frame shown into the next. It lays text out as ratatui does (the
+/// board's Rust is drawn with it): a cell a grapheme, zero-width ones and control characters left
+/// out, the cells after a wide one blank. The colours are written as crossterm writes them (the
+/// palette's by `38;5;N`, which a bold doesn't brighten), several to a sequence.
+namespace board.screen
+
+@derive(Copy, Eq, Show)
+pub enum Color {
+    Reset, Black, Red, Green, Yellow, Blue, Magenta, Cyan, Gray, DarkGray,
+    LightRed, LightGreen, LightYellow, LightBlue, LightMagenta, LightCyan, White,
+    Indexed { i: u8 }
+    Rgb { r: u8, g: u8, b: u8 }
+}
+
+/// A cell's modifiers, as bits.
+pub const BOLD: u16 = 1
+pub const DIM: u16 = 2
+pub const ITALIC: u16 = 4
+pub const UNDERLINED: u16 = 8
+pub const SLOW_BLINK: u16 = 16
+pub const RAPID_BLINK: u16 = 32
+pub const REVERSED: u16 = 64
+pub const HIDDEN: u16 = 128
+pub const CROSSED_OUT: u16 = 256
+priv const EVERY: u16 = 511
+
+/// What a style changes: a colour it doesn't name stays as it was.
+@derive(Copy, Eq, Show)
+pub struct Style {
+    pub fg: Option<Color> = .None
+    pub bg: Option<Color> = .None
+    pub add: u16 = 0
+    pub sub: u16 = 0
+}
+
+pub fn Style.new() -> Style { Style {} }
+
+/// Back to the terminal's own colours, with no modifiers.
+pub fn Style.reset() -> Style { Style { fg: .Some(.Reset), bg: .Some(.Reset), add: 0, sub: EVERY } }
+
+/// The style with this text colour.
+pub fn Style.ink(s: Style, c: Color) -> Style { Style { fg: .Some(c), bg: s.bg, add: s.add, sub: s.sub } }
+
+/// The style on this background.
+pub fn Style.on(s: Style, c: Color) -> Style { Style { fg: s.fg, bg: .Some(c), add: s.add, sub: s.sub } }
+
+/// The style with these modifiers too.
+pub fn Style.plus(s: Style, m: u16) -> Style { Style { fg: s.fg, bg: s.bg, add: s.add | m, sub: s.sub & ~m } }
+
+/// The style that takes these modifiers off.
+pub fn Style.minus(s: Style, m: u16) -> Style { Style { fg: s.fg, bg: s.bg, add: s.add & ~m, sub: s.sub | m } }
+
+/// `o` over `s`: what `o` names wins.
+pub fn Style.patch(s: Style, o: Style) -> Style {
+    Style {
+        fg: if o.fg is .Some(_) { o.fg } else { s.fg }
+        bg: if o.bg is .Some(_) { o.bg } else { s.bg }
+        add: (s.add & ~o.sub) | o.add
+        sub: (s.sub & ~o.add) | o.sub
+    }
+}
+
+@derive(Eq, Show)
+pub struct Span {
+    pub text: str
+    pub style: Style = Style {}
+}
+
+pub fn span(text: str, style: Style) -> Span { Span { text: text.clone(), style } }
+
+pub fn raw(text: str) -> Span { Span { text: text.clone(), style: Style {} } }
+
+pub fn Span.width(s: Span) -> u64 { columns(s.text) }
+
+@derive(Eq, Show)
+pub struct Line {
+    pub spans: Vec<Span> = []
+    pub style: Style = Style {}
+}
+
+pub fn line(move spans: Vec<Span>) -> Line { Line { spans, style: Style {} } }
+
+/// A line of one span.
+pub fn line_of(text: str, style: Style) -> Line { Line { spans: [span(text, style)], style: Style {} } }
+
+pub fn Line.width(l: Line) -> u64 {
+    let w: u64 = 0
+    for s in l.spans { w += columns(s.text) }
+    w
+}
+
+/// The line's text, without its styles.
+pub fn Line.text(l: Line) -> str {
+    let out = ""
+    for s in l.spans { out.push(s.text) }
+    out
+}
+
+/// `bp.text.width`, with no table asked for plain ASCII.
+priv fn columns(t: str) -> u64 { if plain(t) { t.len() } else { bp.text.width(t) } }
+
+priv fn plain(t: str) -> bool {
+    for i in 0..t.len() {
+        let b = t.byte(i)
+        if b < 32 || b > 126 { return false }
+    }
+    true
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rect {
+    pub x: u16 = 0
+    pub y: u16 = 0
+    pub width: u16 = 0
+    pub height: u16 = 0
+}
+
+pub fn rect(x: u16, y: u16, width: u16, height: u16) -> Rect { Rect { x, y, width, height } }
+
+pub fn Rect.right(r: Rect) -> u16 { r.x + r.width }
+
+pub fn Rect.bottom(r: Rect) -> u16 { r.y + r.height }
+
+/// A cell: a code point or, for a longer grapheme, `POOLED` and where the buffer has it; the
+/// columns it takes; and how it looks.
+@derive(Copy, Eq)
+pub struct Cell {
+    priv sym: u32 = 32
+    priv wide: u8 = 1
+    pub mods: u16 = 0
+    pub fg: Color = .Reset
+    pub bg: Color = .Reset
+}
+
+priv const POOLED: u32 = 0x8000_0000
+
+/// The cells of a block of the screen, row by row.
+pub struct Buffer {
+    pub area: Rect
+    priv cells: Vec<Cell>
+    /// The graphemes of more than a code point: a cell names its own by its place here.
+    priv pool: Vec<str> = []
+}
+
+pub fn Buffer.empty(area: Rect) -> Buffer {
+    Buffer { area, cells: blank(area), pool: [] }
+}
+
+priv fn blank(area: Rect) -> Vec<Cell> {
+    std.Vec.filled(area.width.to_u64() * area.height.to_u64(), Cell {})
+}
+
+priv fn Buffer.at(b: Buffer, x: u16, y: u16) -> u64 {
+    assert x >= b.area.x && x < b.area.right() && y >= b.area.y && y < b.area.bottom()
+    (y - b.area.y).to_u64() * b.area.width.to_u64() + (x - b.area.x).to_u64()
+}
+
+pub fn Buffer.cell(b: Buffer, x: u16, y: u16) -> Cell { b.cells[b.at(x, y)] }
+
+/// What the cell shows.
+pub fn Buffer.symbol(b: Buffer, x: u16, y: u16) -> str {
+    let out = std.bytes.Bytes.new()
+    put_symbol(mut out, b.pool, b.cells[b.at(x, y)])
+    out.to_str() ?? ""
+}
+
+/// The row's cells as text.
+pub fn Buffer.row(b: Buffer, y: u16) -> str {
+    let out = std.bytes.Bytes.new()
+    for x in b.area.x..b.area.right() { put_symbol(mut out, b.pool, b.cells[b.at(x, y)]) }
+    out.to_str() ?? ""
+}
+
+/// Another symbol in the cell, its style kept.
+pub fn Buffer.set_symbol(mut b: Buffer, x: u16, y: u16, symbol: str) {
+    let i = b.at(x, y)
+    let sym = b.keep(symbol)
+    b.cells[i].sym = sym
+    b.cells[i].wide = columns(symbol).to_u8()
+}
+
+priv fn Buffer.keep(mut b: Buffer, symbol: str) -> u32 {
+    if symbol.is_empty() { return 32 }
+    let d = std.text.decode_char(symbol, 0)
+    if d.len == symbol.len() { return d.c }
+    for i in 0..b.pool.len() {
+        if b.pool[i] == symbol { return POOLED | i.to_u32() }
+    }
+    b.pool.push(symbol.clone())
+    POOLED | (b.pool.len() - 1).to_u32()
+}
+
+priv fn dress(mut c: Cell, s: Style) {
+    if s.fg is .Some(fg) { c.fg = fg }
+    if s.bg is .Some(bg) { c.bg = bg }
+    c.mods = (c.mods | s.add) & ~s.sub
+}
+
+/// Write text from (x, y) in at most `most` columns, and no further than the row's end. The column
+/// after it.
+pub fn Buffer.set_string(mut b: Buffer, x: u16, y: u16, text: str, most: u64, style: Style) -> u16 {
+    let right = b.area.right()
+    if x >= right || text.is_empty() { return x }
+    let left = std.num.min((right - x).to_u64(), most)
+    let i = b.at(x, y)
+    let start = i
+    let n = text.len()
+    let at: u64 = 0
+    while at < n {
+        let c = text.byte(at)
+        // a letter with nothing combined onto it
+        if c < 128 && (at + 1 == n || text.byte(at + 1) < 128) {
+            at += 1
+            if c < 32 || c == 127 { continue }
+            if left == 0 { break }
+            b.cells[i].sym = c.to_u32()
+            b.cells[i].wide = 1
+            dress(mut b.cells[i], style)
+            i += 1
+            left -= 1
+            continue
+        }
+        let end = std.text.next_grapheme(text, at)
+        let from = at
+        at = end
+        if has_control(text[from..end]) { continue }
+        let w = bp.text.width(text[from..end])
+        if w == 0 { continue }
+        if w > left { break }
+        let d = std.text.decode_char(text, from)
+        let sym: u32 = if from + d.len == end { d.c } else { b.keep(text[from..end].clone()) }
+        b.cells[i].sym = sym
+        b.cells[i].wide = w.to_u8()
+        dress(mut b.cells[i], style)
+        for k in 1..w { b.cells[i + k] = Cell {} }
+        i += w
+        left -= w
+    }
+    x + (i - start).to_u16()
+}
+
+priv fn has_control(symbol: str) -> bool {
+    for c in symbol.chars() {
+        if c < 32 || (c >= 127 && c < 160) { return true }
+    }
+    false
+}
+
+/// Write a line from (x, y) in at most `most` columns. The column after it.
+pub fn Buffer.set_line(mut b: Buffer, x: u16, y: u16, l: Line, most: u16) -> u16 {
+    let at = x
+    let left = most
+    for s in l.spans {
+        if left == 0 { break }
+        let next = b.set_string(at, y, s.text, left.to_u64(), l.style.patch(s.style))
+        left -= std.num.min(next - at, left)
+        at = next
+    }
+    at
+}
+
+/// Style every cell of `area` that's in the buffer.
+pub fn Buffer.set_style(mut b: Buffer, area: Rect, style: Style) {
+    let x1 = std.num.min(area.right(), b.area.right())
+    let y1 = std.num.min(area.bottom(), b.area.bottom())
+    for y in std.num.max(area.y, b.area.y)..y1 {
+        for x in std.num.max(area.x, b.area.x)..x1 {
+            let i = b.at(x, y)
+            dress(mut b.cells[i], style)
+        }
+    }
+}
+
+/// What a frame is drawn into: the cells, and where the cursor shows (nowhere: hidden).
+pub struct Frame {
+    pub buf: Buffer
+    pub cursor: Option<(u16, u16)> = .None
+}
+
+pub fn Frame.new(area: Rect) -> Frame { Frame { buf: Buffer.empty(area), cursor: .None } }
+
+/// The screen: the frame being drawn, and the one the terminal shows.
+pub struct Term {
+    pub frame: Frame
+    priv shown: Vec<Cell>
+    /// Whether the terminal shows its cursor: None before it's told.
+    priv cursor: Option<bool> = .None
+}
+
+pub fn Term.new() -> Term {
+    Term { frame: Frame.new(Rect {}), shown: [], cursor: .None }
+}
+
+/// Take the terminal's size before a frame: another one clears it, to be drawn whole.
+pub fn Term.fit(mut t: Term, width: u16, height: u16, mut out: std.bytes.Bytes) {
+    let area = rect(0, 0, width, height)
+    if t.frame.buf.area == area { return }
+    t.frame = Frame.new(area)
+    t.shown = blank(area)
+    out.push_str("\x1b[2J")
+}
+
+/// The bytes that turn what the terminal shows into the frame, which is then blank for the next.
+pub fn Term.present(mut t: Term, mut out: std.bytes.Bytes) {
+    changes(t.shown, t.frame.buf, mut out)
+    if t.frame.cursor is .Some((x, y)) {
+        if !(t.cursor is .Some(true)) { out.push_str("\x1b[?25h") }
+        move_to(mut out, x, y)
+    } else if !(t.cursor is .Some(false)) {
+        out.push_str("\x1b[?25l")
+    }
+    t.cursor = .Some(t.frame.cursor.is_some())
+    t.frame.cursor = .None
+    std.mem.swap(mut t.shown, mut t.frame.buf.cells)
+    for i in 0..t.frame.buf.cells.len() { t.frame.buf.cells[i] = Cell {} }
+}
+
+/// ratatui's `Buffer::diff` and crossterm's drawing of it.
+priv fn changes(shown: Vec<Cell>, b: Buffer, mut out: std.bytes.Bytes) {
+    let width = b.area.width.to_u64()
+    let pen = Cell {}
+    let spoiled: u64 = 0
+    let skip: u64 = 0
+    // the cell after the last one written
+    let next: u64 = 0xffff_ffff
+    for i in 0..b.cells.len() {
+        let now = b.cells[i]
+        let was = shown[i]
+        if skip == 0 && (spoiled > 0 || now != was) {
+            if i != next || i % width == 0 {
+                move_to(mut out, (i % width).to_u16() + b.area.x, (i / width).to_u16() + b.area.y)
+            }
+            next = i + 1
+            restyle(mut out, pen, now)
+            pen = now
+            put_symbol(mut out, b.pool, now)
+        }
+        let w = now.wide.to_u64()
+        skip = if w > 1 { w - 1 } else { 0 }
+        let most = std.num.max(std.num.max(w, was.wide.to_u64()), spoiled)
+        spoiled = if most > 0 { most - 1 } else { 0 }
+    }
+    if pen.mods != 0 || pen.fg != .Reset || pen.bg != .Reset { out.push_str("\x1b[0m") }
+}
+
+priv fn move_to(mut out: std.bytes.Bytes, x: u16, y: u16) { out.push_str("\x1b[${y + 1};${x + 1}H") }
+
+priv fn put_symbol(mut out: std.bytes.Bytes, pool: Vec<str>, c: Cell) {
+    if c.sym < 128 {
+        out.push_byte(c.sym.to_u8())
+    } else if c.sym & POOLED != 0 {
+        out.push_str(pool[(c.sym & ~POOLED).to_u64()])
+    } else {
+        out.push_str(std.text.from_scalar(c.sym))
+    }
+}
+
+/// The sequence that takes the terminal's pen from `a`'s look to `b`'s.
+priv fn restyle(mut out: std.bytes.Bytes, a: Cell, b: Cell) {
+    if a.mods == b.mods && a.fg == b.fg && a.bg == b.bg { return }
+    let codes = ""
+    let gone = a.mods & ~b.mods
+    let more = b.mods & ~a.mods
+    if gone & (BOLD | DIM) != 0 {
+        code(mut codes, "22")
+        // 22 takes both off
+        more |= b.mods & (BOLD | DIM)
+    }
+    if gone & ITALIC != 0 { code(mut codes, "23") }
+    if gone & UNDERLINED != 0 { code(mut codes, "24") }
+    if gone & (SLOW_BLINK | RAPID_BLINK) != 0 {
+        code(mut codes, "25")
+        more |= b.mods & (SLOW_BLINK | RAPID_BLINK)
+    }
+    if gone & REVERSED != 0 { code(mut codes, "27") }
+    if gone & HIDDEN != 0 { code(mut codes, "28") }
+    if gone & CROSSED_OUT != 0 { code(mut codes, "29") }
+    let ons: [(u16, str); 9] = [
+        (BOLD, "1"), (DIM, "2"), (ITALIC, "3"), (UNDERLINED, "4"), (SLOW_BLINK, "5"), (RAPID_BLINK, "6"),
+        (REVERSED, "7"), (HIDDEN, "8"), (CROSSED_OUT, "9"),
+    ]
+    for (bit, on) in ons {
+        if more & bit != 0 { code(mut codes, on) }
+    }
+    if a.fg != b.fg { code(mut codes, colour(b.fg, 38)) }
+    if a.bg != b.bg { code(mut codes, colour(b.bg, 48)) }
+    out.push_str("\x1b[${codes}m")
+}
+
+priv fn code(mut codes: str, c: str) {
+    if !codes.is_empty() { codes.push(";") }
+    codes.push(c)
+}
+
+/// The colour's code: `on` is 38 for the text, 48 for the background.
+priv fn colour(c: Color, on: u32) -> str {
+    let n: u32 = match c {
+        .Reset => return "${on + 1}",
+        .Rgb { r, g, b } => return "$on;2;$r;$g;$b",
+        .Indexed { i } => i.to_u32(),
+        .Black => 0,
+        .Red => 1,
+        .Green => 2,
+        .Yellow => 3,
+        .Blue => 4,
+        .Magenta => 5,
+        .Cyan => 6,
+        .Gray => 7,
+        .DarkGray => 8,
+        .LightRed => 9,
+        .LightGreen => 10,
+        .LightYellow => 11,
+        .LightBlue => 12,
+        .LightMagenta => 13,
+        .LightCyan => 14,
+        .White => 15,
+    }
+    "$on;5;$n"
+}
