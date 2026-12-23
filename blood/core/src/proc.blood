@@ -53,7 +53,14 @@ pub fn run_with(
 /// stall us both: `write_all` reads what it says meanwhile), and wait for its output.
 priv fn spawn(cmd: std.sys.Command, input: Option<str>) -> std.sys.Output needs { bp.Sys } fails { std.sys.IoError } {
     let cmd = with_env(cmd.clone())
-    let .Some(text) = input else { return std.sys.Process.run_status(cmd)? }
+    let .Some(text) = input else {
+        // `run_status` fails past 128 MiB, which a diff of a large file reaches
+        let out = std.sys.run_bytes(cmd, u64.MAX)?
+        return std.sys.Output {
+            status: out.status, stdout: std.sys.decode_utf8_lossy(out.stdout), stderr: std.sys.decode_utf8_lossy(out.stderr),
+            elapsed_ms: out.elapsed_ms,
+        }
+    }
     let options = std.sys.SpawnOptions.piped()
     options.own_group = false
     let child = std.sys.spawn_io(cmd, options)?

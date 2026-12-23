@@ -19,6 +19,13 @@ test "output reads as text mode does" {
     }
 }
 
+test "output longer than std's 128 MiB is read whole" {
+    provide { bp.Testing } {
+        let d = run(["sh", "-c", "head -c 134300000 /dev/zero | tr '\\0' x"], true)?
+        assert d.stdout.len == 134_300_000
+    }
+}
+
 test "stdin is empty unless input is given" {
     provide { bp.Testing } {
         assert run(["cat"], true)?.stdout == ""
