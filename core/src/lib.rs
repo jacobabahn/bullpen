@@ -5,11 +5,13 @@
 pub mod asked;
 pub mod backlog;
 pub mod chat;
+pub mod closed;
 pub mod config;
 pub mod confirm;
 pub mod coordinators;
 pub mod fail;
 pub mod fleet;
+pub mod git_files;
 pub mod isolated;
 pub mod json;
 pub mod limit;

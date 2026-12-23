@@ -559,9 +559,6 @@ pub fn stale_conflicts(repo: &Repo, t: &Obj) -> Res<Option<Vec<String>>> {
 /// (left_in_review.rs). None when head is on top of base_ref, merges cleanly, or that
 /// can't be told.
 pub fn conflicts_with(dir: &str, base_ref: &str, head: &str) -> Res<Option<Vec<String>>> {
-    if git(dir, &["merge-base", "--is-ancestor", base_ref, head], false)?.ok() {
-        return Ok(None); // on top of it (or the branch is gone, which merge-tree says below)
-    }
     Ok(merge_conflicts(dir, base_ref, head)?.filter(|files| !files.is_empty()))
 }
 

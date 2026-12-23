@@ -55,7 +55,7 @@ pub fn cmd_ls(argv: &[String]) -> Res<i32> {
         return ls_repos(all, a.flag("--json"));
     }
     let repo = Repo::new(repo_root()?)?;
-    let every_task = repo.tasks()?; // read once: reading them is most of ls's own time
+    let every_task = if all { repo.tasks()? } else { repo.open_tasks()? };
     let tasks = listed(every_task.clone(), all);
     if a.flag("--json") {
         print_all(&[dumps(&tasks_json(tasks))])?;
@@ -116,7 +116,8 @@ pub fn ls_lines(repo: &Repo, tasks: Vec<Obj>, cols: Option<i64>, color: bool, ev
 /// One with nothing open, or whose checkout is gone, is left out.
 fn ls_repos(all: bool, as_json: bool) -> Res<i32> {
     let mut groups = Vec::new();
-    for r in fleet::read()?.repos {
+    let known = if all { fleet::read()? } else { fleet::read_open()? };
+    for r in known.repos {
         if let Some(why) = r.broken.first() {
             return Err(bullpen_core::Fail(why.clone()));
         }
@@ -201,7 +202,7 @@ pub fn cmd_show(argv: &[String]) -> Res<i32> {
         print_all(&[dumps(&Value::Object(t))])?;
         return Ok(0);
     }
-    let all = repo.tasks()?;
+    let all = repo.open_tasks()?;
     let every = every(&all);
     let detail = board_detail(&repo.cfg, &t, &every, None)?;
     let cols = term_width();
