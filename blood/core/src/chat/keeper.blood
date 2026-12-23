@@ -7,12 +7,18 @@
 /// own unless `opencode_in` names another. A task that isn't working has none.
 namespace bp.chat.keeper
 
+const FIND_AGAIN: u64 = 10_000_000_000
+
 priv struct Kept {
     chat: str
     cwd: str
     agent: bp.task.AgentKind
     looked: Option<u64> = .None
     found: Option<(bp.chat.subagents.Followed, bp.chat.Source)> = .None
+}
+
+priv fn Kept.new(chat: str, cwd: str, agent: bp.task.AgentKind) -> Kept {
+    Kept { chat: "$chat", cwd: "$cwd", agent, looked: .None, found: .None }
 }
 
 /// Whose sub-agents: a repo's state folder, and its task's ID.
@@ -29,9 +35,110 @@ pub struct Keeper {
     priv tasks: Map<Key, Kept>
 }
 
-pub fn Keeper.new(projects: str, brain: str) -> Keeper needs { bp.Sys } { bp.todo("chat.keeper.Keeper.new") }
+pub fn Keeper.new(projects: str, brain: str) -> Keeper needs { bp.Sys } {
+    Keeper {
+        projects: "$projects",
+        brain: "$brain",
+        opencode: bp.chat.opencode.db(),
+        tasks: Map.new(),
+    }
+}
 
-pub fn Keeper.opencode_in(move k: Keeper, db: str) -> Keeper { bp.todo("chat.keeper.Keeper.opencode_in") }
+pub fn Keeper.opencode_in(move k: Keeper, db: str) -> Keeper {
+    let Keeper { projects, brain, opencode: _, tasks } = move k
+    Keeper { projects, brain, opencode: "$db", tasks }
+}
 
 /// The running sub-agents of each working task, of these (each with its repo's state folder).
-pub fn Keeper.read(mut k: Keeper, tasks: [(str, view Vec<bp.json.Field>)], now: std.time.Timestamp) -> Map<Key, Vec<bp.chat.subagents.Subagent>> needs { bp.Sys } { bp.todo("chat.keeper.Keeper.read") }
+pub fn Keeper.read(mut k: Keeper, tasks: [(str, view Vec<bp.json.Field>)], now: std.time.Timestamp) -> Map<Key, Vec<bp.chat.subagents.Subagent>> needs { bp.Sys } {
+    let out: Map<Key, Vec<bp.chat.subagents.Subagent>> = Map.new()
+    let seen: Set<Key> = Set.new()
+    for i in 0..tasks.len() {
+        let dir = tasks[i].0
+        let task_vec = tasks[i].1
+        let task: [bp.json.Field] = task_vec.view_of()
+        if bp.json.s(task, "status") != "working" { continue }
+        let key = Key { dir: dir.clone(), id: bp.json.s(task, "id").to_owned() }
+        let agents = k.agents(key.clone(), task, now)
+        let _ = seen.insert(key.clone())
+        if !agents.is_empty() { out.insert(key, agents) }
+    }
+    k.tasks.retain { key, _ => seen.contains(key) }
+    out
+}
+
+priv fn Keeper.agents(
+    mut k: Keeper, move key: Key, task: [bp.json.Field], now: std.time.Timestamp,
+) -> Vec<bp.chat.subagents.Subagent> needs { bp.Sys } {
+    let chat = bp.chat.recorded(task, false).to_owned()
+    let cwd = bp.json.s(task, "worktree").to_owned()
+    let agent = bp.task.AgentKind.of(task)
+    let removed = k.tasks.remove(key)
+    let kept_opt: Option<Kept> = match move removed {
+        .Some(v) => {
+            if v.chat != chat || v.cwd != cwd || v.agent != agent { .None } else { .Some(v) }
+        },
+        .None => .None,
+    }
+    let kept: Kept = match move kept_opt {
+        .Some(v) => v,
+        .None => Kept.new(chat, cwd, agent),
+    }
+    let settled = match kept.found {
+        .Some((_, src)) => src is .Recorded,
+        .None => false,
+    }
+    let again = match kept.looked {
+        .None => true,
+        .Some(t) => {
+            let cur = std.sys.Clock.now()
+            cur >= t && cur - t >= FIND_AGAIN
+        },
+    }
+    if !settled && again {
+        kept.looked = .Some(std.sys.Clock.now())
+        let found: Option<(str, bp.chat.Source)> = match kept.agent {
+            .Agy => try {
+                .Some(bp.chat.agy.find(
+                    k.brain, kept.chat, kept.cwd, bp.chat.Agent.Worker(key.id.clone()), key.dir, .None,
+                )?)
+            } catch { _ => .None },
+            .OpenCode => try { .Some(bp.chat.opencode.find(k.opencode, kept.chat)?) } catch { _ => .None },
+            .Claude => try {
+                .Some(bp.chat.find(
+                    k.projects, kept.chat, kept.cwd, bp.chat.Agent.Worker(key.id.clone()), .None,
+                )?)
+            } catch { _ => .None },
+        }
+        if found is .Some(pair) {
+            let path = pair.0
+            let source = pair.1
+            let old = std.mem.replace(mut kept.found, .None)
+            match move old {
+                .Some(prev) => {
+                    let (f, _) = prev
+                    if f.path == path {
+                        kept.found = .Some((f, source))
+                    } else {
+                        kept.found = .Some((bp.chat.subagents.Followed.new(path), source))
+                    }
+                },
+                .None => {
+                    kept.found = .Some((bp.chat.subagents.Followed.new(path), source))
+                },
+            }
+        }
+    }
+    let old = std.mem.replace(mut kept.found, .None)
+    let out: Vec<bp.chat.subagents.Subagent> = match move old {
+        .Some(pair) => {
+            let (f, src) = pair
+            let got = f.read(now)
+            kept.found = .Some((f, src))
+            got
+        },
+        .None => [],
+    }
+    k.tasks.insert(key, kept)
+    out
+}

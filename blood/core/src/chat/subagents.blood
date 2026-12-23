@@ -15,6 +15,8 @@ namespace bp.chat.subagents
 /// An agent whose file hasn't been written for this many nanoseconds is gone.
 pub const STALE: i64 = 900_000_000_000
 
+const TAIL_BYTES: u64 = 64 * 1024
+
 @derive(Eq)
 pub struct Launch {
     pub call: str = ""
@@ -25,16 +27,184 @@ pub struct Launch {
     pub ended: bool = false
 }
 
+priv fn Launch.to_json(l: Launch) -> bp.json.Value {
+    .Dict([
+        bp.json.of("call", bp.json.text(l.call)),
+        bp.json.of("role", bp.json.text(l.role)),
+        bp.json.of("kind", bp.json.text(l.kind)),
+        bp.json.of("at", bp.json.text(l.at)),
+        bp.json.of("agent", bp.json.text(l.agent)),
+    ])
+}
+
+priv fn Launch.from_json(v: bp.json.Value) -> Launch {
+    Launch {
+        call: bp.json.str_at(v, "call").to_owned(),
+        role: bp.json.str_at(v, "role").to_owned(),
+        kind: bp.json.str_at(v, "kind").to_owned(),
+        at: bp.json.str_at(v, "at").to_owned(),
+        agent: bp.json.str_at(v, "agent").to_owned(),
+        ended: false,
+    }
+}
+
 pub struct Calls { priv launches: Vec<Launch> = [] }
 
-pub fn Calls.line(mut c: Calls, line: str) { bp.todo("chat.subagents.Calls.line") }
+pub fn Calls.line(mut c: Calls, line: str) {
+    if !c.may_say(line) { return }
+    for r in move bp.chat.records.parse(line) { c.record(move r) }
+}
 
-pub fn Calls.running(c: Calls) -> Vec<Launch> { bp.todo("chat.subagents.Calls.running") }
+priv fn Calls.may_say(c: Calls, line: str) -> bool {
+    if line.contains("\"tool_use\"") || line.contains("<task-notification>") { return true }
+    for i in 0..c.launches.len() {
+        if !c.launches[i].ended && line.contains(c.launches[i].call) { return true }
+    }
+    false
+}
+
+priv fn Calls.record(mut c: Calls, move r: bp.chat.records.Record) {
+    match move r {
+        .Call(call) => {
+            if call.name == "Agent" || call.name == "Task" {
+                let description = bp.json.str_at(call.input, "description")
+                let subagent_type = bp.json.str_at(call.input, "subagent_type")
+                let role: view str = if !bp.rs.trim(description).is_empty() { description }
+                    else if !bp.rs.trim(subagent_type).is_empty() { subagent_type }
+                    else { "Agent" }
+                let role_text = bp.rs.trim(role).to_owned()
+                let kind = subagent_type.to_owned()
+                c.launches.push(Launch {
+                    call: call.id,
+                    role: role_text,
+                    kind,
+                    at: call.at,
+                })
+            }
+        },
+        .Result(o) => {
+            for i in 0..c.launches.len() {
+                if c.launches[i].call == o.id {
+                    if bp.json.flag(bp.json.as_obj(o.detail) ?? [], "isAsync") {
+                        c.launches[i].agent = bp.json.str_at(o.detail, "agentId").to_owned()
+                    } else {
+                        c.launches[i].ended = true
+                    }
+                    break
+                }
+            }
+        },
+        .Notice { text, .. } => c.notified(text),
+        .Queued { text, .. } => c.notified(text),
+        .Absorbed { record, .. } => {
+            let inner = record.take()
+            c.record(move inner)
+        },
+        _ => {},
+    }
+}
+
+priv fn Calls.notified(mut c: Calls, text: str) {
+    let parts = text.split("<task-notification>")
+    for k in 1..parts.len() {
+        let n: view str = parts[k]
+        let call = tag(n, "tool-use-id")
+        let agent = tag(n, "task-id")
+        if tag(n, "status").is_empty() { continue }
+        for i in 0..c.launches.len() {
+            if (!call.is_empty() && c.launches[i].call == call)
+                || (!agent.is_empty() && c.launches[i].agent == agent) {
+                c.launches[i].ended = true
+            }
+        }
+    }
+}
+
+pub fn Calls.running(c: Calls) -> Vec<Launch> {
+    let out: Vec<Launch> = []
+    for i in 0..c.launches.len() {
+        if !c.launches[i].ended { out.push(c.launches[i].clone()) }
+    }
+    out
+}
 
 priv enum Reader {
     Claude(Calls)
     Agy(bp.chat.agy_subagents.Launches)
     OpenCode(bp.chat.opencode_subagents.Launches)
+}
+
+priv fn Reader.of(path: str) -> Reader {
+    if bp.chat.opencode.session_of(path) is .Some(_) {
+        return .OpenCode(bp.chat.opencode_subagents.Launches.new())
+    }
+    if bp.chat.agy.is_transcript(path) {
+        .Agy(bp.chat.agy_subagents.Launches.new())
+    } else {
+        .Claude(Calls {})
+    }
+}
+
+priv fn Reader.line(mut r: Reader, line: str) {
+    let old = std.mem.replace(mut r, .Claude(Calls {}))
+    match move old {
+        .Claude(c) => {
+            c.line(line)
+            r = .Claude(c)
+        },
+        .Agy(a) => {
+            a.line(line)
+            r = .Agy(a)
+        },
+        .OpenCode(o) => {
+            o.line(line)
+            r = .OpenCode(o)
+        },
+    }
+}
+
+priv fn Reader.running(r: Reader) -> Vec<Launch> {
+    match r {
+        .Claude(c) => c.running(),
+        .Agy(a) => a.running(),
+        .OpenCode(o) => o.running(),
+    }
+}
+
+priv fn Reader.wakeable(r: Reader) -> Vec<Launch> {
+    match r {
+        .Claude(_) => [],
+        .Agy(a) => a.wakeable(),
+        .OpenCode(o) => o.wakeable(),
+    }
+}
+
+priv fn Reader.resume(mut r: Reader, move launches: Vec<Launch>) {
+    let old = std.mem.replace(mut r, .Claude(Calls {}))
+    match move old {
+        .Claude(c) => {
+            c.launches = launches
+            r = .Claude(c)
+        },
+        .Agy(a) => {
+            a.resume(move launches)
+            r = .Agy(a)
+        },
+        .OpenCode(o) => {
+            o.resume(move launches)
+            r = .OpenCode(o)
+        },
+    }
+}
+
+priv fn tag(text: str, name: str) -> view str from { text } {
+    let open = "<$name>"
+    let close = "</$name>"
+    let found = text.find(open) ?? { return "" }
+    let from = found + open.len()
+    let rest: view str = text[from..]
+    let to = rest.find(close) ?? { return "" }
+    bp.rs.trim(rest[..to])
 }
 
 @derive(Eq)
@@ -46,7 +216,15 @@ pub struct Subagent {
     pub doing: str
 }
 
-pub fn Subagent.to_json(s: Subagent) -> bp.json.Value { bp.todo("chat.subagents.Subagent.to_json") }
+pub fn Subagent.to_json(s: Subagent) -> bp.json.Value {
+    .Dict([
+        bp.json.of("id", bp.json.text(s.id)),
+        bp.json.of("role", bp.json.text(s.role)),
+        bp.json.of("kind", bp.json.text(s.kind)),
+        bp.json.of("at", bp.json.text(s.at)),
+        bp.json.of("doing", bp.json.text(s.doing)),
+    ])
+}
 
 /// What a file's latest call was, when the file had this time and size.
 priv struct Doing {
@@ -64,12 +242,238 @@ pub struct Followed {
     priv doing: Map<str, Doing>
 }
 
-pub fn Followed.new(path: str) -> Followed { bp.todo("chat.subagents.Followed.new") }
+pub fn Followed.new(path: str) -> Followed {
+    Followed {
+        path: "$path",
+        offset: 0,
+        calls: Reader.of(path),
+        metas: Map.new(),
+        read_metas: Set.new(),
+        doing: Map.new(),
+    }
+}
 
-pub fn Followed.kept(f: Followed) -> bp.json.Value { bp.todo("chat.subagents.Followed.kept") }
+pub fn Followed.kept(f: Followed) -> bp.json.Value {
+    let running: Vec<bp.json.Value> = []
+    for l in f.calls.running() { running.push(Launch.to_json(l)) }
+    let kept: Vec<bp.json.Field> = [
+        bp.json.of("path", bp.json.text(f.path)),
+        bp.json.of("offset", .Int(f.offset.to_i64())),
+        bp.json.of("running", .List(running)),
+    ]
+    let ended: Vec<bp.json.Value> = []
+    for l in f.calls.wakeable() { ended.push(Launch.to_json(l)) }
+    if !ended.is_empty() { bp.json.set(mut kept, "ended", .List(ended)) }
+    .Dict(kept)
+}
 
-pub fn Followed.resumed(v: bp.json.Value) -> Option<Followed> { bp.todo("chat.subagents.Followed.resumed") }
+pub fn Followed.resumed(v: bp.json.Value) -> Option<Followed> {
+    let path_value = bp.json.in_(v, "path") ?? { return .None }
+    let path = bp.json.as_str(path_value) ?? { return .None }
+    let f = Followed.new(path)
+    let offset_value = bp.json.in_(v, "offset") ?? { return .None }
+    f.offset = bp.json.as_u64(offset_value) ?? { return .None }
+    let all: Vec<Launch> = []
+    if bp.json.in_(v, "running") is .Some(rv) {
+        if bp.json.as_list(rv) is .Some(items) {
+            for item in items { all.push(Launch.from_json(item)) }
+        }
+    }
+    if bp.json.in_(v, "ended") is .Some(ev) {
+        if bp.json.as_list(ev) is .Some(items) {
+            for item in items {
+                let l = Launch.from_json(item)
+                l.ended = true
+                all.push(l)
+            }
+        }
+    }
+    f.calls.resume(move all)
+    .Some(f)
+}
 
-pub fn Followed.read(mut f: Followed, now: std.time.Timestamp) -> Vec<Subagent> needs { bp.Sys } { bp.todo("chat.subagents.Followed.read") }
+pub fn Followed.read(mut f: Followed, now: std.time.Timestamp) -> Vec<Subagent> needs { bp.Sys } {
+    let live = f.live(now)
+    let out: Vec<Subagent> = []
+    let files: Set<str> = Set.new()
+    for entry in move live {
+        let (l, file, written) = entry
+        let doing: str = ""
+        if file is .Some(path) {
+            let key = path.clone()
+            let _ = files.insert(key.clone())
+            if written is .Some(_) { doing = f.doing_of(key) }
+        }
+        out.push(Subagent {
+            id: l.call,
+            role: l.role,
+            kind: l.kind,
+            at: l.at,
+            doing,
+        })
+    }
+    f.doing.retain { p, _ => files.contains(p) }
+    out
+}
 
-pub fn Followed.count(mut f: Followed, now: std.time.Timestamp) -> u64 needs { bp.Sys } { bp.todo("chat.subagents.Followed.count") }
+pub fn Followed.count(mut f: Followed, now: std.time.Timestamp) -> u64 needs { bp.Sys } {
+    f.live(now).len()
+}
+
+priv fn Followed.live(mut f: Followed, now: std.time.Timestamp) -> Vec<(Launch, Option<str>, Option<std.time.Timestamp>)> needs { bp.Sys } {
+    let got: Option<(Vec<str>, u64)> = try { .Some(bp.chat.read_from(f.path, f.offset)?) } catch { _ => .None }
+    if got is .Some(pair) {
+        let (lines, offset) = pair
+        if offset < f.offset { f.calls = Reader.of(f.path) }
+        f.offset = offset
+        for line in move lines { f.calls.line(line) }
+    }
+    let launches = f.calls.running()
+    let agy = match f.calls {
+        .Agy(_) => true,
+        _ => false,
+    }
+    let opencode = match f.calls {
+        .OpenCode(_) => true,
+        _ => false,
+    }
+    let claude = match f.calls {
+        .Claude(_) => true,
+        _ => false,
+    }
+    if claude {
+        let any_empty = false
+        for i in 0..launches.len() {
+            if launches[i].agent.is_empty() { any_empty = true; break }
+        }
+        if any_empty { f.read_metas() }
+    }
+    let out: Vec<(Launch, Option<str>, Option<std.time.Timestamp>)> = []
+    for l in move launches {
+        if agy && !l.agent.is_empty() && bp.chat.agy_subagents.killed(f.path, l.agent) { continue }
+        let file = f.file_of(l)
+        let child: Option<bp.chat.opencode_subagents.Child> = .None
+        if opencode {
+            if file is .Some(path) { child = bp.chat.opencode_subagents.child(path) }
+        }
+        if child is .Some(c) && c.idle { continue }
+        let written: Option<std.time.Timestamp> = .None
+        if child is .Some(c) {
+            written = .Some(c.written)
+        } else if file is .Some(path) {
+            if bp.files.stat(path) is .Some(st) { written = .Some(st.modified) }
+        }
+        let since: Option<std.time.Timestamp> = if written is .Some(_) {
+            written
+        } else {
+            match bp.timeutil.parse(l.at) {
+                .Some(st) => .Some(std.time.Timestamp { ns: st.ns }),
+                .None => .None,
+            }
+        }
+        if since is .Some(t) && std.time.between(t, now).ns > STALE { continue }
+        out.push((l, file, written))
+    }
+    out
+}
+
+priv fn Followed.file_of(f: Followed, l: Launch) -> Option<str> needs { bp.Sys } {
+    match f.calls {
+        .Agy(_) => if l.agent.is_empty() { .None } else { bp.chat.agy_subagents.transcript_of(f.path, l.agent) },
+        .OpenCode(_) => if l.agent.is_empty() {
+            .None
+        } else {
+            bp.chat.opencode_subagents.session_of_child(f.path, l.agent)
+        },
+        .Claude(_) => {
+            let agent: view str = if l.agent.is_empty() {
+                match f.metas.get_view(l.call) {
+                    .Some(a) => a,
+                    .None => return .None,
+                }
+            } else {
+                l.agent
+            }
+            .Some(std.path.join(f.folder(), "agent-$agent.jsonl"))
+        },
+    }
+}
+
+priv fn Followed.folder(f: Followed) -> str {
+    let base = std.path.with_extension(f.path, "") ?? f.path.clone()
+    std.path.join(base, "subagents")
+}
+
+priv fn Followed.read_metas(mut f: Followed) needs { bp.Sys } {
+    let entries = try { std.sys.Fs.list(f.folder())? } catch { _ => return }
+    for e in entries {
+        let name = e.name.clone()
+        if !name.starts_with("agent-") || !name.ends_with(".meta.json") { continue }
+        let rest: view str = name["agent-".len()..]
+        let agent: view str = rest[..rest.len() - ".meta.json".len()]
+        let p: str = "${std.path.join(f.folder(), name)}"
+        if f.read_metas.contains(p) { continue }
+        let text = try { bp.files.read(p)? } catch { _ => .None }
+        let meta: Option<bp.json.Value> = if text is .Some(t) {
+            try { .Some(bp.json.parse(t)?) } catch { _ => .None }
+        } else {
+            .None
+        }
+        if meta is .Some(m) {
+            let call = bp.json.str_at(m, "toolUseId")
+            if !call.is_empty() { f.metas.insert(call.to_owned(), agent.to_owned()) }
+        }
+        let _ = f.read_metas.insert(p)
+    }
+}
+
+priv fn Followed.doing_of(mut f: Followed, file: str) -> str needs { bp.Sys } {
+    if f.calls is .OpenCode(_) { return bp.chat.opencode_subagents.latest_call(file) ?? "" }
+    let st = bp.files.stat(file) ?? { return "" }
+    let at = st.modified.ns
+    let len = st.len
+    if f.doing.get_view(file) is .Some(d) {
+        if d.at == at && d.len == len { return d.words.clone() }
+    }
+    let tail_text = tail(file, len) ?? ""
+    let lines = bp.rs.lines(tail_text)
+    let words: Option<str> = match f.calls {
+        .Agy(_) => bp.chat.agy_subagents.latest_call(lines),
+        .Claude(_) => latest_call(lines),
+        .OpenCode(_) => latest_call(lines),
+    }
+    let words = words ?? ""
+    f.doing.insert("$file", Doing { at, len, words: words.clone() })
+    words
+}
+
+priv fn tail(file: str, len: u64) -> Option<str> needs { bp.Sys } {
+    let from = if len > TAIL_BYTES { len - TAIL_BYTES } else { 0 }
+    let bytes = try { bp.files.read_part(file, from, len)? } catch { _ => return .None }
+    let text = bytes.into_str_lossy()
+    let lines = bp.rs.lines(text)
+    let start: u64 = if from > 0 { 1 } else { 0 }
+    let out: str = ""
+    for i in start..lines.len() {
+        if i > start { out.push("\n") }
+        out.push(lines[i])
+    }
+    return .Some(out)
+}
+
+priv fn latest_call(lines: [view str]) -> Option<str> {
+    let last: Option<bp.chat.records.Call> = .None
+    for i in 0..lines.len() {
+        if !lines[i].contains("\"tool_use\"") { continue }
+        for r in move bp.chat.records.parse_sidechain(lines[i]) {
+            match move r {
+                .Call(c) => last = .Some(c),
+                _ => {},
+            }
+        }
+    }
+    match last {
+        .Some(c) => .Some(bp.chat.items.doing_words(c)),
+        .None => .None,
+    }
+}

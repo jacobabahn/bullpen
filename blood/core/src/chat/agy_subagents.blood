@@ -9,22 +9,233 @@
 /// conversation's transcript.
 namespace bp.chat.agy_subagents
 
+priv const CREATED: str = "Created the following subagent:"
+priv const ALL_STOPPED: str = "All your subagents and background tasks have been stopped"
+priv const KILLED: str = "SUBAGENT_STATE_KILLED"
+
 pub struct Launches {
     pub launches: Vec<bp.chat.subagents.Launch> = []
     /// The calls that wait for their results, in order: a sub-agent's call's ID, None for another's.
     priv unanswered: Vec<Option<str>> = []
 }
 
-pub fn Launches.line(mut l: Launches, line: str) { bp.todo("chat.agy_subagents.Launches.line") }
+pub fn Launches.new() -> Launches { Launches {} }
 
-pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.agy_subagents.Launches.running") }
+pub fn Launches.line(mut l: Launches, line: str) {
+    let says = line.contains("invoke_subagent") || line.contains("send_message")
+        || line.contains("manage_subagents") || line.contains("SYSTEM_MESSAGE") || line.contains(CREATED)
+    if l.unanswered.is_empty() && !says { return }
+    let v = try { bp.json.parse(line)? } catch { _ => return }
+    let r: [bp.json.Field] = match bp.json.as_obj(v) {
+        .Some(o) => o,
+        .None => return,
+    }
+    match bp.json.s(r, "type") {
+        "PLANNER_RESPONSE" => l.planned(bp.chat.agy.records(r)),
+        "SYSTEM_MESSAGE" => {
+            let content = bp.json.s(r, "content")
+            l.told(content)
+        },
+        _ => {
+            for rec in move bp.chat.agy.records(r) {
+                match move rec {
+                    .Result(o) => l.answered(move o),
+                    _ => {},
+                }
+            }
+        },
+    }
+}
 
-pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.agy_subagents.Launches.wakeable") }
+priv fn Launches.planned(mut l: Launches, move records: Vec<bp.chat.records.Record>) {
+    l.unanswered.clear()
+    for rec in move records {
+        match move rec {
+            .Call(c) => {
+                let launch: Option<str> = if c.name == "invoke_subagent" { .Some(c.id.clone()) } else { .None }
+                l.call(move c)
+                l.unanswered.push(move launch)
+            },
+            _ => {},
+        }
+    }
+}
 
-pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) { bp.todo("chat.agy_subagents.Launches.resume") }
+priv fn Launches.call(mut l: Launches, move c: bp.chat.records.Call) {
+    if c.name == "invoke_subagent" {
+        let role_name = bp.json.str_at(c.input, "Role")
+        let type_name = bp.json.str_at(c.input, "TypeName")
+        let role: view str = if !bp.rs.trim(role_name).is_empty() { role_name }
+            else if !bp.rs.trim(type_name).is_empty() { type_name }
+            else { "Agent" }
+        let role_text = bp.rs.trim(role).to_owned()
+        let kind = type_name.to_owned()
+        l.launches.push(bp.chat.subagents.Launch {
+            call: c.id,
+            role: role_text,
+            kind,
+            at: c.at,
+        })
+    } else if c.name == "send_message" {
+        let to = bp.json.str_at(c.input, "Recipient")
+        if !to.is_empty() {
+            for i in 0..l.launches.len() {
+                if l.launches[i].agent == to { l.launches[i].ended = false }
+            }
+        }
+    } else if c.name == "manage_subagents" {
+        match bp.json.str_at(c.input, "Action") {
+            "kill_all" => {
+                for i in 0..l.launches.len() { l.launches[i].ended = true }
+            },
+            "kill" => {
+                if bp.json.in_(c.input, "ConversationIds") is .Some(v) {
+                    if bp.json.as_list(v) is .Some(ids) {
+                        for idv in ids {
+                            if bp.json.as_str(idv) is .Some(id) { l.ended_by(id) }
+                        }
+                    }
+                }
+            },
+            _ => {},
+        }
+    }
+}
 
-pub fn transcript_of(agents: str, agent: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.agy_subagents.transcript_of") }
+priv fn Launches.answered(mut l: Launches, move o: bp.chat.records.Outcome) {
+    let made: Option<str> = created(o.text)
+    let idx: Option<u64> = .None
+    match l.unanswered.try_remove(0) {
+        .Some(.Some(call)) => {
+            for i in 0..l.launches.len() {
+                if l.launches[i].call == call {
+                    idx = .Some(i)
+                    break
+                }
+            }
+        },
+        .Some(.None) => {},
+        .None => {
+            if made is .Some(_) {
+                for i in 0..l.launches.len() {
+                    if l.launches[i].agent.is_empty() && !l.launches[i].ended {
+                        idx = .Some(i)
+                        break
+                    }
+                }
+            }
+        },
+    }
+    if idx is .Some(i) {
+        match move made {
+            .Some(agent) => l.launches[i].agent = agent,
+            .None => if o.error { l.launches[i].ended = true },
+        }
+    }
+}
 
-pub fn killed(agents: str, agent: str) -> bool needs { bp.Sys } { bp.todo("chat.agy_subagents.killed") }
+priv fn Launches.told(mut l: Launches, content: str) {
+    let who = sender(content) ?? { return }
+    if who == "system" && content.contains(ALL_STOPPED) {
+        for i in 0..l.launches.len() { l.launches[i].ended = true }
+    } else {
+        l.ended_by(who)
+    }
+}
 
-pub fn latest_call(lines: [view str]) -> Option<str> { bp.todo("chat.agy_subagents.latest_call") }
+priv fn Launches.ended_by(mut l: Launches, agent: str) {
+    for i in 0..l.launches.len() {
+        if l.launches[i].agent == agent { l.launches[i].ended = true }
+    }
+}
+
+pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> {
+    let out: Vec<bp.chat.subagents.Launch> = []
+    for i in 0..l.launches.len() {
+        if !l.launches[i].ended { out.push(l.launches[i].clone()) }
+    }
+    out
+}
+
+pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> {
+    let out: Vec<bp.chat.subagents.Launch> = []
+    for i in 0..l.launches.len() {
+        if l.launches[i].ended && !l.launches[i].agent.is_empty() { out.push(l.launches[i].clone()) }
+    }
+    out
+}
+
+pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) {
+    l.launches = launches
+}
+
+priv fn created(text: str) -> Option<str> {
+    let t = bp.rs.trim_start(text)
+    if !t.starts_with(CREATED) { return .None }
+    let rest: view str = t[CREATED.len()..]
+    let at = std.json.skip_ws(rest, 0)
+    let value = try { bp.json.parse_at(rest, mut at)? } catch { _ => return .None }
+    let id = bp.json.str_at(value, "conversationId")
+    if id.is_empty() { .None } else { .Some(id.to_owned()) }
+}
+
+priv fn sender(content: str) -> Option<view str> from { content } {
+    let at = content.find("[Message] ") ?? { return .None }
+    let base = at + "[Message] ".len()
+    let header: view str = content[base..]
+    let sp = header.find(" content=") ?? header.len()
+    let line_end = base + sp
+    if line_end == base { return .None }
+    let nl: Option<u64> = try { .Some(content[base..line_end].find("\n")?) } catch { _ => .None }
+    let first_end = if nl is .Some(r) { base + r } else { line_end }
+    if nl is .Some(_) && first_end > base && content.byte(first_end - 1) == '\r' { first_end -= 1 }
+    let pos: u64 = base
+    while pos <= first_end {
+        let rel = content[pos..first_end].find(" ") ?? (first_end - pos)
+        let end = pos + rel
+        if content[pos..end].starts_with("sender=") {
+            return .Some(content[pos + "sender=".len()..end])
+        }
+        if end >= first_end { break }
+        pos = end + 1
+    }
+    .None
+}
+
+pub fn transcript_of(agents: str, agent: str) -> Option<str> needs { bp.Sys } {
+    let p1 = std.path.parent(agents) ?? { return .None }
+    let p2 = std.path.parent(p1) ?? { return .None }
+    let p3 = std.path.parent(p2) ?? { return .None }
+    let p4 = std.path.parent(p3) ?? { return .None }
+    bp.chat.agy.transcript(std.path.join(p4, agent))
+}
+
+pub fn killed(agents: str, agent: str) -> bool needs { bp.Sys } {
+    let p1 = std.path.parent(agents) ?? { return false }
+    let generated = std.path.parent(p1) ?? { return false }
+    let file = std.path.join(std.path.join(generated, "subagents"), "$agent.json")
+    let text = try { bp.files.read(file)? } catch { _ => return false }
+    let v: Option<bp.json.Value> = if text is .Some(t) {
+        try { .Some(bp.json.parse(t)?) } catch { _ => .None }
+    } else {
+        .None
+    }
+    if v is .Some(val) { bp.json.str_at(val, "state") == KILLED } else { false }
+}
+
+pub fn latest_call(lines: [view str]) -> Option<str> {
+    let last: Option<bp.chat.records.Call> = .None
+    for i in 0..lines.len() {
+        if !lines[i].contains("\"tool_calls\"") { continue }
+        for r in move bp.chat.records.parse(lines[i]) {
+            match move r {
+                .Call(c) => last = .Some(c),
+                _ => {},
+            }
+        }
+    }
+    match last {
+        .Some(c) => .Some(bp.chat.items.doing_words(c)),
+        .None => .None,
+    }
+}

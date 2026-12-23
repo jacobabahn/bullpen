@@ -10,15 +10,98 @@ namespace bp.chat.opencode_subagents
 
 pub struct Launches { pub launches: Vec<bp.chat.subagents.Launch> = [] }
 
-pub fn Launches.line(mut l: Launches, line: str) { bp.todo("chat.opencode_subagents.Launches.line") }
+pub fn Launches.new() -> Launches { Launches {} }
 
-pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.opencode_subagents.Launches.running") }
+pub fn Launches.line(mut l: Launches, line: str) {
+    if !line.contains("\"subagent\"") { return }
+    let v = try { bp.json.parse(line)? } catch { _ => return }
+    let data: [bp.json.Field] = bp.json.obj(bp.json.as_obj(v) ?? [], "data")
+    let row = bp.json.str_at(v, "row")
+    if row == "part" {
+        if bp.json.s(data, "name") == "subagent" { l.called(v, data) }
+    } else if row == "synthetic" {
+        let meta = bp.json.obj(data, "metadata")
+        if bp.json.s(meta, "source") == "subagent" {
+            l.ended_by(bp.json.s(meta, "childID"))
+        }
+    }
+}
 
-pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> { bp.todo("chat.opencode_subagents.Launches.wakeable") }
+priv fn Launches.called(mut l: Launches, v: bp.json.Value, p: [bp.json.Field]) {
+    let id = bp.json.s(p, "id")
+    let state = bp.json.obj(p, "state")
+    let input = bp.json.obj(state, "input")
+    let again = bp.json.s(input, "sessionID")
+    if !again.is_empty() {
+        for i in 0..l.launches.len() {
+            if l.launches[i].agent == again { l.launches[i].ended = false }
+        }
+        return
+    }
+    if id.is_empty() { return }
+    let idx: Option<u64> = .None
+    for i in 0..l.launches.len() {
+        if l.launches[i].call == id {
+            idx = .Some(i)
+            break
+        }
+    }
+    if idx is .None {
+        l.launches.push(bp.chat.subagents.Launch {
+            call: id.to_owned(),
+            at: bp.json.str_at(v, "at").to_owned(),
+        })
+        idx = .Some(l.launches.len() - 1)
+    }
+    let i = idx ?? { return }
+    let description = bp.json.s(input, "description")
+    let agent = bp.json.s(input, "agent")
+    let role: view str = if !bp.rs.trim(description).is_empty() { description }
+        else if !bp.rs.trim(agent).is_empty() { agent }
+        else { "Agent" }
+    l.launches[i].role = bp.rs.trim(role).to_owned()
+    l.launches[i].kind = agent.to_owned()
+    match bp.json.s(state, "status") {
+        "error" => l.launches[i].ended = true,
+        "completed" => {
+            let meta = bp.json.obj(state, "metadata")
+            l.launches[i].agent = bp.json.s(meta, "sessionID").to_owned()
+        },
+        _ => {},
+    }
+}
 
-pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) { bp.todo("chat.opencode_subagents.Launches.resume") }
+priv fn Launches.ended_by(mut l: Launches, child: str) {
+    if child.is_empty() { return }
+    for i in 0..l.launches.len() {
+        if l.launches[i].agent == child { l.launches[i].ended = true }
+    }
+}
 
-pub fn session_of_child(parent: str, child: str) -> Option<str> { bp.todo("chat.opencode_subagents.session_of_child") }
+pub fn Launches.running(l: Launches) -> Vec<bp.chat.subagents.Launch> {
+    let out: Vec<bp.chat.subagents.Launch> = []
+    for i in 0..l.launches.len() {
+        if !l.launches[i].ended { out.push(l.launches[i].clone()) }
+    }
+    out
+}
+
+pub fn Launches.wakeable(l: Launches) -> Vec<bp.chat.subagents.Launch> {
+    let out: Vec<bp.chat.subagents.Launch> = []
+    for i in 0..l.launches.len() {
+        if l.launches[i].ended && !l.launches[i].agent.is_empty() { out.push(l.launches[i].clone()) }
+    }
+    out
+}
+
+pub fn Launches.resume(mut l: Launches, move launches: Vec<bp.chat.subagents.Launch>) {
+    l.launches = launches
+}
+
+pub fn session_of_child(parent: str, child: str) -> Option<str> {
+    let (db, _) = bp.chat.opencode.session_of(parent) ?? { return .None }
+    .Some(bp.chat.opencode.session_path(db, child))
+}
 
 @derive(Copy)
 pub struct Child {
@@ -26,6 +109,36 @@ pub struct Child {
     pub idle: bool
 }
 
-pub fn child(path: str) -> Option<Child> needs { bp.Sys } { bp.todo("chat.opencode_subagents.child") }
+pub fn child(path: str) -> Option<Child> needs { bp.Sys } {
+    let (db, session) = bp.chat.opencode.session_of(path) ?? { return .None }
+    let c = try { bp.chat.opencode.open(db)? } catch { _ => return .None }
+    defer bsqlite.Database.close(move c)
+    let rows = try {
+        c.query_params(
+            "SELECT type, time_updated FROM session_message WHERE session_id = ?1 ORDER BY seq DESC LIMIT 1",
+            [.text(session)],
+        )?
+    } catch { _ => return .None }
+    if rows.is_empty() { return .None }
+    let kind = try { bp.chat.opencode.text_in(rows, 0, 0)? } catch { _ => return .None }
+    let at = try { bp.chat.opencode.int_in(rows, 0, 1)? } catch { _ => return .None }
+    let ms = std.num.clamp(at, 0, 9_223_372_036_854)
+    .Some(Child { written: std.time.Timestamp { ns: ms * 1_000_000 }, idle: kind == "idle" })
+}
 
-pub fn latest_call(path: str) -> Option<str> needs { bp.Sys } { bp.todo("chat.opencode_subagents.latest_call") }
+pub fn latest_call(path: str) -> Option<str> needs { bp.Sys } {
+    let (db, session) = bp.chat.opencode.session_of(path) ?? { return .None }
+    let c = try { bp.chat.opencode.open(db)? } catch { _ => return .None }
+    defer bsqlite.Database.close(move c)
+    let rows = try {
+        let sql: str = "SELECT data FROM session_part WHERE session_id = ?1 AND type = 'tool'"
+        sql.push(" ORDER BY time_created DESC LIMIT 1")
+        c.query_params(sql, [.text(session)])?
+    } catch { _ => return .None }
+    if rows.is_empty() { return .None }
+    let data = try { bp.chat.opencode.text_in(rows, 0, 0)? } catch { _ => return .None }
+    let p = try { bp.json.parse(data)? } catch { _ => return .None }
+    let cwd = bp.chat.opencode.directory(mut c, session)
+    let call = bp.chat.opencode.call(p, "", "", "", cwd)
+    .Some(bp.chat.items.doing_words(call))
+}
