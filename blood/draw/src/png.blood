@@ -1,7 +1,10 @@
 /// Writing an image as PNG (8-bit RGBA, straight alpha), for the terminal and for
-/// `--render`: each row filtered the way that leaves it smallest (none, against the
-/// pixel to its left, or against the row above), then zlib.
+/// `--render`: each row filtered (against the row above, or the pixel to its left), then zlib.
 namespace draw.png
+
+/// Measured on what 40 keys of the board send, a key: 3 takes 1.3 ms for 24.3 KB; 1 and 2 save
+/// 0.3 ms and cost 1.5 KB; 6 takes 4.1 ms for 22.0 KB, and 4 and 5 more than 6.
+const LEVEL: u8 = 3
 
 pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
     let w: u64 = pm.w.to_u64()
@@ -10,7 +13,8 @@ pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
     let rgba: Vec<u8> = std.bytes.Bytes.zeroed(n).into_vec()
     let src: [u8] = pm.data.view_of()
     let count: u64 = src.len / 4
-    let un: Vec<u8> = []
+    let was: u32 = 0
+    let straight: u32 = 0
     {
         let dst: [u8] = rgba.slice_mut(0, n)
         for i in 0..count {
@@ -21,14 +25,13 @@ pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
             } else if a == 255 {
                 std.bytes.store_u32_le_slice(mut dst, at, std.bytes.load_u32_le(src, at))
             } else {
-                if un.is_empty() {
-                    un = unmultiplied()
+                let word = std.bytes.load_u32_le(src, at)
+                if word != was {
+                    was = word
+                    let c = draw.skia.demultiply([src[at], src[at + 1], src[at + 2], a])
+                    straight = c[0].to_u32() | (c[1].to_u32() << 8) | (c[2].to_u32() << 16) | (a.to_u32() << 24)
                 }
-                let base: u64 = a.to_u64() << 8
-                let r: u32 = un[base | src[at].to_u64()].to_u32()
-                let g: u32 = un[base | src[at + 1].to_u64()].to_u32()
-                let b: u32 = un[base | src[at + 2].to_u64()].to_u32()
-                let word: u32 = r | (g << 8) | (b << 16) | (a.to_u32() << 24)
+                let word = straight
                 std.bytes.store_u32_le_slice(mut dst, at, word)
             }
         }
@@ -44,7 +47,7 @@ pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
         let into: [u8] = raw.slice_mut(y * (stride + 1), (y + 1) * (stride + 1))
         filter(row, above, has_above, mut into)
     }
-    let compressed: Vec<u8> = std.compress.deflate.deflate_zlib_level(raw.view_of(), 6u8)
+    let compressed: Vec<u8> = std.compress.deflate.deflate_zlib_level(raw.view_of(), LEVEL)
     let out: Vec<u8> = Vec.with_capacity_u8(compressed.len() + 57)
     out.push_bytes(b"\x89PNG\r\n\x1a\n")
     let ihdr: Vec<u8> = Vec.with_capacity_u8(13)
@@ -57,58 +60,31 @@ pub fn encode(pm: draw.skia.Pixmap) -> Vec<u8> {
     out
 }
 
-/// Each premultiplied channel `v` at alpha `a`, straight (at `a << 8 | v`): as
-/// tiny-skia's `demultiply` makes it, worked out once.
-priv fn unmultiplied() -> Vec<u8> {
-    let t: Vec<u8> = std.bytes.Bytes.zeroed(65536).into_vec()
-    for a in 1u32..256u32 {
-        for v in 0u32..a + 1u32 {
-            let a8 = a.to_u8()
-            let v8 = v.to_u8()
-            let c = draw.skia.demultiply([v8, v8, v8, a8])
-            t[((a << 8) | v).to_u64()] = c[0]
-        }
+/// Each byte of a less b's, into `into`.
+priv fn less(a: [u8], b: [u8], mut into: [u8]) {
+    let n = into.len
+    let i: u64 = 0
+    while i + 16 <= n {
+        std.simd.u8x16.store(std.simd.u8x16.load(a, i).wrapping_sub(std.simd.u8x16.load(b, i)), mut into, i)
+        i += 16
     }
-    t
+    while i < n {
+        into[i] = a[i].wrapping_sub(b[i])
+        i += 1
+    }
 }
 
-priv fn small(b: u8) -> u32 {
-    let v: u32 = b.to_u32()
-    if v <= 128 { v } else { 256 - v }
-}
-
-/// A row filtered into `into` (the filter's number, then the bytes): by Sub (each byte
-/// less the pixel's to its left) or Up (less the byte above), whichever leaves the
-/// smaller bytes, or not at all.
+/// A row filtered into `into` (the filter's number, then the bytes): by Up when it's the row above
+/// again, which leaves nothing, else by Sub (each byte less the pixel's to its left). To add up
+/// what each filter leaves and take the least costs 0.3 ms a key and saves no bytes.
 priv fn filter(row: [u8], above: [u8], has_above: bool, mut into: [u8]) {
-    let n: u64 = row.len
-    let none_cost: u32 = 0
-    let sub_cost: u32 = 0
-    let up_cost: u32 = 0
-    for i in 0..n {
-        let x: u8 = row[i]
-        none_cost += small(x)
-        let left: u8 = if i >= 4 { row[i - 4] } else { 0 }
-        sub_cost += small(x.wrapping_sub(left))
-        if has_above {
-            up_cost += small(x.wrapping_sub(above[i]))
-        }
-    }
-    if has_above && up_cost < std.num.min(sub_cost, none_cost) {
+    if has_above && std.slice.eq(row, above) {
         into[0] = 2
-        for i in 0..n {
-            into[i + 1] = row[i].wrapping_sub(above[i])
-        }
-    } else if sub_cost < none_cost {
-        into[0] = 1
-        for i in 0..n {
-            let left: u8 = if i >= 4 { row[i - 4] } else { 0 }
-            into[i + 1] = row[i].wrapping_sub(left)
-        }
-    } else {
-        into[0] = 0
-        let _ = std.slice.copy_bytes(mut into[1..n + 1], row)
+        return
     }
+    into[0] = 1
+    for i in 0..4 { into[i + 1] = row[i] }
+    less(row[4..], row, mut into[5..])
 }
 
 priv fn chunk(mut out: Vec<u8>, kind: [u8; 4], data: [u8]) {
