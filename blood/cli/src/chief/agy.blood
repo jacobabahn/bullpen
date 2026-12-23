@@ -27,34 +27,286 @@ pub const UNASKED: str = "it runs with --dangerously-skip-permissions, as chief_
     .concat("first, and only bullpen's hook that refuses its tools that write keeps it from writing files")
 pub const FOLLOW: str = "Start your wait for news first"
 
-pub fn check(argv: [str]) fails { bp.Fail } { bp.todo("chief.agy.check") }
+priv const HOOKS: str = ".agents/hooks.json"
+priv const SKIP: str = "--dangerously-skip-permissions"
+priv const TIMEOUT: u64 = 10
 
-pub fn inherited(move argv: Vec<str>) -> Vec<str> { bp.todo("chief.agy.inherited") }
+priv const WRITES: [str; 11] = [
+    "write",
+    "edit",
+    "replace",
+    "delete",
+    "move",
+    "notebook",
+    "file_change",
+    "code_action",
+    "propose_code",
+    "blob",
+    "commit",
+]
 
-pub fn unasked(argv: [str]) -> bool { bp.todo("chief.agy.unasked") }
+pub fn check(argv: [str]) fails { bp.Fail } {
+    for a in argv {
+        if a == "--settings" || a.starts_with("--settings=") {
+            let words: Vec<str> = []
+            for w in argv { words.push(w.clone()) }
+            fail bp.said("the chief's command `${std.text.join(words, " ")}` has its own --settings: bullpen gives "
+                .concat("an Antigravity chief its own (its folder trusted, so the hook that refuses its file writes ")
+                .concat("runs, and the commands it reads with). Take it out of `chief_cmd`"))
+        }
+    }
+}
 
-pub fn argv(argv: [str], first: str, guide: str) -> Vec<str> fails { bp.Fail } { bp.todo("chief.agy.argv") }
+pub fn inherited(move argv: Vec<str>) -> Vec<str> {
+    if bp.task.is_antigravity(argv) {
+        let out: Vec<str> = []
+        for a in move argv {
+            if a != SKIP { out.push(a) }
+        }
+        return out
+    }
+    argv
+}
 
-pub fn argv_with(argv: [str], move more: Vec<str>) -> Vec<str> fails { bp.Fail } { bp.todo("chief.agy.argv_with") }
+pub fn unasked(argv: [str]) -> bool {
+    for a in argv {
+        if a == SKIP { return true }
+    }
+    false
+}
 
-pub fn settings() -> bp.json.Value { bp.todo("chief.agy.settings") }
+pub fn argv(argv: [str], first: str, guide: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let more: Vec<str> = [
+        "--prompt-interactive",
+        "${first}${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide",
+    ]
+    argv_with(argv, move more)?
+}
 
-pub fn hooks_path() -> str needs { bp.Sys } { bp.todo("chief.agy.hooks_path") }
+pub fn argv_with(argv: [str], move more: Vec<str>) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    check(argv)?
+    guard()?
+    let out: Vec<str> = bp.proc.resolve(argv)
+    out.push("--settings")
+    out.push(bp.json.compact(settings()))
+    for a in move more { out.push(a) }
+    out
+}
 
-pub fn hooks() -> Vec<bp.json.Field> needs { bp.Sys } { bp.todo("chief.agy.hooks") }
+pub fn settings() -> bp.json.Value needs { bp.Sys } {
+    let allow: Vec<bp.json.Value> = []
+    let me = bp.paths.self_bin()
+    allow.push(.Str("command($me)"))
+    for r in READS { allow.push(.Str("command($r)")) }
+    let base = bp.task.agy_settings(cmd.chief.folder())
+    match move base {
+        .Dict(o) => {
+            bp.json.set(mut o, "permissions", .Dict([bp.json.of("allow", .List(allow))]))
+            .Dict(o)
+        },
+        other => other,
+    }
+}
 
-pub fn guard() needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.guard") }
+pub fn hooks_path() -> str needs { bp.Sys } {
+    std.path.join(cmd.chief.folder(), HOOKS)
+}
 
-pub fn unguard() needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.unguard") }
+priv fn run(command: str, otherwise: str) -> str needs { bp.Sys } {
+    let me: Vec<str> = [bp.paths.self_bin(), command.clone()]
+    let started = cmd.rex.with_state(me)
+    let fallback: Vec<str> = ["echo", otherwise.clone()]
+    "${bp.text.shell_join(started)} 2>/dev/null || ${bp.text.shell_join(fallback)}"
+}
 
-pub fn writes(tool: str) -> bool { bp.todo("chief.agy.writes") }
+priv fn hook_command(command: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("type", bp.json.text("command")),
+        bp.json.of("command", bp.json.text(command)),
+        bp.json.of("timeout", .Int(TIMEOUT.to_i64())),
+    ])
+}
 
-pub fn cmd_tool(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.cmd_tool") }
+pub fn hooks() -> Vec<bp.json.Field> needs { bp.Sys } {
+    let deny = bp.json.compact_obj([
+        bp.json.of("decision", bp.json.text("deny")),
+        bp.json.of("reason", bp.json.text("bullpen's check of the chief's tools failed")),
+    ])
+    let tool_hooks: Vec<bp.json.Value> = [hook_command(run("_chief_tool", deny))]
+    let group: Vec<bp.json.Value> = [.Dict([
+        bp.json.of("matcher", bp.json.text("*")),
+        bp.json.of("hooks", .List(tool_hooks)),
+    ])]
+    let tools: bp.json.Value = .Dict([
+        bp.json.of("PreToolUse", .List(group)),
+    ])
+    let stop: Vec<bp.json.Value> = [hook_command(run("_chief_agy_stop", "{}"))]
+    let session: Vec<bp.json.Value> = [hook_command(cmd.agy_hooks.started())]
+    let invocation: Vec<bp.json.Value> = [hook_command(run(cmd.acp.agy_turn.COMMAND, "{}"))]
+    let news: bp.json.Value = .Dict([
+        bp.json.of("Stop", .List(stop)),
+        bp.json.of("SessionStart", .List(session)),
+        bp.json.of("PreInvocation", .List(invocation)),
+    ])
+    let out: Vec<bp.json.Field> = []
+    out.push(bp.json.of(TOOLS, tools))
+    out.push(bp.json.of(NEWS, news))
+    out
+}
 
-pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("chief.agy.cmd_stop") }
+pub fn guard() needs { bp.Sys } fails { bp.Fail } {
+    let path = hooks_path()
+    let read = cmd.news.hook.read_named(path, HOOKS)?
+    let file = read ?? []
+    let ours = hooks()
+    let same = true
+    for f in ours {
+        if bp.json.cloned(file, f.key) != f.value {
+            same = false
+            break
+        }
+    }
+    if same { return }
+    bp.json.extend(mut file, move ours)
+    cmd.news.hook.write(path, file)?
+}
 
-pub fn stuck_words() -> str { bp.todo("chief.agy.stuck_words") }
+pub fn unguard() needs { bp.Sys } fails { bp.Fail } {
+    let path = hooks_path()
+    let found = cmd.news.hook.read_named(path, HOOKS)?
+    let .Some(file) = found else { return }
+    let tools_removed = bp.json.remove(mut file, TOOLS)
+    let news_removed = bp.json.remove(mut file, NEWS)
+    if tools_removed is .None && news_removed is .None { return }
+    if !file.is_empty() {
+        cmd.news.hook.write(path, file)?
+        return
+    }
+    try { std.sys.Fs.remove(path)? } catch { e => fail bp.io(e) }
+    let _ = try std.sys.Fs.remove(std.path.join(cmd.chief.folder(), ".agents"))
+}
 
-pub fn wait_command() -> str needs { bp.Sys } { bp.todo("chief.agy.wait_command") }
+pub fn writes(tool: str) -> bool {
+    let lower = std.text.lower(tool)
+    for w in WRITES {
+        if lower.contains(w) { return true }
+    }
+    false
+}
 
-pub fn first_message(me: str) -> str needs { bp.Sys } { bp.todo("chief.agy.first_message") }
+pub fn cmd_tool(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let input = cmd.news.waiter.hook_input()
+    let call_value = bp.json.cloned(input, "toolCall")
+    let call: Vec<bp.json.Field> = match move call_value {
+        .Dict(o) => o,
+        _ => [],
+    }
+    let name = bp.json.s(call, "name")
+    if !writes(name) {
+        bp.println(bp.json.compact_obj([bp.json.of("decision", bp.json.text(LEAVE_IT))]))
+        return 0
+    }
+    let args: str = if bp.json.has(call, "args") {
+        bp.json.compact(bp.json.cloned(call, "args"))
+    } else {
+        ""
+    }
+    let shown = "$name $args"
+    let command_text = bp.rs.trim_end(shown).to_owned()
+    let entry: Vec<bp.json.Field> = [
+        bp.json.of("act", bp.json.text(name)),
+        bp.json.of("command", bp.json.text(command_text)),
+        bp.json.of("outcome", bp.json.text("refused")),
+        bp.json.of("said", bp.json.text(REFUSED)),
+    ]
+    match (try cmd.chief.log.add(move entry)) {
+        .Ok(_) => {},
+        .Err(err) => cmd.lines.eprintln("bullpen: the chief's log wasn't written: ${std.text.show(err)}"),
+    }
+    let reason = "bullpen: ${REFUSED}"
+    bp.println(bp.json.compact_obj([
+        bp.json.of("decision", bp.json.text("deny")),
+        bp.json.of("reason", bp.json.text(reason)),
+    ]))
+    0
+}
+
+pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let input = cmd.news.waiter.hook_input()
+    cmd.agy_resume.tell_rex(input)
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let its = if block.is_empty() {
+        false
+    } else {
+        let rec = cmd.chief.record()
+        bp.json.s(rec, "block") == block
+    }
+    if its {
+        cmd.news.chief_waiter.keep_chat(
+            bp.json.s(input, "conversationId"),
+            bp.json.s(input, "transcriptPath"),
+        )?
+    }
+    let go_on = if !its {
+        false
+    } else if bp.json.s(input, "terminationReason") != "NO_TOOL_CALL" {
+        false
+    } else if bp.json.yes(input, "continuationActive") {
+        false
+    } else if cmd.news.chief_waiter.has_waiter() {
+        false
+    } else {
+        nudge()?
+    }
+    if go_on { cmd.acp.chief.soon() }
+    let answer: bp.json.Value = if go_on {
+        let reason = "${bp.marks.NO_WAIT} Run `${wait_command()}` in the background (with a short WaitMsBeforeAsync, "
+            .concat("not as a daemon), then end your turn: it ends, and wakes you, when news comes.")
+        .Dict([
+            bp.json.of("decision", bp.json.text("continue")),
+            bp.json.of("reason", bp.json.text(reason)),
+        ])
+    } else {
+        .Dict([])
+    }
+    bp.println(bp.json.compact(answer))
+    0
+}
+
+priv fn nudge() -> bool needs { bp.Sys } fails { bp.Fail } {
+    let (nudged, gave_up) = cmd.news.chief_waiter.update_wait({ mut w =>
+        let old: u64 = match bp.json.at(w, bp.fleet.chief.NUDGED) {
+            .Some(.Int(n)) => if n >= 0 { n.to_u64() } else { 0 },
+            _ => 0,
+        }
+        let n = old + 1
+        let capped = std.num.min(n, bp.fleet.chief.NUDGES + 1)
+        bp.json.set(mut w, bp.fleet.chief.NUDGED, .Int(capped.to_i64()))
+        (n, n == bp.fleet.chief.NUDGES + 1)
+    })?
+    if gave_up {
+        let entry: Vec<bp.json.Field> = [
+            bp.json.of("act", bp.json.text("news")),
+            bp.json.of("outcome", bp.json.text("failed")),
+            bp.json.of("said", bp.json.text(stuck_words())),
+        ]
+        cmd.chief.log.add(move entry)?
+    }
+    nudged <= bp.fleet.chief.NUDGES
+}
+
+pub fn stuck_words() -> str {
+    "its wait for news (`chief news --wait`) didn't start after ${bp.fleet.chief.NUDGES} reminders running, "
+        .concat("so its Stop hook stopped asking: its news is typed into its pane meanwhile. See its pane for why ")
+        .concat("(a tool refused, or failing)")
+}
+
+pub fn wait_command() -> str needs { bp.Sys } {
+    let words: Vec<str> = [bp.paths.self_bin(), "chief", "news", "--wait"]
+    bp.text.shell_join(words)
+}
+
+pub fn first_message(me: str) -> str needs { bp.Sys } {
+    "${bp.chat.agy.CHIEF_OPENS} The bullpen CLI is $me. ${FOLLOW}, as your guide says. "
+        .concat("Then run `$me repos` and `$me ls --all-repos`, and say in one short line that you are ready.")
+}

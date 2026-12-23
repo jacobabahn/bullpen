@@ -1,0 +1,56 @@
+/// Tests of opencode.blood: when an OpenCode coordinator goes on, and its hook's command.
+namespace cmd.news.opencode
+
+priv fn idle(finish: str, continued: bool) -> Vec<bp.json.Field> {
+    let fields: Vec<bp.json.Field> = [
+        bp.json.of("agent", bp.json.text("opencode")),
+        bp.json.of("sessionID", bp.json.text("ses_x")),
+        bp.json.of("finish", bp.json.text(finish)),
+        bp.json.of("continued", .Bool(continued)),
+    ]
+    fields
+}
+
+priv fn repo(dir: str, news: str, program: str) -> bp.repo.Repo {
+    let coordinators: Vec<bp.json.Value> = [
+        .Dict([
+            bp.json.of("id", bp.json.text("c1")),
+            bp.json.of("block", bp.json.text("blk1")),
+        ]),
+    ]
+    let cfg: Vec<bp.json.Field> = [
+        bp.json.of("news", bp.json.text(news)),
+        bp.json.of("coordinator_cmd", .List([bp.json.text(program)])),
+        bp.json.of("coordinators", .List(coordinators)),
+    ]
+    bp.repo.Repo { root: "/proj", dir: dir.clone(), cfg, own: Set.new() }
+}
+
+test "only a turn that ended by itself with no wait goes on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env.dir, "wake", "opencode")
+        let ended = idle("stop", false)
+        assert needs_a_wait(r, "blk1", ended)
+        assert !needs_a_wait(r, "blk9", ended)
+        assert !needs_a_wait(r, "blk1", idle("stop", true))
+        for finish in ["error", "tool-calls", ""] {
+            assert !needs_a_wait(r, "blk1", idle(finish, false))
+        }
+        assert !needs_a_wait(repo(env.dir, "type", "opencode"), "blk1", ended)
+        assert !needs_a_wait(repo(env.dir, "wake", "claude"), "blk1", ended)
+        let _ = cmd.news.wake.update_wait(r, "c1", { mut w => bp.json.set(mut w, "paused", bp.json.text("now")) })?
+        assert !needs_a_wait(r, "blk1", ended)
+    }
+}
+
+test "its hook runs the stop and answers json whatever happens" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let c = command(repo(env.dir, "wake", "opencode"))
+        assert c.contains(" _opencode_stop")
+        assert c.ends_with("2>/dev/null || echo '{}'")
+    }
+}

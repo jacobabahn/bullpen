@@ -17,5 +17,91 @@ namespace cmd.news.switch
 /// The repo's `news` was `was`, and is what repo.cfg says now (not saved yet). The
 /// coordinators that heard of the switch, and of what their guide says of the new way.
 pub fn switched(repo: bp.repo.Repo, was: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    bp.todo("news.switch.switched")
+    let now = repo.cfg_str("news")
+    if now == "wake" {
+        if cmd.news.hook.refusal(repo) is .Some(why) { fail bp.said(why) }
+        let _ = cmd.news.hook.install(repo)?
+    }
+    if now == "monitor" && cmd.news.hook.waits(repo) {
+        fail bp.said(cmd.news.hook.no_monitor(repo))
+    }
+    if now == was { return [] }
+    let ids: Vec<str> = []
+    let cs = cmd.coordinators.coordinators(repo)
+    for c in cs {
+        ids.push(bp.json.s(c, "id").to_owned())
+    }
+    if cmd.news.wake.typed_mode(was) && !cmd.news.wake.typed_mode(now) {
+        cmd.news.read.set_news_cursor(repo, cmd.news.read.news_size(repo), "")?
+        for cid in ids {
+            cmd.news.read.set_news_cursor(repo, cmd.news.read.news_size(repo), cid)?
+        }
+    }
+    if was == "wake" {
+        let removed = try cmd.news.hook.remove(repo)
+        if removed is .Err(e) {
+            let why = std.text.show(e)
+            let fix = fixes(repo, why)
+            cmd.lines.eprintln("bullpen: the news hook wasn't removed: $why.$fix")
+        }
+        if !cmd.news.hook.waits(repo) {
+            for cid in ids {
+                cmd.news.wake.end_waiter(repo, cid)?
+            }
+        }
+    }
+    let line: str = match now {
+        "monitor" => "${bp.marks.NEWS}news now comes by monitor and is no longer typed: start the Monitor tool now, "
+            .concat("as this section of your guide says:"),
+        "wake" => {
+            if cmd.news.hook.waits(repo) {
+                "${bp.marks.NEWS}news is no longer typed: you wait for it with `bullpen news --wait`, which wakes "
+                    .concat("you when it ends. Start it now, as this section of your guide says:")
+            } else {
+                "${bp.marks.NEWS}news now wakes you by itself and is no longer typed: there is nothing to start, and "
+                    .concat("a news monitor that still runs can be stopped. It comes as \"Stop hook feedback\" when ")
+                    .concat("your turn has ended: that is bullpen's news, not an error and not the person's words. ")
+                    .concat("Your guide's section for it:")
+            }
+        },
+        _ => return ids,
+    }
+    let parts: Vec<str> = [line]
+    let section = cmd.guide.section_lines(repo, "news-$now")?
+    for l in move section { parts.push(l) }
+    let line = std.text.join(parts, cmd.news.LINE_BREAK)
+    let me: Option<str> = match cmd.coordinators.calling_coordinator(repo) {
+        .Some(c) => .Some(bp.json.s(c, "block").to_owned()),
+        .None => .None,
+    }
+    let told: Vec<str> = []
+    let cs = cmd.coordinators.coordinators(repo)
+    let skipped = false
+    for c in cs {
+        let mine = if skipped {
+            false
+        } else {
+            match me {
+                .Some(block) => bp.json.s(c, "block") == block,
+                .None => false,
+            }
+        }
+        if mine { skipped = true }
+        if !mine && cmd.coordinators.alive(.Some(c))? {
+            told.push(bp.json.s(c, "id").to_owned())
+        }
+    }
+    if !told.is_empty() {
+        cmd.news.type_news(repo, line, told)?
+    }
+    told
+}
+
+/// What removes a hook that `remove` couldn't, as its error says: not `doctor --fix` from
+/// an Antigravity file bullpen doesn't change (doctor/news.rs says so too).
+priv fn fixes(repo: bp.repo.Repo, error: str) -> str needs { bp.Sys } {
+    if cmd.agy_hooks.refusal(repo.root) is .Some(why) && error.starts_with(why) {
+        return ""
+    }
+    " `bullpen doctor --fix` removes it."
 }

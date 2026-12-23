@@ -1,0 +1,138 @@
+/// Tests of agy_resume.blood: the resume command, its signed report, and starting an agent
+/// again in its own conversation.
+namespace cmd.agy_resume
+
+const ID: str = "60ea1f2b-454e-4b59-bc11-4d24cb2c6cd4"
+
+priv fn argv(a: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in a { out.push(w.clone()) }
+    out
+}
+
+priv fn some_value(move v: Option<bp.json.Value>) -> bp.json.Value fails { NotFound } {
+    match move v {
+        .Some(x) => x,
+        .None => fail NotFound {},
+    }
+}
+
+test "it comes back in its conversation with its flags but its first message" {
+    let started = argv([
+        "agy",
+        "--dangerously-skip-permissions",
+        "--settings",
+        "{}",
+        "--model=x",
+        "--prompt-interactive",
+        "Your guide\nfollows",
+        "--add-dir",
+        "/a",
+    ])
+    let want = argv([
+        "agy",
+        "--conversation",
+        ID,
+        "--dangerously-skip-permissions",
+        "--settings",
+        "{}",
+        "--model=x",
+        "--add-dir",
+        "/a",
+    ])
+    assert command(started, ID) == .Some(want)
+    let again = argv([
+        "/bin/agy",
+        "--conversation",
+        "old",
+        "-c",
+        "-i",
+        "hi",
+        "--resume=older",
+        "--mode",
+        "plan",
+    ])
+    assert command(again, ID) == .Some(argv(["/bin/agy", "--conversation", ID, "--mode", "plan"]))
+}
+
+test "one run for a single prompt or without a conversation isnt" {
+    assert command(argv(["agy", "-p", "hi"]), ID) is .None
+    assert command(argv(["agy", "--print=hi"]), ID) is .None
+    assert command(argv(["agy"]), "") is .None
+}
+
+test "the report is signed with the token as the protocol says" {
+    let agy = cmd.agy_proc.AgyProc { pid: 74877, argv: [], cwd: "/tmp/w" }
+    let cmd = argv([
+        "agy",
+        "--conversation",
+        ID,
+        "--settings",
+        r#"{"trustedWorkspaces": ["/tmp/w"]}"#,
+    ])
+    let body = "pid=74877:time=1795543200:argv=YWd5,LS1jb252ZXJzYXRpb24=,"
+        .concat("NjBlYTFmMmItNDU0ZS00YjU5LWJjMTEtNGQyNGNiMmM2Y2Q0,LS1zZXR0aW5ncw==,")
+        .concat("eyJ0cnVzdGVkV29ya3NwYWNlcyI6IFsiL3RtcC93Il19:cwd=L3RtcC93")
+    let mac = "6c723fa29ae7b9195896bd2706081a18bc7a61b1e12e8076ca3649485875891c"
+    let sent = report(agy, cmd, 1795543200, "dummy-token-replace-me")
+    assert sent == .Some("\x1b]7577;${body}:mac=$mac\x1b\\")
+    assert report(agy, cmd, 1795543200, "") is .None
+    assert report(agy, argv(["agy", "a\nb"]), 1795543200, "t") is .None
+}
+
+test "started again it is told why and given its guide only when that changed" {
+    let guide = "The guide."
+    let same: bp.json.Value = .Dict([
+        bp.json.of("chat", bp.json.text(ID)),
+        bp.json.of("guide", bp.json.text(cmd.guide.guide_hash(guide))),
+    ])
+    let flags = again(same, "Start your wait first", guide)
+    assert flags[0] == "--conversation" && flags[1] == ID && flags[2] == "--prompt-interactive"
+    assert flags[3].starts_with("Rex was restarted and came back without you")
+    assert flags[3].ends_with(" Start your wait first, as your guide says.")
+    let changed: bp.json.Value = .Dict([
+        bp.json.of("chat", bp.json.text(ID)),
+        bp.json.of("guide", bp.json.text("older")),
+    ])
+    assert again(changed, "", guide)[3].ends_with("Your guide follows. Follow it from now on.\n\nThe guide.")
+}
+
+test "only antigravitys with a conversation kept is started again" {
+    let agy: Vec<bp.json.Field> = [
+        bp.json.of("agent", bp.json.text("agy")),
+        bp.json.of("chat", bp.json.text(ID)),
+        bp.json.of("guide", bp.json.text("g")),
+    ]
+    let want: Option<bp.json.Value> = .Some(.Dict([
+        bp.json.of("chat", bp.json.text(ID)),
+        bp.json.of("guide", bp.json.text("g")),
+        bp.json.of("agent", bp.json.text("agy")),
+    ]))
+    assert restart_of(agy, { => "" }) == want
+    let waited: Vec<bp.json.Field> = [bp.json.of("agent", bp.json.text("agy"))]
+    let r = some_value(move restart_of(waited, { => ID.clone() }))?
+    assert bp.json.str_at(r, "chat") == ID
+    assert restart_of(waited, { => "" }) is .None
+    let claude: Vec<bp.json.Field> = [
+        bp.json.of("agent", bp.json.text("claude")),
+        bp.json.of("chat", bp.json.text(ID)),
+    ]
+    assert restart_of(claude, { => "" }) is .None
+}
+
+test "an opencode coordinator is started again in its session" {
+    let rec: Vec<bp.json.Field> = [
+        bp.json.of("agent", bp.json.text("opencode")),
+        bp.json.of("chat", bp.json.text("ses_da3587b82ffeUeWx5J7rmVEQOS")),
+        bp.json.of("guide", bp.json.text("g")),
+    ]
+    let r = some_value(move restart_of(rec, { => "" }))?
+    assert restart_agent(r) == .OpenCode
+    let flags = again(r, "", "The guide.")
+    assert flags[0] == "--session"
+    assert flags[1] == "ses_da3587b82ffeUeWx5J7rmVEQOS"
+    assert flags[2] == "--prompt"
+    assert flags[3].starts_with("Rex was restarted and came back without you")
+    let old: bp.json.Value = bp.json.dict([bp.json.of("chat", bp.json.text(ID))])
+    assert restart_agent(old) == .Agy
+}
