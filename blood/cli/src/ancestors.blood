@@ -11,7 +11,8 @@ const DEEPEST: u64 = 64
 priv fn read(pid: i64) -> Option<(i64, str)> needs { bp.Sys } {
     if std.os.target() is .MacOs { return read_mac(pid) }
     let stat = std.sys.Fs.read_text("/proc/$pid/stat") ?? { return .None }
-    let boot = std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? { return .None }
+    let boot = bp.once("ancestors.boot", { => std.sys.Fs.read_text("/proc/sys/kernel/random/boot_id") ?? "" })
+    if boot.is_empty() { return .None }
     let .Some((parent, ticks)) = parent_and_start(stat) else { return .None }
     .Some((parent, "${bp.rs.trim(boot)} $ticks"))
 }
