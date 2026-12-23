@@ -132,6 +132,14 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "_commands" => .Some(cmd_commands(argv)?),
         "_news_kinds" => .Some(cmd.news.kind.cmd_news_kinds(argv)?),
         "_news_log" => .Some(cmd.news.record.cmd_news_log(argv)?),
+        "acp" => .Some(cmd.acp.cmd_acp(argv)?),
+        "_mirror" => .Some(cmd.acp.mirror.cmd_mirror(argv)?),
+        "_agy_turn" => .Some(cmd.acp.agy_turn.cmd_agy_turn(argv)?),
+        "later" => .Some(cmd.backlog.cmd_later(argv)?),
+        "issues" => .Some(cmd.issues.cmd_issues(argv)?),
+        "issue" => .Some(cmd.issues.r#view.cmd_issue(argv)?),
+        "_pickup" => .Some(cmd.backlog.pickup.cmd_pickup(argv)?),
+        "_issues" => .Some(cmd.issues.timer.cmd_timer(argv)?),
         _ => .None,
     }
 }
