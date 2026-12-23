@@ -146,6 +146,8 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "guide" => .Some(cmd.guide.cmd_guide(argv)?),
         "_complete" => .Some(cmd.completions.cmd_complete(argv)?),
         "doctor" => .Some(cmd.doctor.cmd_doctor(argv)?),
+        "config" => .Some(cmd.config.cmd_config(argv)?),
+        "tour" => .Some(cmd.stepper.cmd_tour(argv)?),
         "later" => .Some(cmd.backlog.cmd_later(argv)?),
         "issues" => .Some(cmd.issues.cmd_issues(argv)?),
         "issue" => .Some(cmd.issues.r#view.cmd_issue(argv)?),
