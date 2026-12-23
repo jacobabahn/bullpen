@@ -20,13 +20,47 @@ namespace cmd.tours
 /// The last step's title: the hunks no step of the agent's covers.
 pub const OTHER: str = "Other changes"
 
-pub fn tour_path(repo: bp.repo.Repo, t: [bp.json.Field]) -> str { bp.todo("tours.tour_path") }
+pub fn tour_path(repo: bp.repo.Repo, t: [bp.json.Field]) -> str {
+    std.path.join(std.path.join(repo.dir, "briefs"), "${bp.json.s(t, "id")}.tour.json")
+}
 
-pub fn tour_log(repo: bp.repo.Repo, t: [bp.json.Field]) -> str { bp.todo("tours.tour_log") }
+pub fn tour_log(repo: bp.repo.Repo, t: [bp.json.Field]) -> str {
+    std.path.join(std.path.join(repo.dir, "briefs"), "${bp.json.s(t, "id")}.tour.log")
+}
 
-pub fn comments_path(repo: bp.repo.Repo, t: [bp.json.Field]) -> str { bp.todo("tours.comments_path") }
+pub fn comments_path(repo: bp.repo.Repo, t: [bp.json.Field]) -> str {
+    std.path.join(std.path.join(repo.dir, "briefs"), "${bp.json.s(t, "id")}.tour-comments.json")
+}
 
-pub fn append(log: str, text: str) needs { bp.Sys } fails { std.sys.IoError } { bp.todo("tours.append") }
+pub fn append(log: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log), .Append, 0o666)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+/// Write a task's file as it is: not a save, since its status didn't change.
+priv fn write_task(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    try { bp.json.write_obj(repo.task_path(bp.json.s(t, "id")), t)? } catch { e => fail bp.io(e) }
+}
+
+/// Change task tid's file as it is now, under the tours' lock (tours.lock): read it
+/// again, change it, and write it if change says so. The writer and the commands that
+/// start one, ask it to open the tour, mark it failed or mark it opened all write
+/// t["tour"], so none writes over another with an older copy: each looks again at the
+/// tour here before it changes it. Returns the task as it is.
+pub fn update_task(
+    repo: bp.repo.Repo,
+    tid: str,
+    change: (mut Vec<bp.json.Field>) -> bool,
+) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let held = try { bp.lock.lock(std.path.join(repo.dir, "tours.lock"))? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let t = repo.task(tid)?
+    if change(mut t) {
+        write_task(repo, t)?
+    }
+    t
+}
 
 /// One hunk of a diff: its old and new (start, count), and its text (the @@ line on).
 @derive(Eq)
@@ -47,26 +81,245 @@ pub struct DiffFile {
 }
 
 /// The diff from base to commit, as files (diff_of).
-pub fn diff_files(wt: str, base: str, commit: str) -> Vec<DiffFile> needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.diff_files") }
+pub fn diff_files(wt: str, base: str, commit: str) -> Vec<DiffFile> needs { bp.Sys } fails { bp.Fail } {
+    let args: [str] = [
+        "-c",
+        "core.quotePath=false",
+        "diff",
+        "--no-color",
+        "--no-ext-diff",
+        "--src-prefix=a/",
+        "--dst-prefix=b/",
+        base.clone(),
+        commit.clone(),
+    ]
+    diff_of(bp.proc.git(wt, args, true)?.stdout)
+}
 
 /// A diff's text as files, each with its header lines and hunks.
-pub fn diff_of(text: str) -> Vec<DiffFile> { bp.todo("tours.diff_of") }
+pub fn diff_of(text: str) -> Vec<DiffFile> {
+    let files: Vec<DiffFile> = []
+    let texts: Vec<Vec<Vec<str>>> = []
+    let lines = std.text.split(text, "\n")
+    for line in lines {
+        if line.starts_with("diff --git ") {
+            files.push(DiffFile {
+                file: pair_name(line),
+                head: [line.clone()],
+                hunks: [],
+                deleted: false,
+            })
+            texts.push([])
+            continue
+        }
+        let n = files.len()
+        if n == 0 { continue }
+        let fi = n - 1
+        if hunk_head(line) is .Some((old, new)) {
+            files[fi].hunks.push(Hunk { old, new, text: "" })
+            texts[fi].push([line.clone()])
+        } else if texts[fi].len() > 0 {
+            let hi = texts[fi].len() - 1
+            texts[fi][hi].push(line.clone())
+        } else {
+            files[fi].head.push(line.clone())
+            if line.starts_with("+++ ") {
+                match git_path(line, "b/") {
+                    .Some(p) => if !p.is_empty() { files[fi].file = p },
+                    .None => {},
+                }
+            } else if line.starts_with("rename to ") {
+                let rest: view str = line[10..]
+                files[fi].file = rest.to_owned()
+            } else if line.starts_with("deleted file") {
+                files[fi].deleted = true
+            }
+        }
+    }
+    for fi in 0..files.len() {
+        for hi in 0..files[fi].hunks.len() {
+            let keep = texts[fi][hi].len()
+            while keep > 0 && texts[fi][hi][keep - 1].is_empty() { keep -= 1 }
+            texts[fi][hi].truncate(keep)
+            let parts = std.mem.take(mut texts[fi][hi])
+            files[fi].hunks[hi].text = std.text.join(parts, "\n")
+        }
+    }
+    files
+}
+
+/// The name in a `diff --git a/x b/x` line: x when both halves match, else all after a/.
+priv fn pair_name(line: str) -> str {
+    let starts: Vec<u64> = []
+    for p in line.char_indices() { starts.push(p.0) }
+    starts.push(line.len())
+    let total = starts.len() - 1
+    if total <= 13 { return "" }
+    let n = total - 13
+    if n >= 3 {
+        let half = (n - 3) / 2
+        let a = starts[13 + half]
+        let b = starts[13 + half + 1]
+        let c = starts[13 + half + 2]
+        if line.byte(a) == ' ' && line.byte(b) == 'b' && line.byte(c) == '/' {
+            let part: view str = line[starts[13]..starts[13 + half]]
+            return part.to_owned()
+        }
+    }
+    let all: view str = line[starts[13]..line.len()]
+    all.to_owned()
+}
+
+/// A hunk's `@@ -o,oc +n,nc @@` line: its old and new (start, count), a count of 1 when
+/// it isn't given. None for any other line.
+pub fn hunk_head(line: str) -> Option<((i64, i64), (i64, i64))> {
+    if !line.starts_with("@@ -") { return .None }
+    let .Some((old, rest)) = range(line, 4) else { return .None }
+    if rest + 1 >= line.len() || line.byte(rest) != ' ' || line.byte(rest + 1) != '+' {
+        return .None
+    }
+    let .Some((new, after)) = range(line, rest + 2) else { return .None }
+    if line[after..].starts_with(" @@") { .Some((old, new)) } else { .None }
+}
+
+/// "12,3" or "12" at the start of text: (start, count), and the rest.
+priv fn range(text: str, at: u64) -> Option<((i64, i64), u64)> {
+    let .Some((start, rest)) = digits(text, at) else { return .None }
+    if rest < text.len() && text.byte(rest) == ',' {
+        let .Some((count, after)) = digits(text, rest + 1) else { return .None }
+        .Some(((start, count), after))
+    } else {
+        .Some(((start, 1), rest))
+    }
+}
+
+priv fn digits(text: str, at: u64) -> Option<(i64, u64)> {
+    let end = at
+    while end < text.len() && text.byte(end) >= '0' && text.byte(end) <= '9' { end += 1 }
+    if end == at { return .None }
+    let n: Option<i64> = try std.num.parse_i64(text[at..end])
+    if n is .Some(v) { .Some((v, end)) } else { .None }
+}
+
+/// The path in a `--- a/x` or `+++ b/x` line, or None for /dev/null.
+priv fn git_path(line: str, prefix: str) -> Option<str> {
+    let p: view str = if line.len() >= 4 && line.is_char_boundary(4) { line[4..] } else { "" }
+    let stop = p.len()
+    while stop > 0 && p.byte(stop - 1) == '\t' { stop -= 1 }
+    let t: view str = p[..stop]
+    if t.starts_with(prefix) {
+        let got: view str = t[prefix.len()..]
+        .Some(got.to_owned())
+    } else {
+        .None
+    }
+}
 
 /// A (start, count) as the lines it spans, first and last (a count of 0 spans one).
-pub fn span(r: (i64, i64)) -> (i64, i64) { bp.todo("tours.span") }
+pub fn span(r: (i64, i64)) -> (i64, i64) {
+    let (start, count) = r
+    let start = std.num.max(start, 1)
+    (start, start + std.num.max(count, 1) - 1)
+}
 
 /// The lines a hunk covers, as the tour names them: in the new file, or in the old
 /// one for a deleted file.
-pub fn lines_of(f: DiffFile, h: Hunk) -> (i64, i64) { bp.todo("tours.lines_of") }
+pub fn lines_of(f: DiffFile, h: Hunk) -> (i64, i64) {
+    span(if f.deleted { h.old } else { h.new })
+}
 
 /// A tour's hunk reference's lines, [start, end], or None for the whole file.
-pub fn ref_range(r: [bp.json.Field]) -> Option<(i64, i64)> { bp.todo("tours.ref_range") }
+pub fn ref_range(r: [bp.json.Field]) -> Option<(i64, i64)> {
+    let .Some(lines) = bp.json.list(r, "lines") else { return .None }
+    if lines.len() == 0 { return .None }
+    .Some((line_num(lines, 0), line_num(lines, 1)))
+}
+
+priv fn line_num(lines: [bp.json.Value], i: u64) -> i64 {
+    if i < lines.len() {
+        match lines[i] {
+            .Int(n) => return n,
+            _ => {},
+        }
+    }
+    0
+}
 
 /// Does a tour's hunk reference {"file", "lines"} cover hunk h of file f?
-pub fn covers(r: [bp.json.Field], f: DiffFile, h: Hunk) -> bool { bp.todo("tours.covers") }
+pub fn covers(r: [bp.json.Field], f: DiffFile, h: Hunk) -> bool {
+    if bp.json.s(r, "file") != f.file {
+        return false
+    }
+    let .Some((a, b)) = ref_range(r) else { return true }
+    let sides: Vec<(i64, i64)> = []
+    if !f.deleted { sides.push(h.new) }
+    if f.deleted || h.new.1 == 0 { sides.push(h.old) }
+    for side in sides {
+        let (lo, hi) = span(side)
+        if a <= hi && lo <= b { return true }
+    }
+    false
+}
 
 /// The tour wasn't written: a line on the board and in the log. No news, no triage.
-pub fn tour_failed(repo: bp.repo.Repo, tid: str, why: str) needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.tour_failed") }
+pub fn tour_failed(repo: bp.repo.Repo, tid: str, why: str) needs { bp.Sys } fails { bp.Fail } {
+    let t = update_task(repo, tid, { t =>
+        mark_failed(mut t, why)
+        true
+    })?
+    try { append(tour_log(repo, t), "${bp.timeutil.iso_now()} failed: $why\n")? } catch {
+        e => fail bp.io(e),
+    }
+}
+
+priv fn mark_failed(mut t: Vec<bp.json.Field>, why: str) needs { bp.Sys } {
+    bp.json.set(mut t, "tour", .Dict([
+        bp.json.of("state", bp.json.text("failed")),
+        bp.json.of("at", bp.json.text(bp.timeutil.iso_now())),
+        bp.json.of("why", bp.json.text(why)),
+    ]))
+    bp.json.set(mut t, "note", bp.json.text("tour failed: $why"))
+}
+
+/// Mark the tour failed if, looked at again under the tours' lock, it is still being
+/// written by a writer that is gone: one that finished since the task was read has
+/// written the tour (or why it failed), and a new one may have started. Returns the
+/// task as it is.
+priv fn writer_gone(repo: bp.repo.Repo, tid: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let why = "its writer stopped before the tour was written"
+    let failed: bool = false
+    let t = update_task(repo, tid, { t =>
+        let writing = {
+            let run = bp.json.obj(t, "tour")
+            bp.json.s(run, "state") == "writing" && !pid_alive(bp.json.at(run, "pid"))
+        }
+        failed = writing
+        if failed { mark_failed(mut t, why) }
+        failed
+    })?
+    if failed {
+        try { append(tour_log(repo, t), "${bp.timeutil.iso_now()} failed: $why\n")? } catch {
+            e => fail bp.io(e),
+        }
+    }
+    t
+}
+
+/// Is a process with this pid running (or there, but not ours to signal)?
+priv fn pid_alive(pid: Option<view bp.json.Value>) -> bool needs { bp.Sys } {
+    let .Some(v) = pid else { return false }
+    let p: i64 = match v {
+        .Int(n) => n,
+        _ => return false,
+    }
+    if p < std.i32.MIN.to_i64() || p > std.i32.MAX.to_i64() { return false }
+    try {
+        let _ = std.sys.ProcSys.send_signal(p.to_i32(), 0)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+}
 
 /// A tour's state, the tour when there is one, and why it's failed or stale.
 pub struct State {
@@ -77,19 +330,193 @@ pub struct State {
 
 /// What the tour is: "writing", "failed" (why), "current", "stale" (why) or "none",
 /// with the tour when there is one. A tour being written whose writer is gone has failed.
-pub fn tour_state(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) -> State needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.tour_state") }
+pub fn tour_state(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+) -> State needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(bp.json.obj(t, "tour"), "state") == "writing" {
+        if pid_alive(bp.json.at(bp.json.obj(t, "tour"), "pid")) {
+            return State { state: "writing", tour: .None, why: .None }
+        }
+        let fresh = writer_gone(repo, bp.json.s(t, "id"))?
+        for f in move fresh {
+            let k = f.key
+            let v = f.value
+            bp.json.set(mut t, k, move v)
+        }
+        if bp.json.s(bp.json.obj(t, "tour"), "state") == "writing" {
+            return State { state: "writing", tour: .None, why: .None }
+        }
+    }
+    let run = bp.json.obj(t, "tour")
+    if bp.json.s(run, "state") == "failed" {
+        let why: Option<str> = if bp.json.at(run, "why") is .Some(v) {
+            .Some(bp.json.py_str(v))
+        } else {
+            .None
+        }
+        let loaded = bp.json.read_obj(tour_path(repo, t))?
+        return State { state: "failed", tour: loaded, why }
+    }
+    let loaded = bp.json.read_obj(tour_path(repo, t))?
+    let .Some(tour) = loaded else {
+        return State { state: "none", tour: .None, why: .None }
+    }
+    if tour.is_empty() {
+        return State { state: "none", tour: .None, why: .None }
+    }
+    match tour_stale(repo, t, tour)? {
+        .Some(why) => State { state: "stale", tour: .Some(tour), why: .Some(why) },
+        .None => State { state: "current", tour: .Some(tour), why: .None },
+    }
+}
 
 /// Why the tour no longer shows the task's code, or None while it does: the same
 /// commit, or the same patch (after a clean rebase, as approvals carry over).
-pub fn tour_stale(repo: bp.repo.Repo, t: [bp.json.Field], tour: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.tour_stale") }
+pub fn tour_stale(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    tour: [bp.json.Field],
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let wt = bp.json.s(t, "worktree")
+    if wt.is_empty() || !bp.files.is_dir(wt) {
+        return .None
+    }
+    let commit = bp.json.s(tour, "commit")
+    if bp.proc.head(wt)? == commit {
+        return .None
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let patch = cmd.review.patch_id(wt, base_ref)?
+    let same = match patch {
+        .Some(p) => match bp.json.at(tour, "patch") {
+            .Some(.Str(q)) => q == p,
+            _ => false,
+        },
+        .None => match bp.json.at(tour, "patch") {
+            .Some(.Null) => true,
+            .None => true,
+            _ => false,
+        },
+    }
+    if same {
+        return .None
+    }
+    let short = first_chars(commit, 12)
+    .Some("the code changed since the tour was written (on $short)")
+}
+
+priv fn first_chars(s: str, n: u64) -> str {
+    let seen = 0
+    for p in s.char_indices() {
+        if seen == n {
+            let got: view str = s[..p.0]
+            return got.to_owned()
+        }
+        seen += 1
+    }
+    let whole: view str = s
+    whole.to_owned()
+}
+
+priv fn has_commit(wt: str, c: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if c.is_empty() { return false }
+    let done = bp.proc.git(wt, ["cat-file", "-e", "${c}^{commit}"], false)?
+    done.ok()
+}
 
 /// The diff the tour was written on: from its own commits, else (they're gone after a
 /// rebase) from the task's code now.
-pub fn tour_diff(repo: bp.repo.Repo, t: [bp.json.Field], tour: [bp.json.Field]) -> Vec<DiffFile> needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.tour_diff") }
+pub fn tour_diff(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    tour: [bp.json.Field],
+) -> Vec<DiffFile> needs { bp.Sys } fails { bp.Fail } {
+    let wt = bp.json.s(t, "worktree")
+    let commit = bp.json.s(tour, "commit")
+    let base = bp.json.s(tour, "base")
+    if has_commit(wt, commit)? && has_commit(wt, base)? {
+        return diff_files(wt, base, commit)?
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let mb = bp.proc.merge_base(wt, base_ref)?
+    let base_now = mb ?? ""
+    let head_now = bp.proc.head(wt)?
+    diff_files(wt, base_now, head_now)?
+}
 
 /// A step's hunks from git, as a patch: each file the step names, in the step's order,
 /// with its header and the hunks the step covers.
-pub fn step_diff(files: [DiffFile], step: [bp.json.Field]) -> str { bp.todo("tours.step_diff") }
+pub fn step_diff(files: [DiffFile], step: [bp.json.Field]) -> str {
+    let refs = refs_of(step)
+    let names: Vec<view str> = []
+    for r in refs {
+        let name = bp.json.s(r, "file")
+        if !names.contains(name) {
+            names.push(name)
+        }
+    }
+    let out: Vec<str> = []
+    for name in names {
+        for f in files {
+            if f.file != name { continue }
+            let first = true
+            let part: str = ""
+            for line in f.head {
+                if !first { part.push("\n") }
+                part.push(line)
+                first = false
+            }
+            let wanted = f.hunks.is_empty()
+            for h in f.hunks {
+                let hit = false
+                for r in refs {
+                    if bp.json.s(r, "file") == name && covers(r, f, h) {
+                        hit = true
+                        break
+                    }
+                }
+                if hit {
+                    if !first { part.push("\n") }
+                    part.push(h.text)
+                    first = false
+                    wanted = true
+                }
+            }
+            if wanted { out.push(part) }
+        }
+    }
+    if out.is_empty() { return "" }
+    let text = std.text.join(out, "\n")
+    "$text\n"
+}
+
+/// A step's (or a comment's) hunk references.
+priv fn refs_of(step: [bp.json.Field]) -> Vec<[bp.json.Field]> from { step } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(step, "hunks") is .Some(items) {
+        for j in 0..items.len() {
+            match items[j] {
+                .Dict(v) => out.push(v.view_of()),
+                _ => {},
+            }
+        }
+    }
+    out
+}
 
 /// "bin/bullpen 120-140, README.md": a step's files and lines, for people.
-pub fn step_files(step: [bp.json.Field]) -> str { bp.todo("tours.step_files") }
+pub fn step_files(step: [bp.json.Field]) -> str {
+    let named: Vec<str> = []
+    for r in refs_of(step) {
+        let file = bp.json.s(r, "file")
+        match ref_range(r) {
+            .Some((a, b)) => named.push("$file $a-$b"),
+            .None => named.push(file.to_owned()),
+        }
+    }
+    if named.is_empty() {
+        return "(no code)"
+    }
+    std.text.join(named, ", ")
+}

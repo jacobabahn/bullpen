@@ -1,0 +1,46 @@
+/// The drawn tour's rail, down its left side: the task, then every step by its title
+/// down a line, the steps behind you filled, the one you're on in blue, the ones ahead
+/// as rings, with a count of your comments beside each step that has some; the end is
+/// the last stop. You see the whole change's order and where you are in it. When the
+/// steps don't all fit, the rail scrolls to keep yours in view; when they do, it's drawn
+/// only as tall as they are (`height`), its edge (`edge`) alone under it. Its foot
+/// (`foot`): the message, how much of the page is under, and the keys, in caps, under
+/// the page.
+namespace cmd.stepper.look.rail
+
+pub struct Rail {
+    pub tid: str
+    pub title: str
+    pub steps: Vec<str>
+    /// the step shown, from 0; the number of steps at the end
+    pub at: u64
+    /// your comments on each step
+    pub comments: Vec<u64>
+}
+
+/// The pixels the rail needs, `w` wide, to show every step without scrolling: drawn at
+/// that height or more, it's the same down to it, and nothing is drawn under it but its
+/// edge.
+pub fn height(ty: cmd.stepper.look.ink.Type, sz: cmd.stepper.look.ink.Sizes, w: f32, rail: Rail) -> f32 {
+    bp.todo("stepper.look.rail.height")
+}
+
+pub fn draw(mut ink: cmd.stepper.look.ink.Ink, rail: Rail) { bp.todo("stepper.look.rail.draw") }
+
+/// The rail's edge, a faint line down the right of the image, its whole height: under a
+/// rail shorter than the pane it's drawn alone on a column's image (the rail's last), so
+/// it runs down the pane as before.
+pub fn edge(mut ink: cmd.stepper.look.ink.Ink) { bp.todo("stepper.look.rail.edge") }
+
+/// What the foot shows: a message (or nothing), whether more of the page is under the
+/// window (not how much: a scroll then sends nothing new here), and the keys.
+@derive(Eq)
+pub struct Foot {
+    pub msg: str
+    pub more: bool
+    pub end: bool
+}
+
+/// The foot, two rows: the message at the left of the first (or that more is under, at
+/// its right), a rule, and the keys on the second.
+pub fn foot(mut ink: cmd.stepper.look.ink.Ink, foot: Foot, cell_h: f32) { bp.todo("stepper.look.rail.foot") }

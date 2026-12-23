@@ -1,0 +1,182 @@
+/// What the drawn tour draws with: an image (`Ink`) in the terminal's colours, its type
+/// (Inter for prose, JetBrains Mono for code), shapes, prose with `code` in it wrapped
+/// by pixels (a code span on a faint chip, in the monospace), and the board's keycaps.
+/// An image is a window on what's drawn on it: a tile of a page is the page drawn
+/// shifted up by the tile's top, so a long page is never an image of its own.
+/// The type's sizes come from the terminal's cell (`Sizes`): code at the size where a
+/// character's advance is the cell's width, one to a cell as the terminal's own, and
+/// prose from the cell's height as the board's medium (or large) type. The rest (room,
+/// marks, cards) is the tour's at a 2× cell (34 pixels high), scaled to the terminal's (`s`).
+namespace cmd.stepper.look.ink
+
+@derive(Copy, Eq)
+pub enum Face {
+    Ui
+    UiBold
+    Mono
+    MonoBold
+}
+
+/// The tour's type: prose (Inter, or `board_font`) and code, and whether the prose is
+/// large (`board_text_size large`; else medium, the board's default and the tour's least).
+pub struct Type {
+    pub ui: draw.font.Fonts
+    pub mono: draw.font.Fonts
+    pub large: bool
+}
+
+pub fn Type.new(move ui: draw.font.Fonts) -> Type needs { bp.Sys } {
+    Type { ui, mono: draw.font.Fonts.mono(), large: false }
+}
+
+pub fn Type.width(ty: Type, text: str, face: Face, px: f32) -> f32 { bp.todo("stepper.look.ink.Type.width") }
+
+/// Text cut to max pixels, with "…" when it was.
+pub fn Type.fit(ty: Type, text: str, face: Face, px: f32, max: f32) -> str { bp.todo("stepper.look.ink.Type.fit") }
+
+/// Text wrapped to max pixels, `most` lines at most, no word alone on its last line.
+pub fn Type.wrap(ty: Type, text: str, face: Face, px: f32, max: f32, most: u64) -> Vec<str> {
+    bp.todo("stepper.look.ink.Type.wrap")
+}
+
+pub fn Type.cap_height(ty: Type, px: f32) -> f32 { ty.ui.cap_height(px) }
+
+/// A word of prose: its text, whether it's code, and whether it follows the word before
+/// with no space ("`yes`," is a code span, then a comma glued to it).
+@derive(Eq)
+pub struct Word {
+    pub text: str
+    pub code: bool
+    pub glued: bool
+}
+
+/// The words of prose with `code` spans in it. A short span is one word, kept whole; a
+/// backtick with none to close it is text.
+pub fn words(text: str) -> Vec<Word> { bp.todo("stepper.look.ink.words") }
+
+/// The sizes the tour is drawn at on a terminal, from its cell (pixels).
+@derive(Copy)
+pub struct Sizes {
+    /// the cell's width and height
+    pub cw: f32
+    pub ch: f32
+    /// the room, marks and cards: 1 at a 2× cell (34 pixels high)
+    pub s: f32
+    /// the page's title
+    pub heading: f32
+    /// what you read: the note, comments, the rail's steps (the board's title size)
+    pub body: f32
+    /// the files line, the rail's task, the end's labels (the board's detail size)
+    pub detail: f32
+    /// the foot's keys (the board's label size)
+    pub label: f32
+    /// code's em: its advance a cell's width, unless that's too tall for a row
+    pub code: f32
+}
+
+pub fn Sizes.of(cell: draw.cut.Cell, ty: Type) -> Sizes { bp.todo("stepper.look.ink.Sizes.of") }
+
+/// y moved down to the next row's top.
+pub fn Sizes.on_row(sz: Sizes, y: f32) -> f32 { bp.todo("stepper.look.ink.Sizes.on_row") }
+
+/// What the tour draws with: an image being drawn, the type, the colours and the sizes (`s`, the
+/// scale of the rest, is theirs: 1 at a 2× cell's 34 pixels). One `Ink` draws image after image:
+/// `start` gives it a new one, `finish` hands over what was drawn.
+pub struct Ink {
+    pub pm: draw.skia.Pixmap
+    /// where the image's top is in what's drawn: what's above it or under it isn't drawn
+    pub oy: f32
+    pub ty: Type
+    pub th: draw.theme.Theme
+    pub sz: Sizes
+    pub s: f32
+}
+
+/// An ink on an image a pixel wide and high, to `start`.
+pub fn Ink.new(move ty: Type, th: draw.theme.Theme, sz: Sizes) -> Ink { bp.todo("stepper.look.ink.Ink.new") }
+
+/// Draw on a new image w by h pixels (1 at least) from now on, showing what's drawn from `oy` down.
+/// False when it can't be made.
+pub fn Ink.start(mut ink: Ink, w: u32, h: u32, oy: f32) -> bool { bp.todo("stepper.look.ink.Ink.start") }
+
+/// The image drawn; the ink is left on one a pixel wide and high.
+pub fn Ink.finish(mut ink: Ink) -> draw.skia.Pixmap { bp.todo("stepper.look.ink.Ink.finish") }
+
+pub fn Ink.w(ink: Ink) -> f32 { bp.todo("stepper.look.ink.Ink.w") }
+
+/// The image's height.
+pub fn Ink.h(ink: Ink) -> f32 { bp.todo("stepper.look.ink.Ink.h") }
+
+pub fn Ink.shows(ink: Ink, y: f32, h: f32) -> bool { bp.todo("stepper.look.ink.Ink.shows") }
+
+pub fn Ink.rect(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, c: [u8; 4]) { bp.todo("stepper.look.ink.Ink.rect") }
+
+pub fn Ink.rrect(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 4]) {
+    bp.todo("stepper.look.ink.Ink.rrect")
+}
+
+pub fn Ink.rstroke(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, c: [u8; 4]) {
+    bp.todo("stepper.look.ink.Ink.rstroke")
+}
+
+pub fn Ink.disc(mut ink: Ink, cx: f32, cy: f32, r: f32, c: [u8; 4]) { bp.todo("stepper.look.ink.Ink.disc") }
+
+pub fn Ink.ring(mut ink: Ink, cx: f32, cy: f32, r: f32, width: f32, c: [u8; 4]) {
+    bp.todo("stepper.look.ink.Ink.ring")
+}
+
+/// Text from (x, its baseline); where the pen ends.
+pub fn Ink.text(mut ink: Ink, text: str, face: Face, px: f32, x: f32, base: f32, c: [u8; 4]) -> f32 {
+    bp.todo("stepper.look.ink.Ink.text")
+}
+
+/// Text in a band `h` high from `top`, centred on its capitals; where the pen ends.
+pub fn Ink.boxed(mut ink: Ink, text: str, face: Face, px: f32, x: f32, top: f32, h: f32, c: [u8; 4]) -> f32 {
+    bp.todo("stepper.look.ink.Ink.boxed")
+}
+
+/// Code on the terminal's grid, in a row from `top`: from x (a cell's edge), a
+/// character a cell (two for a wide one), each glyph's pen on a whole pixel, as the
+/// terminal's own text; `most` cells at most. The cells it took.
+pub fn Ink.cells(mut ink: Ink, text: str, face: Face, x: f32, top: f32, most: u64, c: [u8; 4]) -> u64 {
+    bp.todo("stepper.look.ink.Ink.cells")
+}
+
+/// Prose wrapped to max pixels: each line's words.
+pub fn Ink.lines(ink: Ink, text: str, bold: bool, px: f32, max: f32) -> Vec<Vec<Word>> {
+    bp.todo("stepper.look.ink.Ink.lines")
+}
+
+/// How prose is set: its type, the most a line is wide, a line's height and its colour.
+@derive(Copy)
+pub struct Prose {
+    pub bold: bool = false
+    pub px: f32
+    pub max: f32
+    pub lh: f32
+    pub c: [u8; 4]
+}
+
+/// Prose with `code` in it, wrapped to max from x, a line every `lh` from top: the
+/// height it took.
+pub fn Ink.prose(mut ink: Ink, text: str, x: f32, top: f32, how: Prose) -> f32 {
+    bp.todo("stepper.look.ink.Ink.prose")
+}
+
+pub fn Ink.prose_height(ink: Ink, text: str, bold: bool, px: f32, max: f32, lh: f32) -> f32 {
+    bp.todo("stepper.look.ink.Ink.prose_height")
+}
+
+/// A key in a cap, then what it does, dim; where it ends.
+pub fn Ink.keycap(mut ink: Ink, key: str, what: str, px: f32, x: f32, cy: f32) -> f32 {
+    bp.todo("stepper.look.ink.Ink.keycap")
+}
+
+/// A key, and what it does.
+pub struct Key {
+    pub key: str
+    pub what: str
+}
+
+/// How wide a row of keys is, each cap and what it does, a gap between.
+pub fn keys_width(ty: Type, keys: [Key], px: f32) -> f32 { bp.todo("stepper.look.ink.keys_width") }

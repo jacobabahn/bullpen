@@ -1,0 +1,290 @@
+/// Tests of mod.blood: diffs, hunks, tours and their state.
+namespace cmd.tours
+
+/// A diff with two hunks in a file, a deleted file, a binary one and a name with a space.
+pub const DIFF: str = """
+diff --git a/a.txt b/a.txt
+index 1..2 100644
+--- a/a.txt
++++ b/a.txt
+@@ -1,3 +1,3 @@
+ x
+-y
++Y
+ z
+@@ -20 +20,2 @@ ctx
+-q
++Q
++R
+diff --git a/old.txt b/old.txt
+deleted file mode 100644
+--- a/old.txt
++++ /dev/null
+@@ -1,2 +0,0 @@
+-a
+-b
+diff --git a/img.png b/img.png
+Binary files a/img.png and b/img.png differ
+diff --git a/x y.txt b/x y.txt
+--- a/x y.txt
++++ b/x y.txt
+@@ -5,0 +6 @@
++new
+
+"""
+
+priv fn r(v: bp.json.Value) -> Vec<bp.json.Field> {
+    match v {
+        .Dict(o) => o.clone(),
+        _ => {
+            assert false
+            []
+        },
+    }
+}
+
+test "diff_of reads files, hunks and headers" {
+    let files = diff_of(DIFF)
+    let names: Vec<str> = []
+    for i in 0..files.len() { names.push(files[i].file.clone()) }
+    assert names == ["a.txt", "old.txt", "img.png", "x y.txt"]
+    assert files[0].head == [
+        "diff --git a/a.txt b/a.txt",
+        "index 1..2 100644",
+        "--- a/a.txt",
+        "+++ b/a.txt",
+    ]
+    assert files[0].hunks[0].old == (1, 3) && files[0].hunks[0].new == (1, 3)
+    assert files[0].hunks[0].text == "@@ -1,3 +1,3 @@\n x\n-y\n+Y\n z"
+    assert files[0].hunks[1].old == (20, 1) && files[0].hunks[1].new == (20, 2)
+    assert files[0].hunks[1].text == "@@ -20 +20,2 @@ ctx\n-q\n+Q\n+R"
+    assert files[1].deleted && !files[0].deleted
+    assert files[1].hunks[0].old == (1, 2) && files[1].hunks[0].new == (0, 0)
+    assert files[2].hunks.is_empty()
+    assert files[3].hunks[0].old == (5, 0) && files[3].hunks[0].new == (6, 1)
+    assert files[3].hunks[0].text == "@@ -5,0 +6 @@\n+new"
+}
+
+test "a rename is named by its new name" {
+    let files = diff_of("diff --git a/p q b/r s\nsimilarity index 90%\nrename from p q\nrename to r s\n")
+    assert files[0].file == "r s"
+    assert diff_of("").is_empty()
+    assert diff_of("stray\n").is_empty()
+}
+
+test "hunk_head reads ranges" {
+    assert hunk_head("@@ -3 +4,0 @@") == .Some(((3, 1), (4, 0)))
+    assert hunk_head("@@ -3,2 +4,5 @@ fn x()") == .Some(((3, 2), (4, 5)))
+    assert hunk_head("@@ -3,2 +4,5") is .None
+    assert hunk_head("@@@ -1 -1 +1 @@@") is .None
+}
+
+test "lines_of a hunk are in the new file or the old one when deleted" {
+    let files = diff_of(DIFF)
+    assert lines_of(files[0], files[0].hunks[1]) == (20, 21)
+    assert lines_of(files[1], files[1].hunks[0]) == (1, 2)
+    assert span((0, 0)) == (1, 1)
+}
+
+test "covers matches lines on either side of a removal" {
+    let files = diff_of(DIFF)
+    assert covers(r(.Dict([bp.json.of("file", bp.json.text("a.txt"))])), files[0], files[0].hunks[1])
+    assert covers(
+        r(.Dict([
+            bp.json.of("file", bp.json.text("a.txt")),
+            bp.json.of("lines", .List([.Int(21), .Int(30)])),
+        ])),
+        files[0],
+        files[0].hunks[1],
+    )
+    assert !covers(
+        r(.Dict([
+            bp.json.of("file", bp.json.text("a.txt")),
+            bp.json.of("lines", .List([.Int(4), .Int(19)])),
+        ])),
+        files[0],
+        files[0].hunks[0],
+    )
+    assert !covers(r(.Dict([bp.json.of("file", bp.json.text("b.txt"))])), files[0], files[0].hunks[0])
+    // a pure removal is named by its old lines too
+    assert covers(
+        r(.Dict([
+            bp.json.of("file", bp.json.text("old.txt")),
+            bp.json.of("lines", .List([.Int(2), .Int(2)])),
+        ])),
+        files[1],
+        files[1].hunks[0],
+    )
+    assert covers(
+        r(.Dict([
+            bp.json.of("file", bp.json.text("x y.txt")),
+            bp.json.of("lines", .List([.Int(6), .Int(6)])),
+        ])),
+        files[3],
+        files[3].hunks[0],
+    )
+}
+
+priv fn step_diff_lines() -> Vec<str> {
+    [
+        "diff --git a/x y.txt b/x y.txt",
+        "--- a/x y.txt",
+        "+++ b/x y.txt",
+        "@@ -5,0 +6 @@",
+        "+new",
+        "diff --git a/a.txt b/a.txt",
+        "index 1..2 100644",
+        "--- a/a.txt",
+        "+++ b/a.txt",
+        "@@ -20 +20,2 @@ ctx",
+        "-q",
+        "+Q",
+        "+R",
+        "diff --git a/img.png b/img.png",
+        "Binary files a/img.png and b/img.png differ",
+    ]
+}
+
+test "step_diff gives the step's files in its order" {
+    let files = diff_of(DIFF)
+    let step = r(.Dict([
+        bp.json.of("hunks", .List([
+            .Dict([bp.json.of("file", bp.json.text("x y.txt"))]),
+            .Dict([
+                bp.json.of("file", bp.json.text("a.txt")),
+                bp.json.of("lines", .List([.Int(20), .Int(21)])),
+            ]),
+            .Dict([bp.json.of("file", bp.json.text("img.png"))]),
+        ])),
+    ]))
+    let joined = std.text.join(step_diff_lines(), "\n")
+    assert step_diff(files, step) == "$joined\n"
+    assert step_diff(files, r(.Dict([bp.json.of("hunks", .List([]))]))) == ""
+}
+
+test "step_files names files and lines" {
+    let step = r(.Dict([
+        bp.json.of("hunks", .List([
+            .Dict([
+                bp.json.of("file", bp.json.text("a")),
+                bp.json.of("lines", .List([.Int(1), .Int(2)])),
+            ]),
+            .Dict([bp.json.of("file", bp.json.text("b"))]),
+        ])),
+    ]))
+    assert step_files(step) == "a 1-2, b"
+    assert step_files(r(.Dict([bp.json.of("hunks", .List([]))]))) == "(no code)"
+}
+
+/// A repo of its own in the temp folder, with no config, and task BP-1 on disk as given.
+pub fn repo_with(name: str, task: bp.json.Value) -> bp.repo.Repo needs { bp.Sys } fails { std.sys.IoError } {
+    let base = bp.Env.var("TMPDIR") ?? "/tmp"
+    let dir = std.path.join(base, "bullpen-test-$name-${std.sys.Process.pid()}")
+    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.make_dir_all(std.path.join(dir, "tasks"))?
+    std.sys.Fs.make_dir_all(std.path.join(dir, "briefs"))?
+    let repo = bp.repo.Repo { root: dir.clone(), dir, cfg: [], own: Set.new() }
+    bp.json.write_obj(repo.task_path("BP-1"), r(task))?
+    repo
+}
+
+pub fn dead_pid() -> u32 needs { bp.Sys } fails { std.sys.IoError } {
+    let child = std.sys.spawn_io(std.sys.command("true"), std.sys.SpawnOptions.piped())?
+    let pid = std.sys.IoChild.pid(child)
+    let _ = std.sys.IoChild.wait(move child)?
+    pid
+}
+
+test "a writer that finished after its task was read leaves the tour written" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let written: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("ready")),
+            bp.json.of("tour", .Dict([
+                bp.json.of("state", bp.json.text("written")),
+                bp.json.of("commit", bp.json.text("c1")),
+            ])),
+        ])
+        let repo = repo_with("tour-state-written", written)?
+        let tid = r(.Dict([bp.json.of("id", bp.json.text("BP-1"))]))
+        bp.json.write_obj(
+            tour_path(repo, tid),
+            [
+                bp.json.of("commit", bp.json.text("c1")),
+                bp.json.of("steps", .List([])),
+            ],
+        )?
+        // read while the writer still ran: it has since written the tour and ended
+        let old = r(.Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("ready")),
+            bp.json.of("tour", .Dict([
+                bp.json.of("state", bp.json.text("writing")),
+                bp.json.of("pid", .Int(dead_pid()?.to_i64())),
+            ])),
+        ]))
+        let st = tour_state(repo, mut old)?
+        assert st.state == "current"
+        assert st.why is .None
+        assert st.tour.is_some()
+        let saved = repo.task("BP-1")?
+        let saved_tour = bp.json.obj(saved, "tour")
+        assert saved_tour.len() == 2
+        assert bp.json.s(saved_tour, "state") == "written"
+        assert bp.json.s(saved_tour, "commit") == "c1"
+        assert bp.json.s(bp.json.obj(old, "tour"), "state") == "written"
+        let _ = try std.sys.Fs.remove_tree(repo.dir)
+    }
+}
+
+test "a tour whose writer is gone has failed unless a new one writes it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let gone: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("ready")),
+            bp.json.of("tour", .Dict([
+                bp.json.of("state", bp.json.text("writing")),
+                bp.json.of("pid", .Int(dead_pid()?.to_i64())),
+            ])),
+        ])
+        let repo = repo_with("tour-state-gone", gone)?
+        let old1 = r(gone)
+        let st = tour_state(repo, mut old1)?
+        assert st.state == "failed"
+        let why: str = match st.why {
+            .Some(w) => w,
+            .None => {
+                assert false
+                ""
+            },
+        }
+        assert why == "its writer stopped before the tour was written"
+        let saved = repo.task("BP-1")?
+        assert bp.json.s(bp.json.obj(saved, "tour"), "state") == "failed"
+        // a new writer took over since the task was read
+        let pid = std.sys.Process.pid()
+        let alive: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("ready")),
+            bp.json.of("tour", .Dict([
+                bp.json.of("state", bp.json.text("writing")),
+                bp.json.of("pid", .Int(pid.to_i64())),
+            ])),
+        ])
+        bp.json.write_obj(repo.task_path("BP-1"), r(alive))?
+        let old2 = r(gone)
+        let st2 = tour_state(repo, mut old2)?
+        assert st2.state == "writing"
+        let saved2 = repo.task("BP-1")?
+        let tour2 = bp.json.obj(saved2, "tour")
+        match bp.json.at(tour2, "pid") {
+            .Some(.Int(p)) => assert p == pid.to_i64(),
+            _ => assert false,
+        }
+        let _ = try std.sys.Fs.remove_tree(repo.dir)
+    }
+}

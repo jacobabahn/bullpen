@@ -1,0 +1,51 @@
+/// The drawn tour's page: a step (its title, the files and lines it covers, its note,
+/// your comments on it, then its code, code.rs) or, after the last step, the end (your
+/// comments under their steps' titles, and the two ways out, s and a, as large keys).
+/// A page is as wide as the page's columns and as tall as it is; it's drawn a tile at
+/// a time, on an image that tile's height (`Ink`'s window), and the tour shows a window
+/// of it, scrolled (mod.rs).
+namespace cmd.stepper.look.page
+
+/// A file a step covers, and its line ranges ("1–8").
+@derive(Eq)
+pub struct Ref {
+    pub file: str
+    pub lines: Vec<str>
+}
+
+pub struct Step {
+    pub title: str
+    pub refs: Vec<Ref>
+    pub note: str
+    /// your comments on it
+    pub comments: Vec<str>
+    pub files: Vec<cmd.stepper.look.code.File>
+}
+
+/// A comment of yours: its step, the step's title, and its text.
+pub struct Said {
+    pub step: str
+    pub title: str
+    pub text: str
+}
+
+/// The end: the task, how many steps, and your comments.
+pub struct End {
+    pub tid: str
+    pub steps: u64
+    pub comments: Vec<Said>
+}
+
+pub enum Page {
+    Step(Step)
+    End(End)
+}
+
+/// Draw the page on ink, `ink.w()` wide; the height it takes. On an ink one pixel high this
+/// measures it.
+pub fn draw(mut ink: cmd.stepper.look.ink.Ink, page: Page) -> f32 { bp.todo("stepper.look.page.draw") }
+
+/// A comment of yours: on a wash of amber, a bar of it at its left. Its height.
+pub fn card(mut ink: cmd.stepper.look.ink.Ink, text: str, x: f32, top: f32, w: f32) -> f32 {
+    bp.todo("stepper.look.page.card")
+}

@@ -3,10 +3,160 @@
 /// worker.
 namespace cmd.tours.comments
 
-/// The task's draft comments: {"next": the next one's number, "comments": [...]}.
-pub fn read_comments(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.read_comments") }
+const TOUR_COMMENT: [cmd.args.Arg; 5] = [
+    cmd.args.pos("id", .One, "the task, like BP-3"),
+    cmd.args.pos("step", .Maybe, "the step the comment is on"),
+    cmd.args.pos("text", .Any, "the comment (mention a line in it to point at one)"),
+    cmd.args.value("--remove", "N", "remove draft comment N"),
+    cmd.args.flag("--json", "list them as JSON"),
+]
 
-pub fn cmd_tour_comment(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.cmd_tour_comment") }
+/// The task's draft comments: {"next": the next one's number, "comments": [...]}.
+pub fn read_comments(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let c = bp.json.read_obj(cmd.tours.comments_path(repo, t))?
+    if c is .Some(o) && !o.is_empty() { return o }
+    [bp.json.of("next", .Int(1)), bp.json.of("comments", .List([]))]
+}
+
+priv fn drafts(c: [bp.json.Field]) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    if bp.json.list(c, "comments") is .Some(items) {
+        for i in 0..items.len() { out.push(items[i].clone()) }
+    }
+    out
+}
+
+/// An int argument, as argparse's type=int reads it (a usage error if it isn't one).
+priv fn int_arg(a: cmd.args.Args, name: str, shown: str) -> Option<i64> needs { bp.Sys } fails { bp.Fail } {
+    let v: Option<view str> = match a.opt(name) {
+        .Some(x) => .Some(x),
+        .None => a.arg(name),
+    }
+    let .Some(v) = v else { return .None }
+    match cmd.news.read.py_int(v) {
+        .Some(n) => .Some(n),
+        .None => cmd.args.usage_error("tour-comment", TOUR_COMMENT, "argument $shown: invalid int value: '$v'")?,
+    }
+}
+
+/// `tour-comment`: draft comments on a tour's steps: add one, list them, or remove one.
+pub fn cmd_tour_comment(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("tour-comment", argv, TOUR_COMMENT)?
+    let step = int_arg(a, "step", "step")?
+    let remove = int_arg(a, "--remove", "--remove")?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let id_arg: view str = if a.arg("id") is .Some(v) { v } else { "" }
+    let t = repo.task(id_arg)?
+    let id = bp.json.s(t, "id")
+    let c = read_comments(repo, t)?
+    let all = drafts(c)
+    if remove is .Some(n) {
+        let left: Vec<bp.json.Value> = []
+        for x in all {
+            let drop = false
+            match x {
+                .Dict(o) => {
+                    if bp.json.at(o, "id") is .Some(.Int(v)) && v == n { drop = true }
+                },
+                _ => {},
+            }
+            if !drop { left.push(x.clone()) }
+        }
+        if left.len() == all.len() {
+            fail bp.said("$id has no draft comment $n")
+        }
+        bp.json.set(mut c, "comments", .List(left))
+        try { bp.json.write_obj(cmd.tours.comments_path(repo, t), c)? } catch { e => fail bp.io(e) }
+        bp.println("removed comment $n from $id")
+        return 0
+    }
+    let .Some(step) = step else {
+        if a.flag("--json") {
+            bp.println(bp.json.dumps(.List(all)))
+            return 0
+        }
+        for x in all {
+            let at = "${bp.text.rjust(py_field(x, "id"), 3)}. step ${py_field(x, "step")}"
+            let what = "(${py_field(x, "title")}): ${py_field(x, "text")}"
+            bp.println("$at $what")
+        }
+        if all.is_empty() {
+            bp.println("$id has no draft comments")
+        }
+        return 0
+    }
+    let joined = std.text.join(a.args("text"), " ")
+    let text = bp.text.strip(joined).to_owned()
+    if text.is_empty() {
+        fail bp.said("say what the comment is")
+    }
+    let n = add_comment(repo, t, step, text)?
+    bp.println("$n")
+    0
+}
 
 /// Add a draft comment on step N of the task's tour; returns its number.
-pub fn add_comment(repo: bp.repo.Repo, t: [bp.json.Field], step: i64, text: str) -> i64 needs { bp.Sys } fails { bp.Fail } { bp.todo("tours.comments.add_comment") }
+pub fn add_comment(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    step: i64,
+    text: str,
+) -> i64 needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let loaded = bp.json.read_obj(cmd.tours.tour_path(repo, t))?
+    let .Some(tour) = loaded else {
+        fail bp.said("$id has no tour to comment on: `bullpen tour $id` writes one")
+    }
+    if tour.is_empty() {
+        fail bp.said("$id has no tour to comment on: `bullpen tour $id` writes one")
+    }
+    let steps: Vec<bp.json.Value> = if bp.json.list(tour, "steps") is .Some(items) {
+        let out: Vec<bp.json.Value> = []
+        for i in 0..items.len() { out.push(items[i].clone()) }
+        out
+    } else {
+        []
+    }
+    if step < 1 || step > steps.len().to_i64() {
+        fail bp.said("$id's tour has steps 1 to ${steps.len()}")
+    }
+    let c = read_comments(repo, t)?
+    let idx = step.to_u64() - 1
+    let st: Vec<bp.json.Field> = match steps[idx] {
+        .Dict(o) => o.clone(),
+        _ => [],
+    }
+    let next: i64 = match bp.json.at(c, "next") {
+        .Some(v) => if v is .Int(n) { n } else { 1 },
+        .None => 1,
+    }
+    let comment: bp.json.Value = .Dict([
+        bp.json.of("id", .Int(next)),
+        bp.json.of("step", .Int(step)),
+        bp.json.of("title", field_value(st, "title")),
+        bp.json.of("hunks", field_value(st, "hunks")),
+        bp.json.of("commit", field_value(tour, "commit")),
+        bp.json.of("text", bp.json.text(text)),
+        bp.json.of("at", bp.json.text(bp.timeutil.iso_now())),
+    ])
+    let all = drafts(c)
+    all.push(comment)
+    bp.json.set(mut c, "comments", .List(all))
+    bp.json.set(mut c, "next", .Int(next + 1))
+    try { bp.json.write_obj(cmd.tours.comments_path(repo, t), c)? } catch { e => fail bp.io(e) }
+    next
+}
+
+priv fn field_value(o: [bp.json.Field], key: str) -> bp.json.Value {
+    if bp.json.at(o, key) is .Some(v) { v.to_owned() } else { .Null }
+}
+
+priv fn py_field(x: bp.json.Value, k: str) -> str {
+    match x {
+        .Dict(o) => {
+            if bp.json.at(o, k) is .Some(v) { return bp.json.py_str(v) }
+        },
+        _ => {},
+    }
+    "None"
+}

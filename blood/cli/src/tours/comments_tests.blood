@@ -1,0 +1,15 @@
+/// Tests of comments.blood: the drafts in a task's comments file.
+namespace cmd.tours.comments
+
+test "drafts are the file's comments or none" {
+    let c: Vec<bp.json.Field> = [
+        bp.json.of("next", .Int(3)),
+        bp.json.of("comments", .List([
+            .Dict([bp.json.of("id", .Int(1))]),
+            .Dict([bp.json.of("id", .Int(2))]),
+        ])),
+    ]
+    assert drafts(c).len() == 2
+    let empty: Vec<bp.json.Field> = []
+    assert drafts(empty).is_empty()
+}

@@ -1,0 +1,90 @@
+/// A step's code, drawn: its patch read into files, hunks and lines; each file a strip
+/// with its name and +/− counts, each hunk under the lines it covers in the new file
+/// and the function it's in, each line with its number in a gutter, added and removed
+/// lines on a green or red wash with a bar at their edge. It's drawn on the terminal's
+/// grid: a character a cell and a line a row, at the terminal's own size. The code's
+/// colours are a small highlighter's (keywords, strings, comments, numbers and type
+/// names, by the file's extension), in the terminal's colours.
+namespace cmd.stepper.look.code
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Context
+    Added
+    Removed
+}
+
+@derive(Eq)
+pub struct Line {
+    pub kind: Kind
+    /// its number: in the new file, or in the old one for a removed line
+    pub n: u32
+    pub text: str
+}
+
+@derive(Eq)
+pub struct Hunk {
+    /// the lines it covers in the new file
+    pub from: u32
+    pub to: u32
+    /// what git says it's in (the function's line)
+    pub within: str
+    pub lines: Vec<Line>
+}
+
+@derive(Eq)
+pub struct File {
+    pub name: str
+    pub hunks: Vec<Hunk>
+    pub added: u32
+    pub removed: u32
+    /// a binary file, or one with no hunks (a rename, a mode change)
+    pub note: Option<str>
+}
+
+/// A step's patch (git's, as `tour --step` gives it) as files.
+pub fn parse(patch: str) -> Vec<File> { bp.todo("stepper.look.code.parse") }
+
+@derive(Copy, Eq)
+pub enum Tok {
+    Plain
+    Keyword
+    Str
+    Comment
+    Number
+    Name
+}
+
+/// A run of a line's text that has one colour.
+@derive(Eq)
+pub struct Token {
+    pub text: str
+    pub tok: Tok
+}
+
+pub fn tokens(file: str, text: str) -> Vec<Token> { bp.todo("stepper.look.code.tokens") }
+
+/// The terminal's colours for code: on a dark pane its colours lifted toward the
+/// foreground, so each reads on the washes; on a light one its colours as they are,
+/// toward the foreground, dark enough to read on white.
+pub fn colour(th: draw.theme.Theme, tok: Tok) -> [u8; 4] { bp.todo("stepper.look.code.colour") }
+
+pub fn luma(c: draw.theme.Rgb) -> f32 { 0.299 * c.r.to_f32() + 0.587 * c.g.to_f32() + 0.114 * c.b.to_f32() }
+
+/// A line's wash: green added, red removed, at their brightest and faint.
+pub fn wash(th: draw.theme.Theme, kind: Kind) -> Option<[u8; 4]> { bp.todo("stepper.look.code.wash") }
+
+/// The rows the files' code takes on the terminal's grid: a file's strip a row, a row
+/// between files, a row for a file's note, a row over each hunk (its lines and the
+/// function it's in) and a row each line.
+pub fn rows(files: [File]) -> u64 { bp.todo("stepper.look.code.rows") }
+
+/// How tall the files' code is, in rows `ch` high.
+pub fn height(files: [File], ch: f32) -> f32 { bp.todo("stepper.look.code.height") }
+
+/// Draw the files' code from `top` (a row's top), `w` wide from x (a cell's edge): every
+/// character in a cell of the terminal's grid, a line a row, as the terminal's own text.
+/// A line's number is in the gutter, its code after it; a line too long is cut.
+pub fn draw(mut ink: cmd.stepper.look.ink.Ink, files: [File], x: f32, top: f32, w: f32) {
+    bp.todo("stepper.look.code.draw")
+}

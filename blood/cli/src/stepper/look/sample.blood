@@ -8,3 +8,8 @@
 namespace cmd.stepper.look.sample
 
 pub fn cmd_sharpness_sample(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } { bp.todo("stepper.look.sample.cmd_sharpness_sample") }
+
+/// The sample, w by h pixels, on cells `cell` pixels across and high.
+pub fn sample(cell: draw.cut.Cell, w: u32, h: u32, text: str) -> Option<draw.skia.Pixmap> needs { bp.Sys } {
+    bp.todo("stepper.look.sample.sample")
+}

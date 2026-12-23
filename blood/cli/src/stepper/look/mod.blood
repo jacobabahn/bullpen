@@ -1,0 +1,133 @@
+/// The tour drawn as images (`board_look image`, on a terminal that draws kitty
+/// graphics): the stepper's state (screen.rs's `Stepper`, the same keys) shown as the
+/// rail of every step at the left (rail.rs), the step as a page at the right, its code
+/// drawn (page.rs, code.rs), and a foot under the page with the message and the keys.
+/// What's typed (a comment, a tell) stays text, in the foot's place.
+///
+/// A page is measured once (its rows kept) and sent in tiles: strips of as many rows as
+/// fit under the terminal's limit on an image (bullpen-draw's cut.rs: Rex draws none
+/// over 10,000,000 bytes) at the page's width, and never more than the window. Each is
+/// drawn on an image the tile's height, the page shifted up by the tile's top, so a long
+/// step is never an image of its own. The window on the page is crops of the tiles it
+/// covers, so scrolling places crops (a few dozen bytes each) and sends a tile only the
+/// first time it's reached. The rail is an image only as tall as its steps (the pane's,
+/// for a long tour), with its edge on an image a column wide under it, so a short
+/// tour's rail isn't a pane of background in the budget. The rail and the foot are cut
+/// into pieces when they're over the limit (shown.rs). An image the tour can't make
+/// (past `MOST`, or not cut under the limit) is an error, and the tour is text from
+/// then on (view.rs). While no key waits (`ahead`), the tile under the window and the
+/// one above it, the next step's rail, the tiles of its first window and its foot, a
+/// window's tiles under and over it, and the previous step's rail, first tile and foot
+/// are drawn and sent unplaced, an image at a time with a key looked for before each,
+/// so `n` and `p` usually only place images and a key waits for one strip at most.
+/// Images are kept on the terminal, hidden, to place again, and deleted when the tour
+/// closes (shown.rs).
+namespace cmd.stepper.look
+
+/// The tour's images get IDs from here up (the graphics query's is FIRST - 1).
+pub const FIRST: u32 = 0x54500001
+
+/// Where things go on a terminal `cols` by `rows`: the rail's columns (none on a narrow
+/// pane), the page's first column and its columns, the rows a tile is (the window's, or
+/// as many as fit under the terminal's limit: `fitted`), and the rows the window on the
+/// page has now (fewer while something is typed under it).
+@derive(Copy, Eq)
+pub struct Lay {
+    pub cols: u16
+    pub rows: u16
+    pub rail: u16
+    pub page_cols: u16
+    pub tile: u16
+    pub view: u16
+}
+
+pub fn Lay.new(cols: i64, rows: i64, typed: u64) -> Lay { bp.todo("stepper.look.Lay.new") }
+
+/// The layout with tiles under the terminal's limit at a cell `cell` pixels: the
+/// window's rows shared evenly by as few tiles as fit (at least a row each: a row
+/// wider is cut across), so the first frame sends no rows past the window.
+pub fn Lay.fitted(lay: Lay, cell: draw.cut.Cell) -> Lay { bp.todo("stepper.look.Lay.fitted") }
+
+pub struct Look {
+    pub th: draw.theme.Theme
+    /// a cell's width and height in pixels
+    pub cell: draw.cut.Cell
+    /// what images are drawn with, one after another: the type, its sizes and the scale things are
+    /// drawn at, from the cell
+    ink: cmd.stepper.look.ink.Ink
+    shown: cmd.stepper.look.shown.Shown
+    /// the rows of every page (and rail) measured, by its key: a page is never kept as
+    /// pixels
+    rows: Map<u64, i64>
+    /// the most pixels (bytes) an image drawn has had
+    largest: u64
+    /// the layout last drawn, and whether text was under the page
+    last: Option<Lay>
+    texted: bool
+}
+
+pub fn Look.new(th: draw.theme.Theme, cell: draw.cut.Cell, move ty: cmd.stepper.look.ink.Type) -> Look {
+    Look.budgeted(th, cell, move ty, cmd.stepper.look.shown.BUDGET)
+}
+
+/// The same, keeping at most `budget` bytes of images on the terminal.
+pub fn Look.budgeted(
+    th: draw.theme.Theme,
+    cell: draw.cut.Cell,
+    move ty: cmd.stepper.look.ink.Type,
+    budget: u64,
+) -> Look {
+    bp.todo("stepper.look.Look.budgeted")
+}
+
+/// The terminal's cell is now `cell` pixels (the pane was sized, or resized): what was
+/// drawn at the old one (the images sent, the pages' heights) goes, and the next
+/// frame draws everything at the new one, so no image is drawn at one cell and shown
+/// stretched to another. Whether it changed. What the terminal is told goes on the end of `out`,
+/// here and in all the rest.
+pub fn Look.set_cell(mut l: Look, cell: draw.cut.Cell, mut out: str) -> bool { bp.todo("stepper.look.Look.set_cell") }
+
+pub fn Look.kept(l: Look) -> u64 { l.shown.kept() }
+
+pub fn Look.kept_bytes(l: Look) -> u64 { l.shown.kept_bytes() }
+
+/// The rows page i has: measured once, on an image a pixel high (the code under it
+/// isn't drawn), and kept.
+pub fn Look.page_rows(mut l: Look, st: cmd.stepper.screen.Stepper, i: u64, lay: Lay) -> i64 {
+    bp.todo("stepper.look.Look.page_rows")
+}
+
+/// Draw the stepper on a terminal `cols` by `rows`: send what's new, place what
+/// moved, take off what's gone; what's typed is text under the page. Scrolls are
+/// clamped to the page here.
+pub fn Look.frame(
+    mut l: Look,
+    mut st: cmd.stepper.screen.Stepper,
+    cols: i64,
+    rows: i64,
+    mut out: str,
+) fails { bp.Fail } {
+    bp.todo("stepper.look.Look.frame")
+}
+
+/// While no key waits: send what a key would want next, unplaced, an image at a
+/// time. The tile under the window and the one over it, the next step's rail, first
+/// tile and foot, the rest of a page down, the rest of the next step's first window,
+/// the rest of a page up, then the previous step's rail, first tile and foot: those
+/// that fit in `shown::BUDGET` with what's on screen, in that order. Those are
+/// held, so sending one deletes none of the others for room (and the next time round
+/// sends nothing). On a large pane a tile is a strip under the terminal's limit (a
+/// couple of hundred KB of PNG), and a key is looked for before each, so a key waits
+/// for one image at most. Stops when `waiting` says a key came; whether there's more
+/// to send. `waiting` is given what's to be written by then, and empties it.
+pub fn Look.ahead(
+    mut l: Look,
+    st: cmd.stepper.screen.Stepper,
+    waiting: (mut str) -> bool,
+    mut out: str,
+) -> bool fails { bp.Fail } {
+    bp.todo("stepper.look.Look.ahead")
+}
+
+/// The tour closes: every image it sent is deleted.
+pub fn Look.close(mut l: Look, mut out: str) { l.shown.delete_all(mut out) }

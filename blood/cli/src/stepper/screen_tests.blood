@@ -1,0 +1,251 @@
+/// test_helpers.py's stepper cases, with their names.
+namespace cmd.stepper.screen
+
+priv fn obj_of(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(o)) => o.clone(),
+        _ => [],
+    }
+}
+
+priv fn comment(id: i64, commit: str, text: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("id", .Int(id)),
+        bp.json.of("step", .Int(1)),
+        bp.json.of("title", bp.json.text("One")),
+        bp.json.of("commit", bp.json.text(commit)),
+        bp.json.of("text", bp.json.text(text)),
+    ]
+}
+
+priv fn stepper(move comments: Vec<Vec<bp.json.Field>>) -> Stepper {
+    let tour = obj_of(r#"{"commit": "c1", "steps": [
+        {"title": "One", "note": "Why one.", "hunks": [{"file": "a", "lines": [1, 2]}]},
+        {"title": "Two", "note": "", "hunks": [{"file": "b"}]}]}"#)
+    let given: Vec<str> = []
+    for step in 1..3 {
+        let lines: Vec<str> = []
+        for n in 0..30 { lines.push("diff line $n of step $step") }
+        given.push(std.text.join(lines, "\n"))
+    }
+    Stepper.new("BP-1", "Fix it", tour, move comments, 0, .Given(given), .None)
+}
+
+/// The lines without their colours (and, with trim, the spaces at their ends).
+priv fn plain(lines: [str], trim: bool) -> Vec<str> {
+    let all: Vec<str> = []
+    for line in lines {
+        let out: str = ""
+        let i: u64 = 0
+        while i < line.len() {
+            if line[i..].starts_with("\x1b[") {
+                let j = i + 2
+                while j < line.len() && ((line.byte(j) >= '0' && line.byte(j) <= '9') || line.byte(j) == ';') { j += 1 }
+                if j < line.len() && line.byte(j) == 'm' {
+                    i = j + 1
+                    continue
+                }
+            }
+            let n = std.text.decode_char(line, i).len
+            out.push(line[i..i + n])
+            i += n
+        }
+        all.push(if trim { "${bp.rs.trim_end(out)}" } else { out })
+    }
+    all
+}
+
+priv fn typed(mut st: Stepper, text: str) needs { bp.Sys } {
+    let i: u64 = 0
+    while i < text.len() {
+        let n = std.text.decode_char(text, i).len
+        let _ = st.key(text[i..i + n], 20)
+        i += n
+    }
+}
+
+priv fn press(mut st: Stepper, keys: [str]) needs { bp.Sys } {
+    for k in keys { let _ = st.key(k, 20) }
+}
+
+priv fn has(lines: [str], want: str) -> bool {
+    for l in lines { if l == want { return true } }
+    false
+}
+
+test "stepper keys" {
+    provide { bp.Testing } {
+        let st = stepper([])
+        assert st.key("n", 20) is .None
+        assert st.at == 1
+        press(mut st, ["\x1b[C"]) // → past the last step: the summary
+        assert st.at_end()
+        press(mut st, ["n"]) // no further
+        assert st.at_end()
+        press(mut st, ["p", "\x1b[D"])
+        assert st.at == 0
+        press(mut st, ["j"])
+        let _ = st.key(" ", 10)
+        assert st.top == 9
+        press(mut st, ["k"])
+        assert st.top == 8
+        press(mut st, ["n"])
+        assert st.top == 0
+        assert st.key("c", 20) is .None
+        typed(mut st, "Line 3 is off")
+        press(mut st, ["\x7f"])
+        assert st.key("q", 20) is .None // typed, not quit
+        assert st.key("\r", 20) == .Some(.Comment("Line 3 is ofq"))
+        press(mut st, ["c", "x"])
+        assert st.key("\x1b", 20) is .None // esc drops what's typed
+        assert st.mode == .Read && st.msg == "Comment not saved."
+        press(mut st, ["c"])
+        assert st.key("\r", 20) is .None // nothing typed: nothing saved
+        assert st.key("\x1b", 20) == .Some(.Close)
+        assert st.key("q", 20) == .Some(.Close)
+    }
+}
+
+test "the stepper's end sends or accepts" {
+    provide { bp.Testing } {
+        let st = stepper([])
+        st.go(2)
+        assert st.key("s", 20) is .None
+        assert st.msg.contains("No comments to send")
+        assert st.key("a", 20) == .Some(.Accept) // nothing unsent: no warning
+        let st = stepper([comment(1, "c1", "Why?")])
+        st.go(2)
+        assert st.key("a", 20) is .None
+        assert st.msg.contains("1 comment not sent: a again accepts anyway")
+        assert st.key("a", 20) == .Some(.Accept)
+        press(mut st, ["a", "j"]) // another key in between: it asks again
+        assert st.key("a", 20) is .None
+        assert st.key("s", 20) == .Some(.Send)
+        assert st.key("c", 20) is .None // no comments on the summary
+        assert st.mode == .Read
+    }
+}
+
+test "the stepper passes the board's keys through" {
+    provide { bp.Testing } {
+        let st = stepper([])
+        // ⏎ and v close it and open the task's pane or diff, as on the board
+        assert st.key("\r", 20) == .Some(.Open)
+        assert st.key("v", 20) == .Some(.Diff)
+        // t types a line for the worker, sent now; esc drops it
+        assert st.key("t", 20) is .None
+        assert st.prompt() == "Tell BP-1: "
+        typed(mut st, "Use the helper")
+        assert st.key("\r", 20) == .Some(.Tell("Use the helper"))
+        assert st.mode == .Read
+        press(mut st, ["t", "x"])
+        assert st.key("\x1b", 20) is .None
+        assert st.mode == .Read && st.msg == "Not sent."
+        press(mut st, ["t"])
+        let out = plain(st.screen(60, 12), false)
+        assert bp.rs.trim(out[out.len() - 1]) == "⏎ sends it now · esc cancels"
+        press(mut st, ["\x1b"])
+        // a before the end accepts too, on a second a
+        assert st.key("a", 20) is .None
+        assert st.msg == "a again accepts BP-1 before the end."
+        assert st.key("a", 20) == .Some(.Accept)
+        let st = stepper([comment(1, "c1", "Why?")])
+        assert st.key("a", 20) is .None
+        assert st.msg == "1 comment not sent: a again accepts BP-1 before the end."
+        let out = plain(st.screen(42, 12), true)
+        assert out[out.len() - 1] == " n p · c comment · t tell · esc close" // the shortest keys at 42
+        press(mut st, ["n"]) // another key in between: it asks again
+        assert st.key("a", 20) is .None
+        // c and s keep their own meanings: a comment, and at the end, send
+        assert st.key("c", 20) is .None
+        assert st.mode == .Comment
+    }
+}
+
+test "the stepper's screen" {
+    provide { bp.Testing } {
+        let st = stepper([comment(1, "c1", "Why?"), comment(2, "c0", "From an old tour.")])
+        let out = plain(st.screen(60, 12), true)
+        assert out.len() == 12
+        assert out[0].starts_with(" BP-1  Fix it") && out[0].ends_with("step 1 of 2 · 2 comments")
+        let want: Vec<str> = [" One", " a 1-2", "", " Why one.", "", " ▍ Why?", ""]
+        assert out[2..9] == want[..]
+        assert out[9] == " diff line 0 of step 1"
+        assert out[10].contains("↓ 29 more")
+        assert out[11].contains("c comment")
+        st.go(2)
+        let out = plain(st.screen(60, 30), true)
+        assert out[0].ends_with("end · 2 comments")
+        assert has(out, " Your 2 comments, not sent yet:")
+        assert has(out, " s send · a accept · p back · t tell · esc close") // the short keys at 60
+        let out = plain(st.screen(100, 30), true)
+        assert has(out, " s send them back · a accept · p back · t tell · v diff · ⏎ open · esc close")
+        st.go(0)
+        press(mut st, ["G"])
+        let out = plain(st.screen(60, 12), true)
+        assert out[9] == " diff line 29 of step 1" // the bottom, no further
+        press(mut st, ["c"])
+        typed(mut st, std.text.repeat("x", 80))
+        let out = plain(st.screen(60, 12), true)
+        // the prompt on its own row, what's typed wrapped under it
+        assert out[8] == " Comment on step 1:"
+        assert out[9] == " ${std.text.repeat("x", 57)}"
+        assert out[10] == " ${std.text.repeat("x", 23)}"
+        assert out[11] == " ⏎ saves · ctrl+j new line · esc cancels"
+        assert st.cursor(60, 12) == (11, 25)
+        press(mut st, ["\x1b"])
+        let wide = "+${std.text.repeat("y", 100)}\n${std.text.repeat("宽", 40)}"
+        st.set_patches(.Given([wide.clone(), wide]))
+        st.top = 0
+        let out = plain(st.screen(20, 20), true)
+        assert has(out, " +${std.text.repeat("y", 17)}") // cut before the last column
+        assert has(out, " ${std.text.repeat("宽", 9)}")
+        for l in out { assert l.contains("宽") || bp.text.len(l) <= 19 }
+    }
+}
+
+test "clip_line counts columns, not codes" {
+    assert clip_line("\x1b[1mabc\x1b[0mdef", 4) == "\x1b[1mabc\x1b[0md"
+    assert clip_line("ab", 5) == "ab"
+    assert clip_line("宽宽宽", 5) == "宽宽"
+}
+
+test "a comment can have lines, and a tell is one" {
+    provide { bp.Testing } {
+        let st = stepper([])
+        press(mut st, ["c", "\x1b[200~Use the helper:\n\n  helper(x)  \n\x1b[201~", "\n"])
+        typed(mut st, "Then test it ")
+        let out = plain(st.screen(42, 16), true)
+        assert out.len() == 16
+        let want: Vec<str> = [
+            " Comment on step 1:",
+            " Use the helper:",
+            "",
+            "   helper(x)",
+            "",
+            " Then test it",
+            " ⏎ saves · ctrl+j new line · esc cancels",
+        ]
+        assert out[9..] == want[..]
+        assert st.cursor(42, 16) == (15, 15)
+        assert st.key("\r", 20) == .Some(.Comment("Use the helper:\n\n  helper(x)\n\nThen test it"))
+        // a pasted line break doesn't send it
+        press(mut st, ["t", "\x1b[200~one\ntwo\x1b[201~"])
+        assert st.mode == .Tell
+        press(mut st, ["\x1bb", "\x17"]) // alt+b: a word back
+        assert st.key("\r", 20) == .Some(.Tell("two"))
+    }
+}
+
+test "wrap_text keeps lines and hangs list items" {
+    let want: Vec<str> = ["  1. one two", "     three", "     four", "", "  - five six"]
+    assert wrap_text("1. one two three four\n\n- five six", 14, "  ") == want
+}
+
+test "escape sequences are found whole" {
+    assert escape_len("\x1b]8;;x\x07a", 0) == 7
+    assert escape_len("\x1b]8;;x\x1b\\a", 0) == 8
+    assert escape_len("\x1b宽", 0) == 4
+    assert escape_len("\x1b\n", 0) == 0
+    assert escape_len("a", 0) == 0
+}

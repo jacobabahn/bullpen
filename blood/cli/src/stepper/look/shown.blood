@@ -1,0 +1,107 @@
+/// The drawn tour's images on the terminal: each sent once, under an ID, for a key that
+/// says what it shows, then only placed (a crop of it on a block of cells: a few dozen
+/// bytes) as often as it's wanted, and taken off when it isn't. Images sent and no
+/// longer shown are kept, hidden, to place again (the step you go back to, a page
+/// scrolled back); all are deleted when the tour closes.
+///
+/// A terminal keeps images up to a quota of bytes (decoded, width × height × 4) and
+/// deletes the oldest past it without a word (every command is sent with q=2), so an
+/// image placed again after that is simply not there. So the tour keeps at most
+/// `BUDGET` bytes on the terminal, well under the quota, and deletes what it keeps past
+/// that itself, the least recently wanted first: what it hasn't deleted is there to
+/// place, and what it has is sent again when it's wanted. What's on screen and what's
+/// wanted since `begin` (the frame's images, what's drawn ahead) is never deleted for
+/// room.
+///
+/// An image over the terminal's limit (bullpen-draw's cut.rs: a long tour's rail on a
+/// tall pane) is sent as pieces, each an image of its own, and a placement of it is
+/// placed as theirs; the tour knows the image by its first piece's ID.
+namespace cmd.stepper.look.shown
+
+/// The most bytes (decoded) of images kept on the terminal, shown or hidden: about
+/// three quarters of Rex's quota, 128 MiB a pane (bullpen-draw's `cut::QUOTA`).
+pub const BUDGET: u64 = draw.cut.BUDGET
+
+/// An image's piece: its own ID, and where it is in the image.
+priv struct Sent {
+    id: u32
+    piece: draw.cut.Piece
+}
+
+/// An image kept on the terminal.
+priv struct Image {
+    /// what it shows
+    key: u64
+    /// its first piece's ID, which the tour knows it by
+    id: u32
+    pieces: Vec<Sent>
+    /// its bytes decoded (its pieces')
+    bytes: u64
+    /// wanted since `begin`: not deleted for room
+    held: bool
+}
+
+pub struct Shown {
+    next: u32
+    /// the most bytes kept (BUDGET)
+    budget: u64
+    /// a cell's size in pixels, which pieces are cut by
+    cell: draw.cut.Cell
+    /// the images kept, least recently wanted first
+    images: Vec<Image>
+    /// all of their bytes
+    total: u64
+    /// the placements on screen (as wanted, of the whole image)
+    placed: Vec<draw.kitty.Place>
+}
+
+/// Images get IDs from `first` up; they're cut for a cell `cell` pixels.
+pub fn Shown.new(first: u32, cell: draw.cut.Cell) -> Shown { Shown.budgeted(first, cell, BUDGET) }
+
+/// The same, keeping at most `budget` bytes.
+pub fn Shown.budgeted(first: u32, cell: draw.cut.Cell, budget: u64) -> Shown {
+    Shown { next: first, budget, cell, images: [], total: 0, placed: [] }
+}
+
+pub fn Shown.budget(s: Shown) -> u64 { s.budget }
+
+/// What's wanted from now on is held (a frame starts, or drawing ahead): what was
+/// held before can be deleted for room again, unless it's on screen.
+pub fn Shown.begin(mut s: Shown) { bp.todo("stepper.look.shown.Shown.begin") }
+
+/// The image for key, when it's been sent: its ID (and it's wanted now, and held).
+pub fn Shown.id(mut s: Shown, key: u64) -> Option<u32> { bp.todo("stepper.look.shown.Shown.id") }
+
+pub fn Shown.placed_bytes(s: Shown) -> u64 { bp.todo("stepper.look.shown.Shown.placed_bytes") }
+
+pub fn Shown.kept_bytes(s: Shown) -> u64 { s.total }
+
+/// The bytes an image w by h pixels is sent as (its pieces', which overlap).
+pub fn Shown.bytes_of(s: Shown, w: u32, h: u32) -> u64 { bp.todo("stepper.look.shown.Shown.bytes_of") }
+
+/// Send an image for key, unplaced, as PNG (in pieces, over the terminal's limit):
+/// its ID. The least recently wanted images are deleted first to keep it all under
+/// BUDGET. What the terminal is told goes on the end of `out`, here and in all the rest.
+pub fn Shown.send(mut s: Shown, key: u64, pm: draw.skia.Pixmap, mut out: str) -> u32 fails { bp.Fail } {
+    bp.todo("stepper.look.shown.Shown.send")
+}
+
+/// Show these placements: each new or moved one is placed, and any on screen that
+/// isn't one of them is taken off (its image kept).
+pub fn Shown.show(mut s: Shown, places: [draw.kitty.Place], mut out: str) { bp.todo("stepper.look.shown.Shown.show") }
+
+/// Take every image off the screen (a resize), keeping them.
+pub fn Shown.hide_all(mut s: Shown, mut out: str) { bp.todo("stepper.look.shown.Shown.hide_all") }
+
+/// Delete every image sent: the tour is closing, or the images are drawn anew.
+pub fn Shown.delete_all(mut s: Shown, mut out: str) { bp.todo("stepper.look.shown.Shown.delete_all") }
+
+/// The terminal's cell is now `cell` pixels: every image sent is deleted (each was
+/// drawn for the old one), and what's sent from now on is cut for the new one.
+pub fn Shown.recut(mut s: Shown, cell: draw.cut.Cell, mut out: str) {
+    s.delete_all(mut out)
+    s.cell = cell
+}
+
+/// How many images (pieces) are kept on the terminal.
+pub fn Shown.kept(s: Shown) -> u64 { bp.todo("stepper.look.shown.Shown.kept") }
