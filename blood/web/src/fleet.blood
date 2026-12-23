@@ -194,21 +194,369 @@ pub fn keep_asking() needs { web.Web } {
 /// coordinators each with their group, and its tasks closed since two days before now
 /// after the open ones.
 pub fn snapshot(fleet: bp.fleet.Fleet, at: bp.timeutil.Stamp) -> Vec<bp.json.Field> needs { bp.Sys } {
-    bp.todo("fleet.snapshot")
+    let repos: Vec<bp.json.Value> = []
+    for i in 0..fleet.repos.len() {
+        repos.push(repo(fleet.repos[i], at))
+    }
+    let chief: bp.json.Value = match fleet.chief {
+        .Some(c) => bp.fleet.chief.Chief.to_json(c),
+        .None => .Null,
+    }
+    [
+        bp.json.of("repos", .List(repos)),
+        bp.json.of("chief", chief),
+    ]
 }
 
-pub fn running(r: bp.fleet.RepoState) -> bp.json.Value { bp.todo("fleet.running") }
+pub fn running(r: bp.fleet.RepoState) -> bp.json.Value {
+    let now: u64 = 0
+    let queued: u64 = 0
+    for i in 0..r.open.len() {
+        let status = bp.json.s(r.open[i].task, "status")
+        if status == "working" {
+            now += 1
+        }
+        if status == "todo" && bp.words.open_deps(r.open[i].task, r.every).is_empty() {
+            queued += 1
+        }
+    }
+    let max: i64 = match bp.json.at(r.repo.cfg, "max_running") {
+        .Some(.Int(n)) => n,
+        _ => 0,
+    }
+    .Dict([
+        bp.json.of("now", .Int(now.to_i64())),
+        bp.json.of("max", .Int(max)),
+        bp.json.of("queued", .Int(queued.to_i64())),
+    ])
+}
 
-pub fn limits(mut v: Vec<bp.json.Field>, file: str, at: bp.timeutil.Stamp) needs { bp.Sys } { bp.todo("fleet.limits") }
+pub fn limits(mut v: Vec<bp.json.Field>, file: str, at: bp.timeutil.Stamp) needs { bp.Sys } {
+    let vi = bp.json.index(v, "repos")
+    if vi == v.len() || !(v[vi].value is .List(_)) {
+        return
+    }
+    let old = std.mem.replace(mut v[vi].value, .Null)
+    let repos: Vec<bp.json.Value> = match move old { .List(items) => items, _ => [] }
+    for ri in 0..repos.len() {
+        if !(repos[ri] is .Dict(_)) {
+            continue
+        }
+        let repo_old = std.mem.replace(mut repos[ri], .Null)
+        let repo: Vec<bp.json.Field> = match move repo_old { .Dict(o) => o, _ => [] }
+        let runs = bp.limit.runs_of(bp.json.strs(bp.json.obj(repo, "settings"), "coordinator_cmd"))
+        let held: Option<(str, Vec<bp.json.Field>)> = match (try bp.limit.holding(file, runs, .Some(at))) {
+            .Ok(h) => h,
+            .Err(_) => .None,
+        }
+        let ci = bp.json.index(repo, "coordinators")
+        if ci < repo.len() && repo[ci].value is .List(_) {
+            let cs_old = std.mem.replace(mut repo[ci].value, .Null)
+            let cs: Vec<bp.json.Value> = match move cs_old { .List(items) => items, _ => [] }
+            for j in 0..cs.len() {
+                if !(cs[j] is .Dict(_)) {
+                    continue
+                }
+                let c_old = std.mem.replace(mut cs[j], .Null)
+                let c: Vec<bp.json.Field> = match move c_old { .Dict(o) => o, _ => [] }
+                let working = match bp.json.at(c, "state") {
+                    .Some(.Str(s)) => s == "working",
+                    _ => false,
+                }
+                let forced: Option<bp.json.Value> = if working {
+                    .None
+                } else {
+                    match held {
+                        .Some((scope, l)) => .Some(in_force(scope, l)),
+                        .None => .None,
+                    }
+                }
+                let limit: Option<bp.json.Value> = match on_screen(c, runs) {
+                    .Some(v) => .Some(v),
+                    .None => forced,
+                }
+                if limit is .Some(value) {
+                    let hi = bp.json.index(c, "handoff")
+                    if hi < c.len() {
+                        let hv = std.mem.replace(mut c[hi].value, .Null)
+                        match move hv {
+                            .Dict(h) => {
+                                let handoff: Vec<bp.json.Field> = h
+                                bp.json.set(mut handoff, "limit", value)
+                                c[hi].value = .Dict(handoff)
+                            },
+                            _ => c[hi].value = .Dict([bp.json.of("limit", value)]),
+                        }
+                    }
+                }
+                cs[j] = .Dict(c)
+            }
+            repo[ci].value = .List(cs)
+        }
+        repos[ri] = .Dict(repo)
+    }
+    v[vi].value = .List(repos)
+}
 
 /// What the page's Accept and Drop ask first, in the board's words (bp.confirm):
 /// `{accept, drop, force}`, each `{ask, risky}` (accept only for a ready or finished
 /// task; force is a drop the worktree refused, "Drop anyway").
-pub fn confirm(t: [bp.json.Field], cfg: [bp.json.Field]) -> bp.json.Value { bp.todo("fleet.confirm") }
+pub fn confirm(t: [bp.json.Field], cfg: [bp.json.Field]) -> bp.json.Value {
+    let review = match bp.json.at(cfg, "review") {
+        .Some(.Bool(b)) => b,
+        _ => true,
+    }
+    let merge = bp.json.s(cfg, "merge").to_owned()
+    let status = bp.json.s(t, "status")
+    let accept: bp.json.Value = if status == "ready" || status == "finished" {
+        let action = if status == "ready" { bp.confirm.Action.Accept } else { bp.confirm.Action.Close }
+        ask(action, t, merge, review)
+    } else {
+        .Null
+    }
+    let drop_ask = ask(bp.confirm.Action.Drop, t, merge, review)
+    let force_ask = ask(bp.confirm.Action.DropForce, t, merge, review)
+    .Dict([
+        bp.json.of("accept", accept),
+        bp.json.of("drop", drop_ask),
+        bp.json.of("force", force_ask),
+    ])
+}
 
 /// A task's group in the sidebar: what needs you, stopped, or waits on your accept;
 /// what's closed; the rest.
-pub fn task_group(status: str) -> str { bp.todo("fleet.task_group") }
+pub fn task_group(status: str) -> str {
+    if bp.task.needs_you(status) || bp.task.awaits_accept(status) {
+        "needs"
+    } else if bp.task.is_closed(status) {
+        "done"
+    } else {
+        "active"
+    }
+}
 
 /// A coordinator blocked at a prompt needs you; any other is active.
-pub fn coordinator_group(c: bp.fleet.Coordinator) -> str { bp.todo("fleet.coordinator_group") }
+pub fn coordinator_group(c: bp.fleet.Coordinator) -> str {
+    if bp.fleet.Coordinator.word(c) == "blocked" { "needs" } else { "active" }
+}
+
+priv fn ask(action: bp.confirm.Action, t: [bp.json.Field], merge: str, review: bool) -> bp.json.Value {
+    let texts = bp.confirm.texts(action, t, merge, review)
+    let text: str = if texts.is_empty() { "" } else { texts[0].clone() }
+    .Dict([
+        bp.json.of("ask", .Str(text)),
+        bp.json.of("risky", .Bool(bp.confirm.risky(action, t, review))),
+    ])
+}
+
+priv fn repo(r: bp.fleet.RepoState, at: bp.timeutil.Stamp) -> bp.json.Value needs { bp.Sys } {
+    let v = bp.fleet.RepoState.to_json(r)
+    let out: Vec<bp.json.Field> = match move v { .Dict(o) => o, _ => [] }
+    let ti = bp.json.index(out, "tasks")
+    if ti < out.len() && out[ti].value is .List(_) {
+        let old = std.mem.replace(mut out[ti].value, .Null)
+        let tasks: Vec<bp.json.Value> = match move old { .List(items) => items, _ => [] }
+        for i in 0..tasks.len() {
+            let t_old = std.mem.replace(mut tasks[i], .Null)
+            let t: Vec<bp.json.Field> = match move t_old { .Dict(o) => o, _ => [] }
+            let st = bp.json.s(bp.json.obj(t, "task"), "status")
+            let group = task_group(st)
+            bp.json.set(mut t, "group", bp.json.text(group))
+            if bp.json.at(t, "task") is .Some(.Dict(_)) {
+                let task = bp.json.obj(t, "task")
+                let c = confirm(task, r.repo.cfg)
+                bp.json.set(mut t, "confirm", c)
+            }
+            tasks[i] = .Dict(t)
+        }
+        let extra = done(r, at)
+        for d in move extra {
+            tasks.push(d)
+        }
+        out[ti].value = .List(tasks)
+    }
+    let ci = bp.json.index(out, "coordinators")
+    if ci < out.len() && out[ci].value is .List(_) {
+        let old = std.mem.replace(mut out[ci].value, .Null)
+        let cs: Vec<bp.json.Value> = match move old { .List(items) => items, _ => [] }
+        let paired = std.num.min(cs.len(), r.coordinators.len())
+        for i in 0..paired {
+            let c_old = std.mem.replace(mut cs[i], .Null)
+            let c: Vec<bp.json.Field> = match move c_old { .Dict(o) => o, _ => [] }
+            bp.json.set(mut c, "group", bp.json.text(coordinator_group(r.coordinators[i])))
+            let cid = "${r.coordinators[i].id}"
+            bp.json.set(mut c, "chat", chat(r, cid.clone()))
+            bp.json.set(mut c, "handoff", handoff(r, cid))
+            cs[i] = .Dict(c)
+        }
+        let alive: Vec<str> = []
+        for i in 0..cs.len() {
+            if bp.json.in_(cs[i], "alive") is .Some(.Bool(true)) {
+                match bp.json.in_(cs[i], "id") {
+                    .Some(.Str(id)) => alive.push("$id"),
+                    _ => (),
+                }
+            }
+        }
+        for i in 0..cs.len() {
+            let c_old = std.mem.replace(mut cs[i], .Null)
+            let c: Vec<bp.json.Field> = match move c_old { .Dict(o) => o, _ => [] }
+            let id = match bp.json.at(c, "id") {
+                .Some(.Str(s)) => "$s",
+                _ => "",
+            }
+            let others: Vec<bp.json.Value> = []
+            for j in 0..alive.len() {
+                if alive[j] != id {
+                    others.push(.Str(alive[j].clone()))
+                }
+            }
+            match bp.json.take_obj(mut c, "handoff") {
+                .Some(h_old) => {
+                    let handoff: Vec<bp.json.Field> = h_old
+                    bp.json.set(mut handoff, "others", .List(others))
+                    bp.json.set(mut c, "handoff", .Dict(handoff))
+                },
+                .None => bp.json.set(mut c, "handoff", .Dict([bp.json.of("others", .List(others))])),
+            }
+            cs[i] = .Dict(c)
+        }
+        out[ci].value = .List(cs)
+    }
+    bp.json.set(mut out, "running", running(r))
+    .Dict(out)
+}
+
+priv fn chat(r: bp.fleet.RepoState, cid: str) -> bp.json.Value needs { bp.Sys } {
+    let list = bp.coordinators.list(r.repo.cfg)
+    let at: Option<u64> = .None
+    for i in 0..list.len() {
+        if bp.json.s(list[i], "id") == cid {
+            at = .Some(i)
+            break
+        }
+    }
+    let convo: bp.chat.coordinator.Own = match at {
+        .Some(i) => bp.chat.coordinator.own(r.repo.dir, list[i]),
+        .None => bp.chat.coordinator.Own { session: "", since: .None },
+    }
+    let since: Option<str> = match convo.since {
+        .Some(t) => .Some(bp.timeutil.iso_micro(t)),
+        .None => .None,
+    }
+    let session = convo.session
+    let chat: Vec<bp.json.Field> = [
+        bp.json.of("session", .Str(session)),
+        bp.json.of("since", bp.json.opt(since)),
+    ]
+    let kind: Option<bp.task.AgentKind> = match at {
+        .Some(i) => .Some(bp.task.AgentKind.of(list[i])),
+        .None => .None,
+    }
+    match kind {
+        .Some(.Agy) => bp.json.set(mut chat, "agy", .Bool(true)),
+        .Some(.OpenCode) => bp.json.set(mut chat, "opencode", .Bool(true)),
+        _ => (),
+    }
+    .Dict(chat)
+}
+
+priv fn handoff(r: bp.fleet.RepoState, cid: str) -> bp.json.Value {
+    let list = bp.coordinators.list(r.repo.cfg)
+    let entry: Vec<bp.json.Field> = {
+        let found: Vec<bp.json.Field> = []
+        for i in 0..list.len() {
+            if bp.json.s(list[i], "id") == cid {
+                found = list[i].to_vec()
+                break
+            }
+        }
+        found
+    }
+    let kind = bp.task.AgentKind.of(entry)
+    let agent: bp.task.AgentKind = if kind is .Agy { .Agy } else { .Claude }
+    let other: bp.task.AgentKind = if kind is .Agy { .Claude } else { .Agy }
+    let last = bp.json.obj(entry, "handoff")
+    let from = bp.json.s(last, "from")
+    let back: Option<str> = if from.is_empty() { .None } else { .Some("$from") }
+    let last_val: bp.json.Value = if last.is_empty() { .Null } else { .Dict(last.to_vec()) }
+    .Dict([
+        bp.json.of("agent", bp.json.text(bp.task.AgentKind.name(agent))),
+        bp.json.of("other", bp.json.text(bp.task.AgentKind.name(other))),
+        bp.json.of("back", bp.json.opt(back)),
+        bp.json.of("last", last_val),
+        bp.json.of("limit", .Null),
+    ])
+}
+
+priv fn done(r: bp.fleet.RepoState, at: bp.timeutil.Stamp) -> Vec<bp.json.Value> needs { bp.Sys } {
+    let kept: Vec<(bp.timeutil.Stamp, u64)> = []
+    for i in 0..r.all.len() {
+        let t = r.all[i]
+        if !bp.task.is_closed(bp.json.s(t, "status")) {
+            continue
+        }
+        match bp.task.stamp(t) {
+            .Some(stamp) => match bp.timeutil.parse(stamp) {
+                .Some(when) => {
+                    if (at.ns - when.ns) / 1_000_000_000 <= DONE_FOR {
+                        kept.push((when, i))
+                    }
+                },
+                .None => (),
+            },
+            .None => (),
+        }
+    }
+    kept.sort_by { a, b => b.0.ns.cmp(a.0.ns) }
+    let out: Vec<bp.json.Value> = []
+    for k in 0..kept.len() {
+        let t = r.all[kept[k].1]
+        let words = bp.words.board_sentence(r.repo.cfg, t, r.every, .None, "")
+        let mark = bp.words.mark(bp.json.s(t, "status"))
+        out.push(.Dict([
+            bp.json.of("mark", bp.json.text(mark)),
+            bp.json.of("words", bp.json.text(words)),
+            bp.json.of("doing", bp.json.text("")),
+            bp.json.of("task", .Dict(t.view_of().to_vec())),
+            bp.json.of("group", bp.json.text("done")),
+        ]))
+    }
+    out
+}
+
+priv fn on_screen(c: [bp.json.Field], runs: bp.limit.Runs) -> Option<bp.json.Value> {
+    let state = match bp.json.at(c, "state") {
+        .Some(.Str(s)) => s,
+        _ => "",
+    }
+    let text = match bp.json.at(c, "text") {
+        .Some(.Str(s)) => s,
+        _ => "",
+    }
+    if !(state == "error" || state == "idle" || state == "done") || !bp.limit.says_limit(text) {
+        return .None
+    }
+    let model = bp.limit.Runs.model(runs)
+    let open_code = runs is .OpenCode(_)
+    let scope = if open_code {
+        bp.limit.opencode_scope(model)
+    } else {
+        bp.limit.scope_of(text, model)
+    }
+    .Some(.Dict([
+        bp.json.of("scope", .Str(scope.clone())),
+        bp.json.of("name", bp.json.text(bp.limit.name(scope))),
+        bp.json.of("text", bp.json.text(text)),
+        bp.json.of("screen", .Bool(true)),
+    ]))
+}
+
+priv fn in_force(scope: str, l: [bp.json.Field]) -> bp.json.Value {
+    .Dict([
+        bp.json.of("scope", bp.json.text(scope)),
+        bp.json.of("name", bp.json.text(bp.limit.name(scope))),
+        bp.json.of("resets", bp.json.cloned(l, "resets")),
+        bp.json.of("text", bp.json.text(bp.json.s(l, "text"))),
+    ])
+}
