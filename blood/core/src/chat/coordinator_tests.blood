@@ -1,0 +1,125 @@
+namespace bp.chat.coordinator
+
+priv fn own_of(
+    dir: str, entry: bp.json.Value, wait: bp.json.Value,
+) -> Own needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.write_text(wait_path(dir, "c1"), bp.json.compact(wait))?
+    if entry is .Dict(o) { return own(dir, o) }
+    own(dir, [])
+}
+
+priv fn session(dir: str, entry: bp.json.Value, wait: bp.json.Value) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    own_of(dir, entry, wait)?.session
+}
+
+priv fn own_val(dir: str, entry: bp.json.Value) -> Own needs { bp.Sys } {
+    if entry is .Dict(o) { return own(dir, o) }
+    own(dir, [])
+}
+
+priv fn up(at: str) -> bp.json.Value {
+    bp.json.dict([
+        bp.json.of("id", bp.json.text("c1")),
+        bp.json.of("chat", bp.json.text("up")),
+        bp.json.of("chat_at", bp.json.text(at)),
+    ])
+}
+
+priv fn hook(at: str) -> bp.json.Value {
+    bp.json.dict([bp.json.of("chat", bp.json.dict([
+        bp.json.of("session", bp.json.text("hook")),
+        bp.json.of("transcript", bp.json.text("/t")),
+        bp.json.of("at", bp.json.text(at)),
+    ]))])
+}
+
+priv fn woke(at: str) -> bp.json.Value {
+    bp.json.dict([bp.json.of("woke", bp.json.dict([bp.json.of("at", bp.json.text(at))]))])
+}
+
+test "the conversation recorded last is its own" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = env.dir.clone()
+        let nine = "2026-11-29T09:00:00.000000-08:00"
+        let ten = "2026-11-29T10:00:00.000000-08:00"
+        assert session(d, up(nine), hook(ten))? == "hook"
+        assert session(d, up(ten), hook(nine))? == "up"
+        assert session(d, up(nine), woke(ten))? == "up"
+        let c1 = bp.json.parse(r#"{"id": "c1"}"#)?
+        assert session(d, c1, hook(ten))? == "hook"
+        let empty = bp.json.parse("{}")?
+        assert session(d, c1, empty)? == ""
+        let unstamped = bp.json.parse(r#"{"chat": {"session": "hook"}}"#)?
+        let up_plain = bp.json.parse(r#"{"id": "c1", "chat": "up"}"#)?
+        assert session(d, up_plain, unstamped)? == "hook"
+        assert session(d, up_plain, hook(nine))? == "hook"
+        assert session(d, up(nine), unstamped)? == "up"
+        std.sys.write_text(wait_path(d, "c1"), "{")?
+        assert own_val(d, up(nine)).session == "up"
+    }
+}
+
+test "it is since its start or its last turn" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = env.dir.clone()
+        let eight = "2026-11-29T08:00:00-08:00"
+        let nine = "2026-11-29T09:00:00-08:00"
+        let ten = "2026-11-29T10:00:00-08:00"
+        let empty = bp.json.parse("{}")?
+        let entry = bp.json.dict([
+            bp.json.of("id", bp.json.text("c1")),
+            bp.json.of("started", bp.json.text(nine)),
+        ])
+        assert own_of(d, entry, empty)?.since == bp.timeutil.parse(nine)
+        assert own_of(d, entry, woke(ten))?.since == bp.timeutil.parse(ten)
+        assert own_of(d, entry, woke(eight))?.since == bp.timeutil.parse(nine)
+        let turn = bp.json.parse(r#"{"chat": {"session": "x", "at": "2026-11-29T10:00:00-08:00"}}"#)?
+        assert own_of(d, entry, turn)?.since == bp.timeutil.parse("2026-11-29T09:59:50-08:00")
+        let old = bp.json.parse(r#"{"id": "c1"}"#)?
+        assert own_of(d, old, empty)?.since == .None
+        let lock = wait_lock(d, "c1")
+        std.sys.write_text(lock, "")?
+        let at = std.time.parse_rfc3339(eight)?
+        std.sys.Fs.set_times(lock, .Omit, .At { value: at })?
+        assert own_of(d, old, empty)?.since == bp.timeutil.parse(eight)
+    }
+}
+
+test "wait paths are safe and a wait that is missing or broken says nothing" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = env.dir.clone()
+        assert wait_path(d, "a/b c") == std.path.join(d, "news-a_b_c.wait")
+        assert wait_lock(d, "a/b c") == std.path.join(d, "news-a_b_c.wait.lock")
+        assert last_turn(d, "c1") == .None
+        std.sys.write_text(wait_path(d, "c1"), "{")?
+        assert last_turn(d, "c1") == .None
+        std.sys.write_text(wait_path(d, "c1"), "[]")?
+        assert last_turn(d, "c1") == .None
+        let ten = "2026-11-29T10:00:00-08:00"
+        let wait = bp.json.dict([bp.json.of("chat", bp.json.dict([
+            bp.json.of("at", bp.json.text(ten)),
+        ]))])
+        std.sys.write_text(wait_path(d, "c1"), bp.json.compact(wait))?
+        assert last_turn(d, "c1") == bp.timeutil.parse(ten)
+        let nine = "2026-11-29T09:00:00-08:00"
+        let entry = bp.json.dict([
+            bp.json.of("id", bp.json.text("c1")),
+            bp.json.of("started", bp.json.text(nine)),
+        ])
+        std.sys.Fs.remove(wait_path(d, "c1"))?
+        let missing = own_val(d, entry)
+        assert missing.session == "" && missing.since == bp.timeutil.parse(nine)
+        let tie = bp.json.dict([
+            bp.json.of("chat", bp.json.dict([bp.json.of("at", bp.json.text(ten))])),
+            bp.json.of("woke", bp.json.dict([bp.json.of("at", bp.json.text("2026-11-29T17:59:50Z"))])),
+        ])
+        let got = own_of(d, entry, tie)?
+        if got.since is .Some(s) { assert s.offset == 0 } else { assert false }
+    }
+}

@@ -1,0 +1,872 @@
+namespace bp.chat.agy
+
+priv fn field(v: bp.json.Value, key: str) -> bp.json.Value {
+    if v is .Dict(o) { bp.json.cloned(o, key) } else { .Null }
+}
+
+priv fn elem(v: bp.json.Value, i: u64) -> bp.json.Value {
+    if v is .List(xs) && i < xs.len() { return xs[i].clone() }
+    .Null
+}
+
+priv fn count(v: bp.json.Value) -> u64 {
+    if v is .List(xs) { xs.len() } else { 0 }
+}
+
+priv fn jsons(chat: bp.chat.items.Chat) -> Vec<bp.json.Value> needs { bp.Sys } {
+    let out: Vec<bp.json.Value> = []
+    let items = chat.items()
+    for i in items { out.push(bp.chat.items.Item.json(i)) }
+    out
+}
+
+priv fn kinds(chat: bp.chat.items.Chat) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for v in jsons(chat) { out.push(bp.json.str_at(v, "kind").to_owned()) }
+    out
+}
+
+priv fn texts(chat: bp.chat.items.Chat) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for v in jsons(chat) { out.push(bp.json.str_at(v, "text").to_owned()) }
+    out
+}
+
+priv fn sys_message_line(n: u64, content: str) -> str {
+    bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(n.to_i64())),
+        bp.json.of("type", bp.json.text("SYSTEM_MESSAGE")),
+        bp.json.of("content", bp.json.text(content)),
+    ]))
+}
+
+priv fn write_transcript(
+    brain: str, id: str, name: str, opening: str,
+) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let logs = std.path.join(std.path.join(brain, id), ".system_generated/logs")
+    std.sys.Fs.make_dir_all(logs)?
+    let content = "<USER_REQUEST>\n$opening\n</USER_REQUEST>\n<ADDITIONAL_METADATA>x</ADDITIONAL_METADATA>"
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("content", bp.json.text(content)),
+    ]))
+    let path = std.path.join(logs, name)
+    std.sys.write_text(path, "$line\n")?
+    path
+}
+
+priv fn found(
+    brain: str, chat: str, repo: str, who: bp.chat.Agent, state: str, since: Option<std.time.Timestamp>,
+) -> Result<(str, bp.chat.Source), bp.chat.Unfound> needs { bp.Sys } {
+    let got = try { find(brain, chat, repo, who, state, since)? } catch { e => return .Err(e) }
+    .Ok(got)
+}
+
+priv fn append(path: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .Append)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+priv fn input_line(n: u64, typed: str) -> str {
+    let content = "<USER_REQUEST>\n$typed\n</USER_REQUEST>\n"
+    let content =
+        "$content<ADDITIONAL_METADATA>\nThe current local time is: now.\n</ADDITIONAL_METADATA>"
+    bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(n.to_i64())),
+        bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("status", bp.json.text("DONE")),
+        bp.json.of("created_at", bp.json.text("T")),
+        bp.json.of("content", bp.json.text(content)),
+    ]))
+}
+
+priv fn said_line(n: u64) -> str {
+    bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(n.to_i64())),
+        bp.json.of("source", bp.json.text("MODEL")),
+        bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+        bp.json.of("created_at", bp.json.text("T")),
+        bp.json.of("content", bp.json.text("On it.")),
+    ]))
+}
+
+priv fn you_items(mut t: bp.chat.Transcript) -> Vec<(str, str)> needs { bp.Sys } fails { std.sys.IoError } {
+    let out: Vec<(str, str)> = []
+    for i in t.read()? {
+        let v = bp.chat.items.Item.json(i)
+        if bp.json.str_at(v, "kind") == "you" {
+            out.push((bp.json.str_at(v, "id").to_owned(), bp.json.str_at(v, "text").to_owned()))
+        }
+    }
+    out
+}
+
+priv fn result_line(status: str, content: str, error: str) -> Vec<bp.chat.records.Record> {
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(2)),
+        bp.json.of("type", bp.json.text("GENERIC")),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("content", bp.json.text(content)),
+        bp.json.of("error", bp.json.text(error)),
+    ]))
+    bp.chat.records.parse(line)
+}
+
+priv fn news_line(content: str) -> Vec<bp.chat.records.Record> {
+    bp.chat.records.parse(sys_message_line(0, content))
+}
+
+priv fn step_line(move fields: Vec<bp.json.Field>) -> str {
+    bp.json.compact(bp.json.dict(move fields))
+}
+
+test "antigravity records parse into chat records" {
+    let u = r#"{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+        "created_at": "2026-11-30T10:00:00Z",
+        "content": "<USER_REQUEST>\nFix the bug\n</USER_REQUEST>\n<ADDITIONAL_METADATA>now</ADDITIONAL_METADATA>"}"#
+    let want: Vec<bp.chat.records.Record> = [.Typed {
+        uuid: "step-0",
+        at: "2026-11-30T10:00:00Z",
+        text: "Fix the bug",
+    }]
+    assert bp.chat.records.parse(u) == want
+
+    let p = r#"{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+        "created_at": "2026-11-30T10:00:01Z", "thinking": "secret", "content": "Checking files.",
+        "tool_calls": [
+            {"name": "read_file", "args": {"Path": "\"/repo/a.rs\""}},
+            {"name": "run_command", "args": {"CommandLine": "cargo test", "toolSummary": "Run tests"}}
+        ]}"#
+    let recs = bp.chat.records.parse(p)
+    assert recs.len() == 3
+    assert recs[0] == .Said {
+        uuid: "step-1",
+        at: "2026-11-30T10:00:01Z",
+        message: "step-1",
+        text: "Checking files.",
+    }
+    let call0: bp.chat.records.Record = .Call(bp.chat.records.Call {
+        uuid: "step-1",
+        at: "2026-11-30T10:00:01Z",
+        message: "step-1",
+        id: "step-1-0",
+        name: "read_file",
+        input: bp.json.parse(r#"{"Path": "/repo/a.rs"}"#)?,
+        cwd: "",
+    })
+    let call1: bp.chat.records.Record = .Call(bp.chat.records.Call {
+        uuid: "step-1",
+        at: "2026-11-30T10:00:01Z",
+        message: "step-1",
+        id: "step-1-1",
+        name: "run_command",
+        input: bp.json.parse(r#"{"CommandLine": "cargo test", "toolSummary": "Run tests"}"#)?,
+        cwd: "",
+    })
+    assert recs[1] == call0 && recs[2] == call1
+
+    let content = "Created At: 2026-11-30\nCompleted At: 2026-11-30\n"
+    let content = "${content}Command exited with code 0.\n\nCommand output:\nok"
+    let ok = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(2)),
+        bp.json.of("source", bp.json.text("MODEL")),
+        bp.json.of("type", bp.json.text("GENERIC")),
+        bp.json.of("status", bp.json.text("DONE")),
+        bp.json.of("created_at", bp.json.text("2026-11-30T10:00:02Z")),
+        bp.json.of("content", bp.json.text(content)),
+    ]))
+    let recs = bp.chat.records.parse(ok)
+    assert recs.len() == 1
+    if recs[0] is .Result(o) {
+        assert !o.error && o.id.is_empty() && o.text.starts_with("Command exited with code 0.")
+    } else {
+        assert false
+    }
+
+    let failed = r#"{"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+        "created_at": "2026-11-30T10:00:03Z",
+        "content": "Created At: x\nCompleted At: y\nCommand exited with code 1.\n\nCommand output:\nboom"}"#
+    let recs = bp.chat.records.parse(failed)
+    if recs[0] is .Result(o) { assert o.error } else { assert false }
+
+    let bg = r#"{"step_index": 4, "source": "MODEL", "type": "GENERIC", "status": "RUNNING",
+        "created_at": "2026-11-30T10:00:04Z",
+        "content": "Tool is running as a background task with task id: t1"}"#
+    let recs = bp.chat.records.parse(bg)
+    if recs[0] is .Result(o) { assert !o.error } else { assert false }
+
+    let reminder = r#"{"step_index": 5, "source": "SYSTEM", "type": "SYSTEM_MESSAGE", "content": "Reminder"}"#
+    assert bp.chat.records.parse(reminder).len() == 0
+    let c1 = "<SYSTEM_MESSAGE>\nCommand output:\r\nbullpen · BP-1 is ready\r\n"
+    let content = "${c1}Log: file:///x\n</SYSTEM_MESSAGE>"
+    let news_msg = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(6)),
+        bp.json.of("source", bp.json.text("SYSTEM")),
+        bp.json.of("type", bp.json.text("SYSTEM_MESSAGE")),
+        bp.json.of("created_at", bp.json.text("T")),
+        bp.json.of("content", bp.json.text(content)),
+    ]))
+    let recs = bp.chat.records.parse(news_msg)
+    assert recs.len() == 1
+    assert recs[0] is .Notice { .. }
+
+    let ckpt = r#"{"step_index": 7, "source": "SYSTEM", "type": "CHECKPOINT", "created_at": "T"}"#
+    let want: Vec<bp.chat.records.Record> = [.Compacted { uuid: "step-7", at: "T" }]
+    assert bp.chat.records.parse(ckpt) == want
+
+    let err = r#"{"step_index": 8, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+        "created_at": "T", "error": "rate limit"}"#
+    let want: Vec<bp.chat.records.Record> = [
+        .Error { uuid: "step-8", at: "T", text: "rate limit" },
+        .Stopped,
+    ]
+    assert bp.chat.records.parse(err) == want
+}
+
+test "antigravity chat tools questions news and coordinator guide" {
+    provide { bp.Testing } {
+        let chat = bp.chat.items.Chat.with_cwd("/repo/wt")
+        let c1 = "<USER_REQUEST>\nYou are the bullpen coordinator for /repo. Run `bullpen ls`.\n"
+        let c2 = "Your guide follows. Follow it from now on.\n\nSee docs/news.md for details.\n</USER_REQUEST>"
+        let line0 = bp.json.compact(bp.json.dict([
+            bp.json.of("step_index", .Int(0)),
+            bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+            bp.json.of("type", bp.json.text("USER_INPUT")),
+            bp.json.of("created_at", bp.json.text("2026-11-30T10:00:00Z")),
+            bp.json.of("content", bp.json.text("$c1$c2")),
+        ]))
+        let c6a = "<SYSTEM_MESSAGE>\nTask id \"t1\" finished with result:\n"
+        let c6b = "Command exited with code 0.\n\nCommand output:\r\n"
+        let c6c = "bullpen · BP-7 is ready: Add support\r\nLog: file:///tmp/t1.log\n</SYSTEM_MESSAGE>"
+        let line6 = bp.json.compact(bp.json.dict([
+            bp.json.of("step_index", .Int(6)),
+            bp.json.of("source", bp.json.text("SYSTEM")),
+            bp.json.of("type", bp.json.text("SYSTEM_MESSAGE")),
+            bp.json.of("created_at", bp.json.text("2026-11-30T10:00:12Z")),
+            bp.json.of("content", bp.json.text("$c6a$c6b$c6c")),
+        ]))
+        let lines = [
+            line0,
+            r#"{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "created_at": "2026-11-30T10:00:01Z", "content": "Looking at it.",
+                "tool_calls": [
+                    {"name": "read_file", "args": {"Path": "/repo/wt/src/lib.rs"}},
+                    {"name": "run_command", "args": {"CommandLine": "cargo test", "toolSummary": "Run unit tests"}}
+                ]}"#,
+            r#"{"step_index": 2, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-11-30T10:00:02Z",
+                "content": "Created At: x\nCompleted At: y\nfn main() {}"}"#,
+            r#"{"step_index": 3, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-11-30T10:00:05Z",
+                "content": "Created At: x\nCompleted At: y\nCommand exited with code 0.\n\nCommand output:\nok"}"#,
+            r#"{"step_index": 4, "source": "MODEL", "type": "PLANNER_RESPONSE",
+                "created_at": "2026-11-30T10:00:06Z",
+                "tool_calls": [{
+                    "name": "ask_question",
+                    "args": {"questions": [{"question": "Pick a color",
+                        "options": ["Red", "Blue"], "is_multi_select": false}]}
+                }]}"#,
+            r#"{"step_index": 5, "source": "MODEL", "type": "GENERIC", "status": "DONE",
+                "created_at": "2026-11-30T10:00:10Z",
+                "content": "Created At: x\nCompleted At: y\nA1: Blue"}"#,
+            line6,
+        ]
+        for line in lines { chat.line(line) }
+        let items = jsons(chat)
+        let want: Vec<str> = ["brief", "said", "tools", "question", "news"]
+        assert kinds(chat) == want
+        assert field(items[0], "file") == .Null
+        assert bp.json.str_at(items[0], "text") == "You are the bullpen coordinator for /repo. Run `bullpen ls`."
+        let calls = field(items[2], "calls")
+        assert bp.json.str_at(elem(calls, 0), "what") == "src/lib.rs"
+        assert bp.json.str_at(elem(calls, 0), "state") == "done"
+        assert bp.json.str_at(elem(calls, 1), "what") == "Run unit tests"
+        assert bp.json.str_at(elem(calls, 1), "doing") == "Run unit tests"
+        assert bp.json.str_at(elem(calls, 1), "state") == "done"
+        assert bp.json.str_at(items[2], "summary") == "Read 1 file, ran 1 command"
+        assert bp.json.str_at(elem(field(elem(field(items[3], "questions"), 0), "options"), 0), "label") == "Red"
+        assert bp.json.str_at(field(items[3], "answers"), "Pick a color") == "Blue"
+        assert bp.json.str_at(items[4], "text") == "BP-7 is ready: Add support"
+        assert bp.json.str_at(items[4], "task") == "BP-7"
+    }
+}
+
+test "a result goes to the call it answers though one before it never had its own" {
+    provide { bp.Testing } {
+        let chat = bp.chat.items.Chat.new()
+        let lines = [
+            r#"{"step_index": 1, "type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "a"}},
+                {"name": "run_command", "args": {"CommandLine": "b"}}]}"#,
+            r#"{"step_index": 2, "type": "GENERIC", "status": "DONE",
+                "content": "Command exited with code 0.\n\nCommand output:\nCommand exited with code 1."}"#,
+            r#"{"step_index": 3, "type": "PLANNER_RESPONSE", "tool_calls": [
+                {"name": "run_command", "args": {"CommandLine": "c"}}]}"#,
+            r#"{"step_index": 4, "type": "GENERIC", "status": "ERROR", "content": "no"}"#,
+            r#"{"step_index": 5, "type": "GENERIC", "status": "DONE", "content": "nobody's"}"#,
+        ]
+        for l in lines { chat.line(l) }
+        let items = jsons(chat)
+        let states: Vec<str> = []
+        let calls = field(items[0], "calls")
+        if calls is .List(cs) {
+            for c in cs { states.push(bp.json.str_at(c, "state").to_owned()) }
+        }
+        let want: Vec<str> = ["done", "running", "failed"]
+        assert states == want
+    }
+}
+
+test "only a wait for news is news" {
+    provide { bp.Testing } {
+        let printed = "bullpen · BP-1 is ready: <b> & \"q\"\r\nbullpen · BP-2 stopped\r\nLog: file:///x.log"
+        let content = "<SYSTEM_MESSAGE>\nTask id \"t\" finished with result:\n"
+        let content = "${content}Command exited with code 0.\n\nCommand output:\n$printed\n</SYSTEM_MESSAGE>"
+        let chat = bp.chat.items.Chat.new()
+        chat.line(sys_message_line(1, content))
+        let want: Vec<str> = ["BP-1 is ready: <b> & \"q\"", "BP-2 stopped"]
+        assert texts(chat) == want
+        let passing = "log:\nbullpen · BP-1 is ready"
+        let content = "<SYSTEM_MESSAGE>\nTask id \"t\" finished with result:\n"
+        let content = "${content}Command exited with code 0.\n\nCommand output:\n$passing\n</SYSTEM_MESSAGE>"
+        let chat = bp.chat.items.Chat.new()
+        chat.line(sys_message_line(1, content))
+        assert texts(chat).len() == 0
+    }
+}
+
+test "claude codes notices end where they did" {
+    provide { bp.Testing } {
+        let notice = "<task-notification><event>bullpen · BP-1 is ready\nLog: file:///x\n"
+        let notice = "${notice}Command output:\nmore</event></task-notification>"
+        let line = bp.json.compact(bp.json.dict([
+            bp.json.of("type", bp.json.text("user")),
+            bp.json.of("uuid", bp.json.text("u")),
+            bp.json.of("origin", bp.json.dict([bp.json.of("kind", bp.json.text("task-notification"))])),
+            bp.json.of("message", bp.json.dict([bp.json.of("content", bp.json.text(notice))])),
+        ]))
+        let chat = bp.chat.items.Chat.new()
+        chat.line(line)
+        let items = jsons(chat)
+        assert bp.json.str_at(items[0], "text") == "BP-1 is ready\nLog: file:///x\nCommand output:\nmore"
+    }
+}
+
+test "a conversation is found by its id else by its opening words in its repository" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/agy-find"
+        let brain = std.path.join(dir, "brain")
+        let state = std.path.join(dir, "state/repos/demo")
+        let brief = "Read your brief at $state/briefs/BP-4.full.md and follow it."
+        let full = write_transcript(
+            brain, "aa-11", "transcript_full.jsonl",
+            "You are the worker for bullpen task BP-4. $brief",
+        )?
+        write_transcript(brain, "aa-11", "transcript.jsonl", "cut")?
+        let reviewer = write_transcript(
+            brain, "bb-22", "transcript.jsonl", "You are the reviewer for bullpen task BP-4. $brief",
+        )?
+        let guide = std.text.repeat("x", 40_000)
+        let repo = std.path.join(dir, "repo")
+        let coordinator = write_transcript(
+            brain, "cc-33", "transcript_full.jsonl",
+            "You are the bullpen coordinator for $repo. Hi.$GUIDE_FOLLOWS\n\n$guide",
+        )?
+        let worker: bp.chat.Agent = .Worker("BP-4")
+        assert found(brain, "aa-11", repo, worker, state, .None) == .Ok((full.clone(), .Recorded))
+        assert found(brain, "", repo, worker, state, .None) == .Ok((full.clone(), .Title))
+        assert found(brain, "../../etc", repo, worker, state, .None) == .Ok((full, .Title))
+        assert found(brain, "", repo, .Reviewer("BP-4"), state, .None) == .Ok((reviewer, .Title))
+        assert found(brain, "", repo, .Coordinator("demo"), state, .None) == .Ok((coordinator, .Title))
+        let chief = write_transcript(brain, "dd-44", "transcript_full.jsonl", "$CHIEF_OPENS Hi.")?
+        assert found(brain, "", repo, .Chief, state, .None) == .Ok((chief, .Title))
+        assert found(brain, "", repo, .Worker("BP-40"), state, .None) == .Err(.Nothing)
+        let dem = std.path.join(dir, "state/repos/dem")
+        assert found(brain, "", repo, worker, dem, .None) == .Err(.Nothing)
+        let later = std.time.add(std.sys.Clock.wall(), std.time.seconds(60))?
+        assert found(brain, "", repo, worker, state, .Some(later)) == .Err(.Old)
+    }
+}
+
+test "messages antigravity took in as one are one item with a line each read once" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/agy-merged"
+        std.sys.Fs.make_dir_all(dir)?
+        let path = std.path.join(dir, "transcript_full.jsonl")
+        let transcript = bp.chat.Transcript.new(path, .Recorded)
+        append(path, "${input_line(38, "start with those")}\n${said_line(39)}\n")?
+        let want: Vec<(str, str)> = [("step-38", "start with those")]
+        assert you_items(mut transcript)? == want
+        append(path, "${said_line(40)}\n")?
+        let want: Vec<(str, str)> = []
+        assert you_items(mut transcript)? == want
+        let merged = "also can we make scrollbars hidden unless a scroll happens?\nin the web app"
+        append(path, "${input_line(52, merged)}\n")?
+        let want: Vec<(str, str)> = [("step-52", merged)]
+        assert you_items(mut transcript)? == want
+        append(path, "${said_line(53)}\n")?
+        let want: Vec<(str, str)> = []
+        assert you_items(mut transcript)? == want
+    }
+}
+
+test "a turn began with what was typed or what woke it and has no start once it ended" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = std.path.join(env.dir, "transcript_full.jsonl")
+        let typed = step_line([
+            bp.json.of("step_index", .Int(0)),
+            bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+            bp.json.of("type", bp.json.text("USER_INPUT")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:27:27Z")),
+            bp.json.of("content", bp.json.text("<USER_REQUEST>\nrun it\n</USER_REQUEST>")),
+        ])
+        let calls = step_line([
+            bp.json.of("step_index", .Int(1)),
+            bp.json.of("source", bp.json.text("MODEL")),
+            bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:27:30Z")),
+            bp.json.of("tool_calls", .List([bp.json.dict([
+                bp.json.of("name", bp.json.text("run_command")),
+                bp.json.of("args", bp.json.dict([bp.json.of("CommandLine", bp.json.text("sleep 40"))])),
+            ])])),
+        ])
+        let running = step_line([
+            bp.json.of("step_index", .Int(2)),
+            bp.json.of("source", bp.json.text("MODEL")),
+            bp.json.of("type", bp.json.text("GENERIC")),
+            bp.json.of("status", bp.json.text("RUNNING")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:27:37Z")),
+            bp.json.of("content", bp.json.text("Tool is running as a background task")),
+        ])
+        let answer = step_line([
+            bp.json.of("step_index", .Int(3)),
+            bp.json.of("source", bp.json.text("MODEL")),
+            bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:27:38Z")),
+            bp.json.of("content", bp.json.text("Waiting for `sleep 40` to complete.")),
+        ])
+        let woke = step_line([
+            bp.json.of("step_index", .Int(4)),
+            bp.json.of("source", bp.json.text("SYSTEM")),
+            bp.json.of("type", bp.json.text("SYSTEM_MESSAGE")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:28:17Z")),
+            bp.json.of("content", bp.json.text("<SYSTEM_MESSAGE>done</SYSTEM_MESSAGE>")),
+        ])
+        let failed = step_line([
+            bp.json.of("step_index", .Int(5)),
+            bp.json.of("source", bp.json.text("SYSTEM")),
+            bp.json.of("type", bp.json.text("ERROR_MESSAGE")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("2026-12-09T08:28:20Z")),
+            bp.json.of("error", bp.json.text("You have exhausted your quota on this model.")),
+        ])
+        std.sys.write_text(file, "$typed\n")?
+        assert turn_began(file) == .Some("2026-12-09T08:27:27Z")
+        std.sys.write_text(file, "$typed\n$calls\n$running\n")?
+        assert turn_began(file) == .Some("2026-12-09T08:27:27Z")
+        std.sys.write_text(file, "$typed\n$calls\n$running\n$answer\n")?
+        assert turn_began(file) == .None
+        std.sys.write_text(file, "$typed\n$calls\n$running\n$answer\n$woke\n")?
+        assert turn_began(file) == .Some("2026-12-09T08:28:17Z")
+        std.sys.write_text(file, "$typed\n$failed\n")?
+        assert turn_began(file) == .None
+        assert ended_in_error(file) == .Some("You have exhausted your quota on this model.")
+        std.sys.write_text(file, "$typed\n$failed\n$woke\n")?
+        assert turn_began(file) == .Some("2026-12-09T08:28:17Z")
+        assert ended_in_error(file) == .None
+        let content_error = step_line([
+            bp.json.of("step_index", .Int(6)),
+            bp.json.of("source", bp.json.text("SYSTEM")),
+            bp.json.of("type", bp.json.text("ERROR_MESSAGE")),
+            bp.json.of("status", bp.json.text("DONE")),
+            bp.json.of("created_at", bp.json.text("T2")),
+            bp.json.of("content", bp.json.text("limit hit")),
+        ])
+        std.sys.write_text(file, "$content_error\n")?
+        assert ended_in_error(file) == .Some("limit hit")
+        assert turn_began(file) == .None
+        std.sys.write_text(file, "")?
+        assert turn_began(file) == .None
+        assert turn_began(std.path.join(env.dir, "none.jsonl")) == .None
+    }
+}
+
+test "a turn ends at a reply that calls no tool as each report woke the worker" {
+    provide { bp.Testing } {
+        let base = "../core/src/chat/tests/fixtures/agy-1.5.27"
+        let logs = "$base/d6288549-7b66-4bed-84f7-00eeb5d21461/.system_generated/logs"
+        let path = "$logs/transcript_full.jsonl"
+        let text = std.sys.Fs.read_text(path)?
+        let chat = bp.chat.items.Chat.new()
+        for l in bp.rs.lines(text) { chat.line(l) }
+        assert chat.turns_ended() == 4
+    }
+}
+
+test "a cancelled call ends the turn with one interruption and an error ends it too" {
+    provide { bp.Testing } {
+        let typed = r#"{"step_index": 0, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "created_at": "T",
+            "content": "<USER_REQUEST>\ngo\n</USER_REQUEST>"}"#
+        let calls = r#"{"step_index": 1, "source": "MODEL", "type": "PLANNER_RESPONSE",
+            "status": "DONE", "created_at": "T",
+            "tool_calls": [{"name": "run_command", "args": {"CommandLine": "sleep 60"}},
+                {"name": "run_command", "args": {"CommandLine": "sleep 70"}}]}"#
+        let cancelled = r#"{"step_index": 2, "source": "MODEL", "type": "GENERIC",
+            "status": "CANCELED", "created_at": "T",
+            "content": "Created At: x\nCompleted At: y\nStep was canceled"}"#
+        let chat = bp.chat.items.Chat.new()
+        chat.line(typed)
+        chat.line(calls)
+        assert chat.turns_ended() == 0
+        chat.line(cancelled)
+        chat.line(cancelled)
+        let want: Vec<str> = ["you", "tools", "interrupted"]
+        assert kinds(chat) == want
+        let items = jsons(chat)
+        let failed = true
+        let calls = field(items[1], "calls")
+        if calls is .List(cs) {
+            for c in cs {
+                if bp.json.str_at(c, "state") != "failed" { failed = false }
+            }
+        }
+        assert failed
+        assert chat.turns_ended() == 1
+        let more = r#"{"step_index": 4, "source": "USER_EXPLICIT", "type": "USER_INPUT",
+            "status": "DONE", "created_at": "T",
+            "content": "<USER_REQUEST>\ncontinue\n</USER_REQUEST>"}"#
+        let error = r#"{"step_index": 5, "source": "SYSTEM", "type": "ERROR_MESSAGE",
+            "status": "DONE", "created_at": "T", "error": "quota"}"#
+        chat.line(more)
+        chat.line(error)
+        assert chat.turns_ended() == 2
+    }
+}
+
+test "a live workers questions and its review hand back read as they happened" {
+    provide { bp.Testing } {
+        let base = "../core/src/chat/tests/fixtures/agy-1.5.27"
+        let logs = "$base/af0f7d54-a2ef-45c3-a497-32225c5c54e5/.system_generated/logs"
+        for file in ["transcript.jsonl", "transcript_full.jsonl"] {
+            let text = std.sys.Fs.read_text(std.path.join(logs, file))?
+            let chat = bp.chat.items.Chat.new()
+            for l in bp.rs.lines(text) { chat.line(l) }
+            let items = jsons(chat)
+            let questions: Vec<bp.json.Value> = []
+            for v in move items {
+                if bp.json.str_at(v, "kind") == "question" { questions.push(v) }
+            }
+            assert questions.len() == 2
+            let several = elem(field(questions[0], "questions"), 0)
+            assert field(several, "multiSelect") == .Bool(true)
+            assert count(field(several, "options")) == 4
+            let asked = bp.json.str_at(several, "question").to_owned()
+            assert bp.json.str_at(field(questions[0], "answers"), asked) == "Red, Blue"
+            assert bp.json.str_at(field(questions[1], "answers"), "Sort order?") == "Alphabetical"
+            assert chat.turns_ended() == 2
+        }
+    }
+}
+
+test "step ids calls transcripts and brain" {
+    provide { bp.Testing } {
+        assert is_call("step-1-0") && is_call("step-") && !is_call("x")
+        assert is_transcript("/a/.system_generated/logs/t.jsonl")
+        assert !is_transcript("/a/foo.system_generated/logs/t.jsonl")
+        assert !is_transcript("/a/.system_generated/logs")
+        assert !is_transcript("")
+        bp.Env.put("ANTIGRAVITY_APP_DATA_DIR", .Some("/data/agy"))
+        assert brain() == "/data/agy/brain"
+        bp.Env.put("ANTIGRAVITY_APP_DATA_DIR", .None)
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let conv = std.path.join(env.dir, "aa-11")
+        let logs = std.path.join(conv, ".system_generated/logs")
+        std.sys.Fs.make_dir_all(logs)?
+        assert transcript(conv) is .None
+        let short = std.path.join(logs, "transcript.jsonl")
+        std.sys.write_text(short, "x\n")?
+        assert transcript(conv) is .Some(p) && p == short
+        let full = std.path.join(logs, "transcript_full.jsonl")
+        std.sys.write_text(full, "y\n")?
+        assert transcript(conv) is .Some(p) && p == full
+        assert is_transcript(full)
+    }
+}
+
+test "opening reads the first lines and request trims only newlines" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = std.path.join(env.dir, "t.jsonl")
+        let oc = "<USER_REQUEST>\n\n  hi there\n</USER_REQUEST>"
+        let oc = "$oc after </USER_REQUEST>\n"
+        let input = bp.json.compact(bp.json.dict([
+            bp.json.of("type", bp.json.text("USER_INPUT")),
+            bp.json.of("content", bp.json.text(oc)),
+        ]))
+        std.sys.write_text(path, "not json\n{\"type\": \"PLANNER_RESPONSE\"}\n$input\n")?
+        assert opening(path) == .Some("  hi there\n</USER_REQUEST> after ")
+        let plain = bp.json.compact(bp.json.dict([
+            bp.json.of("type", bp.json.text("USER_INPUT")),
+            bp.json.of("content", bp.json.text("plain words")),
+        ]))
+        std.sys.write_text(path, "$plain\n")?
+        assert opening(path) == .Some("plain words")
+        let open_only = bp.json.compact(bp.json.dict([
+            bp.json.of("type", bp.json.text("USER_INPUT")),
+            bp.json.of("content", bp.json.text("<USER_REQUEST>\nkeep\nme\n")),
+        ]))
+        std.sys.write_text(path, "$open_only\n")?
+        assert opening(path) == .Some("keep\nme")
+        let skip = "{\"type\": \"PLANNER_RESPONSE\"}\n"
+        std.sys.write_text(path, "$skip$skip$skip$skip$skip$input\n")?
+        assert opening(path) == .None
+        std.sys.write_text(path, "")?
+        assert opening(path) == .None
+    }
+}
+
+test "antigravity user records filter sources and trim the coordinator guide" {
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(0)),
+        bp.json.of("source", bp.json.text("SYSTEM")),
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("content", bp.json.text("<USER_REQUEST>x</USER_REQUEST>")),
+    ]))
+    assert bp.chat.records.parse(line).len() == 0
+    let coord = "You are the bullpen coordinator for /r. Hi.$GUIDE_FOLLOWS\n\nmore"
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(1)),
+        bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("created_at", bp.json.text("T")),
+        bp.json.of("content", bp.json.text("<USER_REQUEST>\n$coord\n</USER_REQUEST>")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [.Typed {
+        uuid: "step-1",
+        at: "T",
+        text: "You are the bullpen coordinator for /r. Hi.",
+    }]
+    assert bp.chat.records.parse(line) == want
+    let chief = "$CHIEF_OPENS Hi.$GUIDE_FOLLOWS more"
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(2)),
+        bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("content", bp.json.text("<USER_REQUEST>\n$chief\n</USER_REQUEST>")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [.Typed {
+        uuid: "step-2",
+        at: "",
+        text: "$CHIEF_OPENS Hi.",
+    }]
+    assert bp.chat.records.parse(line) == want
+    let blank = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(3)),
+        bp.json.of("source", bp.json.text("USER_EXPLICIT")),
+        bp.json.of("type", bp.json.text("USER_INPUT")),
+        bp.json.of("content", bp.json.text("<USER_REQUEST>\n  \n</USER_REQUEST>")),
+    ]))
+    assert bp.chat.records.parse(blank).len() == 0
+}
+
+test "questions normalize and answers continue" {
+    let v = bp.json.parse(r#"{"questions": [
+        {"question": "Pick", "header": "Color", "is_multi_select": true,
+         "options": ["Red", {"label": "Blue", "description": "the sky"}]},
+        7]}"#)?
+    let got = questions(bp.json.in_(v, "questions"))
+    let want = bp.json.parse(r#"[{"question": "Pick", "header": "Color", "multiSelect": true,
+        "options": [{"label": "Red", "description": ""}, {"label": "Blue", "description": "the sky"}]},
+        {"question": "", "header": "", "multiSelect": false, "options": []}]"#)?
+    assert got == want
+    let empty = bp.json.parse("[]")?
+    assert questions(.None) == empty
+    let scalar = bp.json.parse(r#"{"questions": 5}"#)?
+    assert questions(bp.json.in_(scalar, "questions")) == empty
+
+    let qs = bp.json.parse(r#"[{"question": "Pick"}, {"question": "Sort"}, {"question": ""}]"#)?
+    let text = "A1: Red, Blue\nmore detail\n\nA2: Alphabetical\nA0: ignored\n"
+    let text = "${text}Ax: ignored too\nA3: hidden\nA1: Again\ncontinuation\n"
+    let text = "${text}A5: out of range\nignored"
+    let pick = "Again\ncontinuation"
+    let sort = "Alphabetical\nA0: ignored\nAx: ignored too"
+    let want = bp.json.dict([
+        bp.json.of("Pick", bp.json.text(pick)),
+        bp.json.of("Sort", bp.json.text(sort)),
+    ])
+    let got = answers(qs, text)
+    assert got is .Some(ans) && ans == want
+    let plus = bp.json.parse(r#"[{"question": "Plus"}]"#)?
+    let want = bp.json.parse(r#"{"Plus": "Yes"}"#)?
+    let got = answers(plus, "A+1: Yes")
+    assert got is .Some(ans) && ans == want
+    assert answers(qs, "nothing here").is_none()
+}
+
+test "planner results and news branches" {
+    let p = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(5)),
+        bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+        bp.json.of("content", bp.json.text("  ")),
+        bp.json.of("tool_calls", .List([
+            bp.json.dict([bp.json.of("name", bp.json.text("run"))]),
+            bp.json.dict([
+                bp.json.of("name", bp.json.text("run")),
+                bp.json.of("args", bp.json.dict([
+                    bp.json.of("A", bp.json.text("[1,2]")),
+                    bp.json.of("B", bp.json.text("{bad")),
+                    bp.json.of("C", bp.json.text("plain")),
+                    bp.json.of("D", bp.json.text("\"hi\"")),
+                ])),
+            ]),
+        ])),
+    ]))
+    let recs = bp.chat.records.parse(p)
+    assert recs.len() == 2
+    let want: bp.chat.records.Record = .Call(bp.chat.records.Call {
+        uuid: "step-5",
+        at: "",
+        message: "step-5",
+        id: "step-5-0",
+        name: "run",
+        input: .Null,
+        cwd: "",
+    })
+    assert recs[0] == want
+    let want_input = bp.json.parse(r#"{"A": [1, 2], "B": "{bad", "C": "plain", "D": "hi"}"#)?
+    let want: bp.chat.records.Record = .Call(bp.chat.records.Call {
+        uuid: "step-5",
+        at: "",
+        message: "step-5",
+        id: "step-5-1",
+        name: "run",
+        input: want_input,
+        cwd: "",
+    })
+    assert recs[1] == want
+    let no_step = bp.json.compact(bp.json.dict([
+        bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+        bp.json.of("status", bp.json.text("DONE")),
+        bp.json.of("tool_calls", .List([bp.json.dict([bp.json.of("name", bp.json.text("x"))])])),
+    ]))
+    let recs = bp.chat.records.parse(no_step)
+    if recs[0] is .Call(c) { assert c.id == "-0" } else { assert false }
+    let done = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(1)),
+        bp.json.of("type", bp.json.text("PLANNER_RESPONSE")),
+        bp.json.of("status", bp.json.text("DONE")),
+        bp.json.of("content", bp.json.text("Done.")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [
+        .Said { uuid: "step-1", at: "", message: "step-1", text: "Done." },
+        .Stopped,
+    ]
+    assert bp.chat.records.parse(done) == want
+
+    let recs = result_line("RUNNING", "Command exited with code 1.", "")
+    if recs[0] is .Result(o) { assert !o.error && o.text == "Command exited with code 1." } else { assert false }
+    let recs = result_line("DONE", "", "boom")
+    if recs[0] is .Result(o) { assert o.error && o.text == "boom" } else { assert false }
+    let recs = result_line("DONE", "Created At: x\nCompleted At: y\n", "")
+    if recs[0] is .Result(o) { assert !o.error && o.text == "" } else { assert false }
+    let recs = result_line("DONE", "Command exited with code 2.\nCommand output:\nCommand exited with code 0.", "")
+    if recs[0] is .Result(o) { assert o.error } else { assert false }
+    let recs = result_line("DONE", "Command exited with code +0.\nCommand output:\nCommand exited with code 1.", "")
+    if recs[0] is .Result(o) { assert !o.error } else { assert false }
+    let recs = result_line("DONE", "Command exited with code 2147483648.\nCommand exited with code 0.", "")
+    if recs[0] is .Result(o) { assert !o.error } else { assert false }
+    let recs = result_line("DONE", "Command exited with code -1.", "")
+    if recs[0] is .Result(o) { assert o.error } else { assert false }
+    let recs = result_line("DONE", "Command output:\nCommand exited with code 1.", "")
+    if recs[0] is .Result(o) { assert !o.error } else { assert false }
+    let recs = result_line("DONE", "Created At: x\r\nCompleted At: y\r\nCommand exited with code 1.\r\n", "")
+    if recs[0] is .Result(o) { assert o.error && o.text == "Command exited with code 1." } else { assert false }
+    let recs = result_line("RUNNING", "ok", "failed")
+    if recs[0] is .Result(o) { assert !o.error && o.text == "ok" } else { assert false }
+    let recs = result_line("CANCELED", "ok", "")
+    assert recs.len() == 3
+    if recs[0] is .Result(o) { assert o.error && o.text == "ok" } else { assert false }
+    assert recs[1] is .Interrupted { .. } && recs[2] == .Stopped
+
+    assert news_line("no command output here").len() == 0
+    assert news_line("\nCommand output:\nlog:\nbullpen · BP-1").len() == 0
+    let c1 = "<SYSTEM_MESSAGE>\nCommand output:\n  bullpen · BP-1 ready: a & b <c> <d>\n"
+    let c2 = "</SYSTEM_MESSAGE>\nLog: file:///x\n</SYSTEM_MESSAGE>"
+    let recs = news_line("$c1$c2")
+    assert recs.len() == 1
+    let want: Vec<bp.chat.records.Record> = [.Notice {
+        uuid: "step-0",
+        at: "",
+        text: "<event>  bullpen · BP-1 ready: a &amp; b &lt;c&gt; &lt;d&gt;</event>",
+    }]
+    assert recs == want
+    let recs = news_line("<SYSTEM_MESSAGE>\r\nCommand output:\r\nbullpen · BP-1\r\nLog: file:///x\r\n</SYSTEM_MESSAGE>")
+    let want: Vec<bp.chat.records.Record> = [.Notice {
+        uuid: "step-0",
+        at: "",
+        text: "<event>bullpen · BP-1</event>",
+    }]
+    assert recs == want
+}
+
+test "an error record with no words still stops the turn" {
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(1)),
+        bp.json.of("type", bp.json.text("ERROR_MESSAGE")),
+        bp.json.of("error", bp.json.text("  ")),
+        bp.json.of("content", bp.json.text("")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [.Stopped]
+    assert bp.chat.records.parse(line) == want
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(1)),
+        bp.json.of("type", bp.json.text("CHECKPOINT")),
+        bp.json.of("created_at", bp.json.text("T")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [.Compacted { uuid: "step-1", at: "T" }]
+    assert bp.chat.records.parse(line) == want
+    let line = bp.json.compact(bp.json.dict([
+        bp.json.of("step_index", .Int(-1)),
+        bp.json.of("type", bp.json.text("CHECKPOINT")),
+    ]))
+    let want: Vec<bp.chat.records.Record> = [.Compacted { uuid: "", at: "" }]
+    assert bp.chat.records.parse(line) == want
+}
+
+test "a transcript's last turn is found in its tail only" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = std.path.join(env.dir, "transcript_full.jsonl")
+        let typed = r#"{"step_index": 0, "type": "USER_INPUT", "created_at": "T0", "content": "go"}"#
+        let running = r#"{"step_index": 1, "type": "GENERIC", "status": "RUNNING", "content": "working"}"#
+        let big = std.text.repeat("x", 300_000)
+        std.sys.write_text(file, "$typed\n$big\n$running\n")?
+        assert turn_began(file) == .None
+        let small = std.text.repeat("x", 100_000)
+        std.sys.write_text(file, "$typed\n$small\n$running\n")?
+        assert turn_began(file) == .Some("T0")
+    }
+}
+
+test "brain falls back to the home folder" {
+    provide { bp.Testing } {
+        bp.Env.put("ANTIGRAVITY_APP_DATA_DIR", .Some(""))
+        assert brain() == std.path.join(bp.paths.user_home(), ".gemini/antigravity-cli/brain")
+    }
+}

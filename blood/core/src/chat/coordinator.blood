@@ -4,6 +4,9 @@
 /// moment a transcript matched by its title must reach to be it (`since`).
 namespace bp.chat.coordinator
 
+/// How long before its turn's end was noted a transcript may have been written last.
+priv const TURN_SLACK: i64 = 10
+
 /// What a repo's state folder says of a coordinator's conversation.
 @derive(Eq)
 pub struct Own {
@@ -13,10 +16,83 @@ pub struct Own {
     pub since: Option<bp.timeutil.Stamp> = .None
 }
 
-pub fn wait_path(dir: str, cid: str) -> str { bp.todo("chat.coordinator.wait_path") }
+/// Coordinator cid's wait file in its repo's state folder.
+pub fn wait_path(dir: str, cid: str) -> str {
+    let safe = bp.paths.safe(cid)
+    std.path.join(dir, "news-$safe.wait")
+}
 
-pub fn wait_lock(dir: str, cid: str) -> str { bp.todo("chat.coordinator.wait_lock") }
+/// The lock its wait file is changed under, made by the `up` that made it a coordinator.
+pub fn wait_lock(dir: str, cid: str) -> str {
+    let safe = bp.paths.safe(cid)
+    std.path.join(dir, "news-$safe.wait.lock")
+}
 
-pub fn own(dir: str, entry: [bp.json.Field]) -> Own needs { bp.Sys } { bp.todo("chat.coordinator.own") }
+/// The conversation of the coordinator with this entry, of the repo with this state folder.
+pub fn own(dir: str, entry: [bp.json.Field]) -> Own needs { bp.Sys } {
+    let cid = bp.json.s(entry, "id")
+    let wait = read_wait(dir, cid)
+    let turn = bp.json.obj(wait, "chat")
+    let ended = bp.timeutil.parse(bp.json.s(turn, "at"))
+    let started = bp.timeutil.parse(bp.json.s(entry, "started"))
+    if started is .None { started = made(wait_lock(dir, cid)) }
+    let spoke: Option<bp.timeutil.Stamp> = .None
+    if ended is .Some(t) {
+        spoke = .Some(bp.timeutil.Stamp { ns: t.ns - TURN_SLACK * 1_000_000_000, offset: t.offset })
+    }
+    let woke = bp.timeutil.parse(bp.json.s(bp.json.obj(wait, "woke"), "at"))
+    let session = last(
+        bp.json.s(entry, "chat"),
+        bp.timeutil.parse(bp.json.s(entry, "chat_at")),
+        bp.json.s(turn, "session"),
+        ended,
+    )
+    let since: Option<bp.timeutil.Stamp> = .None
+    for t in [started, spoke, woke] {
+        if t is .Some(st) {
+            let take = false
+            if since is .Some(old) {
+                if st >= old { take = true }
+            } else {
+                take = true
+            }
+            if take { since = .Some(st) }
+        }
+    }
+    Own { session, since }
+}
 
-pub fn last_turn(dir: str, cid: str) -> Option<bp.timeutil.Stamp> needs { bp.Sys } { bp.todo("chat.coordinator.last_turn") }
+pub fn last_turn(dir: str, cid: str) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let wait = read_wait(dir, cid)
+    bp.timeutil.parse(bp.json.s(bp.json.obj(wait, "chat"), "at"))
+}
+
+priv fn read_wait(dir: str, cid: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let got = try { bp.json.read_obj(wait_path(dir, cid))? } catch { _ => return [] }
+    match move got {
+        .Some(o) => o,
+        .None => [],
+    }
+}
+
+/// The session recorded last: `up`'s, or its Stop hook's. With no stamp to tell them by
+/// (recorded by an older bullpen), the hook's: it follows each turn.
+priv fn last(up: str, up_at: Option<bp.timeutil.Stamp>, hook: str, hook_at: Option<bp.timeutil.Stamp>) -> str {
+    let out: str = ""
+    if hook.is_empty() || (!up.is_empty() && up_at > hook_at) {
+        out.push(up)
+    } else {
+        out.push(hook)
+    }
+    out
+}
+
+/// When a file that is never written to was made.
+priv fn made(path: str) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let st = try {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))?
+    } catch {
+        _ => return .None,
+    }
+    .Some(bp.timeutil.local(st.modified))
+}

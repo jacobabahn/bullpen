@@ -51,6 +51,7 @@ test "meta notes the compaction summary and sidechains are hidden" {
     for extra in [
         "\"isMeta\":true",
         "\"isCompactSummary\":true",
+        "\"isVisibleInTranscriptOnly\":true",
         "\"isSidechain\":true",
     ] {
         let r = "{\"type\":\"user\",\"uuid\":\"u1\",\"message\":{\"content\":\"[Image: original 576x3275]\"},$extra}"
@@ -164,4 +165,39 @@ test "the title and permission mode feed the header" {
     assert parse(r#"{"type": "custom-title"}"#) == empty
     let empty: Vec<Record> = [.Mode("")]
     assert parse(r#"{"type": "permission-mode"}"#) == empty
+}
+
+test "the remaining record branches" {
+    let mixed = r#"{"type": "user", "uuid": "u5", "timestamp": "T",
+        "message": {"content": [
+            {"type": "text", "text": "say"},
+            {"type": "tool_result", "tool_use_id": "t2", "content": "plain"}]}}"#
+    let want: Vec<Record> = [
+        .Typed { uuid: "u5", at: "T", text: "say" },
+        .Result(Outcome { at: "T", id: "t2", error: false, text: "plain", detail: .Null }),
+    ]
+    assert parse(mixed) == want
+    let blank = r#"{"type": "user", "uuid": "u6", "timestamp": "T", "message": {"content": " \n "}}"#
+    assert parse(blank).len() == 0
+    let lead = r#"{"type": "user", "uuid": "u7", "timestamp": "T",
+        "message": {"content": "  \n<task-notification>x"}}"#
+    let want: Vec<Record> = [.Notice { uuid: "u7", at: "T", text: "  \n<task-notification>x" }]
+    assert parse(lead) == want
+    let no_content = r#"{"type": "system", "subtype": "api_error", "level": "error", "uuid": "s4"}"#
+    let want: Vec<Record> = [.Error { uuid: "s4", at: "", text: "" }]
+    assert parse(no_content) == want
+    let no_delivery = r#"{"type": "queue-operation", "operation": "remove", "content": "wait"}"#
+    let want: Vec<Record> = [.Unqueued { text: "wait", delivery: "" }]
+    assert parse(no_delivery) == want
+    let no_time = r#"{"type": "queue-operation", "operation": "enqueue", "content": "wait"}"#
+    let want: Vec<Record> = [.Queued { at: "", text: "wait" }]
+    assert parse(no_time) == want
+    let no_text = r#"{"type": "queue-operation", "operation": "remove"}"#
+    assert parse(no_text).len() == 0
+}
+
+test "an opencode row goes to opencodes records" {
+    let line = r#"{"type": "opencode", "row": "user", "id": "u1", "at": "T", "data": {"text": "hi"}}"#
+    let want: Vec<Record> = [.Typed { uuid: "u1", at: "T", text: "hi" }]
+    assert parse(line) == want
 }

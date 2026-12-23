@@ -2,7 +2,7 @@ namespace bp.chat
 
 priv const IDS: str = "0a1b2c3d-0000-4000-8000-00000000000"
 
-priv fn fixture(name: str) -> str needs { bp.Sys } fails { std.sys.IoError } {
+priv fn fixture(name: str) -> str needs { bp.Sys } fails { std.sys.IoError, std.Malformed } {
     std.sys.Fs.read_text(std.path.join(bp.paths.home(), "core/src/chat/tests/fixtures/$name.jsonl"))?
 }
 
@@ -31,8 +31,8 @@ priv fn found(
         let (path, source) = find(projects, chat, cwd, agent, since)?
         "$path ${source.word()}"
     } catch {
-        .Nothing => "nothing",
-        .Old => "old",
+        Unfound.Nothing => "nothing",
+        Unfound.Old => "old",
     }
 }
 
