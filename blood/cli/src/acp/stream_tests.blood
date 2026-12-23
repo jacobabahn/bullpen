@@ -1,0 +1,334 @@
+namespace cmd.acp.stream
+
+priv fn kinds(updates: [bp.json.Value]) -> Vec<str> {
+    let out: Vec<str> = []
+    for u in updates { out.push(cmd.acp.fake.text_at(u, "sessionUpdate")) }
+    out
+}
+
+priv fn has_text(items: [str], needle: str) -> bool {
+    for item in items {
+        if item.contains(needle) { return true }
+    }
+    false
+}
+
+priv fn pressed() -> bool needs { cmd.acp.fake.Stage } {
+    for d in cmd.acp.fake.Stage.done() {
+        if d.what == "interrupt" { return true }
+    }
+    false
+}
+
+priv fn hook_end(w: cmd.acp.fake.World) needs { bp.Sys } {
+    let _ = try std.sys.Fs.make_dir_all("${w.repo.dir}/turns")
+    let rec: Vec<bp.json.Field> = [
+        bp.json.of("at", bp.json.text(bp.timeutil.iso_now_micro())),
+        bp.json.of("session", bp.json.text("")),
+        bp.json.of("jobs", .List([])),
+        bp.json.of("said", bp.json.text("")),
+    ]
+    let path = cmd.stop_hook.record_path(w.repo, "BP-1")
+    let wrote = try bp.json.write_obj(path, rec)
+    assert wrote is .Ok(_)
+}
+
+test "an_attach_binds_the_session_and_replays_the_turns_that_ended" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        w.write("BP-1", cmd.acp.fake.turn(2, "more"))
+        let ended = w.size("BP-1")
+        w.write("BP-1", cmd.acp.fake.opening(3, "and more"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0 && said[0].starts_with("Attached to **BP-1**, which runs in Rex"))
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-1", "make test-2"])
+            cmd.acp.fake.holds(said.contains("> **you, in Rex:** more"))
+            cmd.acp.fake.holds(!has_text(said, "Turn 3"))
+            cmd.acp.fake.holds(cmd.acp.map.by_session(w.repo, sid) == .Some("BP-1"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == ended)
+        })
+    }
+}
+
+test "a_coordinator_attaches_by_its_id" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("c1", cmd.acp.fake.turn(1, "Coordinator: start BP-1"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, a) = t3.attached("c1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0 && said[0].starts_with("Attached to **c1**"))
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-1"])
+        })
+    }
+}
+
+test "a_live_turn_streams_as_it_grows_and_ends_with_its_turn" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", [cmd.acp.fake.typed("t2-in", "Coordinator: rebase on main")])
+            let id = t3.prompt(sid, "[bullpen BP-1] coordinator: rebase on main")
+            let rows: Vec<str> = []
+            let opening_rows = cmd.acp.fake.opening(2, "x")
+            for i in 1..opening_rows.len() { rows.push(opening_rows[i].clone()) }
+            rows.push(cmd.acp.fake.stop("t2-stop"))
+            scope {
+                let writer = fork {
+                    cmd.acp.fake.append_slowly(w.transcript("BP-1"), rows, std.time.millis(40))
+                }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                cmd.acp.fake.all_same(kinds(a.updates), ["tool_call", "tool_call_update", "agent_message_chunk"])
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Turn 2 done."])
+                cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+            }
+            let id = t3.prompt(sid, "[bullpen BP-1] coordinator: rebase on main")
+            let again = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(again.it, "result.stopReason") == "end_turn")
+            cmd.acp.fake.all_same(cmd.acp.fake.texts(again.updates),
+                ["_Nothing new: this turn is in the thread already._"])
+        })
+    }
+}
+
+test "a_late_send_shows_its_turn_whole_and_ends_at_once" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.turn(1, "bullpen · The reviewer asked for changes\n│ fix the test"))
+            let id = t3.prompt(sid, "[bullpen BP-1] bullpen: The reviewer asked for changes")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0
+                && said[0] == "> **bullpen:** The reviewer asked for changes\n> fix the test")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-1"])
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+        })
+    }
+}
+
+test "turns_missed_fold_in_front_of_the_live_one" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.turn(2, "two"))
+            w.write("BP-1", cmd.acp.fake.turn(3, "three"))
+            w.write("BP-1", cmd.acp.fake.opening(4, "four"))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: four")
+            std.time.sleep(std.time.millis(100))
+            w.write("BP-1", [cmd.acp.fake.stop("t4-stop")])
+            let a = t3.answer(id)
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0 && said[0] == "_Missed while T3 was away (2 turns):_")
+            cmd.acp.fake.holds(said.len() > 1 && said[1] == "> **you, in Rex:** two")
+            cmd.acp.fake.holds(said.contains("---"))
+            cmd.acp.fake.holds(said[said.len() - 1] == "Turn 4 done.")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-2", "make test-3", "make test-4"])
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+        })
+    }
+}
+
+test "a_missed_turn_past_the_limit_is_shown_short" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            let long: Vec<str> = [cmd.acp.fake.typed("l-in", "Coordinator: a long one")]
+            for n in 0..TURN_ITEMS {
+                long.push(cmd.acp.fake.said("l-said-$n", "step $n"))
+                long.push(cmd.acp.fake.bash("l-call-$n", "toolu-l$n", "step $n"))
+            }
+            long.push(cmd.acp.fake.said("l-last", "All done."))
+            long.push(cmd.acp.fake.stop("l-stop"))
+            w.write("BP-1", long)
+            let id = t3.prompt(sid, "[bullpen catch-up BP-1: 1 turn]")
+            let a = t3.answer(id)
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() == 4 && said[0] == "_Caught up: 1 turn ran in Rex while T3 was away._")
+            cmd.acp.fake.holds(said[1] == "> **coordinator:** a long one")
+            cmd.acp.fake.holds(said[2] == "All done." && said[3] == "_Full turn in Rex._")
+            cmd.acp.fake.holds(cmd.acp.fake.commands(a.updates).len() == TURN_ITEMS)
+        })
+    }
+}
+
+test "an_explicit_catch_up_shows_what_was_missed_once" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.turn(2, "two"))
+            w.write("BP-1", cmd.acp.fake.turn(3, "three"))
+            let id = t3.prompt(sid, "[bullpen catch-up BP-1: 2 turns since 10:00 AM]")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates)[0] == "_Caught up: 2 turns ran in Rex while T3 was away._")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-2", "make test-3"])
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+            let id = t3.prompt(sid, "[bullpen catch-up BP-1: 2 turns since 10:00 AM]")
+            let again = t3.answer(id)
+            cmd.acp.fake.all_same(cmd.acp.fake.texts(again.updates), ["_Nothing missed._"])
+        })
+    }
+}
+
+test "a_stop_in_t3_interrupts_the_agent_and_shows_its_turn_to_the_esc" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.opening(2, "two"))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: two")
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(t3.next_update(), "sessionUpdate") == "tool_call")
+            t3.cancel(sid)
+            while !pressed() { std.time.sleep(std.time.millis(10)) }
+            w.write("BP-1", [cmd.acp.fake.interrupted("t2-esc")])
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "cancelled")
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates).contains("_Interrupted._"))
+            let did = cmd.acp.fake.Stage.done()
+            cmd.acp.fake.holds(did.len() == 1 && did[0].what == "interrupt" && did[0].pane == "blk-w"
+                && did[0].words == "")
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+        })
+    }
+}
+
+test "a_stopped_turn_that_doesnt_end_is_left_for_the_next_run" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            let before = w.cursor("BP-1")
+            w.write("BP-1", cmd.acp.fake.opening(2, "two"))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: two")
+            std.time.sleep(std.time.millis(100))
+            t3.cancel(sid)
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "cancelled")
+            cmd.acp.fake.holds(cmd.acp.fake.Stage.done().len() == 1)
+            cmd.acp.fake.holds(w.cursor("BP-1") == before)
+        })
+    }
+}
+
+test "a_stop_that_cant_reach_the_pane_says_so" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            cmd.acp.fake.Stage.refuse("rex isn't running")
+            w.write("BP-1", cmd.acp.fake.opening(2, "two"))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: two")
+            std.time.sleep(std.time.millis(100))
+            t3.cancel(sid)
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "cancelled")
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates).contains("_Not stopped in Rex: rex isn't running._"))
+        })
+    }
+}
+
+test "t3_going_away_ends_a_run_but_interrupts_nothing" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.opening(2, "two"))
+            let _ = t3.prompt(sid, "[bullpen BP-1] you, in Rex: two")
+            std.time.sleep(std.time.millis(100))
+        })
+        assert cmd.acp.fake.Stage.done().is_empty()
+    }
+}
+
+test "a_turn_whose_end_only_the_stop_hook_noted_ends_once_quiet" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write("BP-1", cmd.acp.fake.opening(2, "two"))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: two")
+            std.time.sleep(std.time.millis(50))
+            hook_end(w)
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+        })
+    }
+}
+
+test "a_long_history_attaches_with_its_newest_turns_and_a_line_for_the_rest" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        for n in 1..=100 { w.write("BP-1", cmd.acp.fake.turn(n, "step $n")) }
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 2
+                && said[0] == "Attached to **BP-1**, which runs in Rex. Its last 66 turns:")
+            cmd.acp.fake.holds(said[1].starts_with("_34 turns before these, since "))
+            cmd.acp.fake.holds(said[1].ends_with(", are in Rex._"))
+            cmd.acp.fake.holds(said[2] == "> **you, in Rex:** step 35")
+            cmd.acp.fake.holds(cmd.acp.fake.commands(a.updates).len() == 66)
+            cmd.acp.fake.holds(w.cursor("BP-1") == w.size("BP-1"))
+        })
+    }
+}
