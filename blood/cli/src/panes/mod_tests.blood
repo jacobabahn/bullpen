@@ -1,0 +1,75 @@
+namespace cmd.panes
+
+/// The object text says.
+priv fn o(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    let .Dict(fields) = bp.json.parse(text)? else { return [] }
+    fields
+}
+
+priv fn repo(cfg: str) -> bp.repo.Repo fails { bp.json.Bad } {
+    bp.repo.Repo { root: "/x/proj", dir: "/s/repos/x-proj", cfg: o(cfg)?, own: Set.new() }
+}
+
+priv fn at(kind: str) -> Option<cmd.rex.Where> {
+    .Some(cmd.rex.Where { window: .Some("w1"), layer: [bp.json.of("kind", bp.json.text(kind))], block: "blk3" })
+}
+
+test "the diff pane gets a tab when the task has a tab each" {
+    let r = repo("{\"workers\": \"float\"}")?
+    assert for_new(r, o("{\"placement\": \"tabs\"}")?, "diff") == .Tabs
+    assert for_new(r, o("{\"placement\": \"tab\"}")?, "diff") == .Float
+    // never in the background, since it's made to be looked at
+    assert for_new(repo("{\"workers\": \"background\"}")?, [], "diff") == .Float
+}
+
+test "a new pane's placement follows the task then the settings" {
+    let r = repo("{\"workers\": \"tab\", \"reviewers\": \"background\"}")?
+    assert for_new(r, [], "worker") == .Tab
+    assert for_new(r, o("{\"placement\": \"background\"}")?, "worker") == .Background
+    assert for_new(r, o("{\"placement\": \"bogus\"}")?, "worker") == .Tab
+    assert for_new(r, o("{\"placement\": \"tabs\"}")?, "reviewer") == .Background // the reviewers setting
+    let same = repo("{\"workers\": \"tab\", \"reviewers\": \"same\"}")?
+    assert for_new(same, o("{\"placement\": \"tabs\"}")?, "reviewer") == .Tabs
+    assert for_new(repo("{}")?, [], "worker") == .Float
+    assert for_new(repo("{}")?, [], "reviewer") == .Background
+}
+
+test "a pane is shown the way it was made" {
+    let t = o("{\"pane\": \"background\", \"review\": {\"pane\": \"tab\"}}")?
+    assert made_with(repo("{}")?, t, "worker") == .Background
+    assert made_with(repo("{}")?, t, "reviewer") == .Tab
+    // before bullpen recorded it, both followed `workers`
+    assert made_with(repo("{\"workers\": \"tabs\"}")?, [], "reviewer") == .Tabs
+    assert made_with(repo("{\"workers\": \"background\"}")?, [], "worker") == .Float
+}
+
+test "placement_at goes by where the pane is now" {
+    assert placement_at(.None, .Some(.Float)) is .None
+    assert placement_at(.Some(detached("blk3")), .Some(.Float)) == .Some(.Background)
+    assert placement_at(at("floating"), .Some(.Background)) == .Some(.Background) // up, floating
+    assert placement_at(at("tiled"), .Some(.Background)) == .Some(.Background)
+    assert placement_at(at("floating"), .Some(.Tab)) == .Some(.Tab)
+    assert placement_at(at("floating"), .Some(.Tabs)) == .Some(.Float) // dragged into a float
+    assert placement_at(at("floating"), .None) == .Some(.Float)
+    assert placement_at(at("tiled"), .Some(.Float)) == .Some(.Tabs) // moved into a tab by hand
+}
+
+test "a second coordinator has its own workers tab" {
+    let r = repo("{}")?
+    assert cmd.panes.tab.tab_label(r, o("{\"id\": \"c1\"}")?) == "bullpen: proj workers"
+    assert cmd.panes.tab.tab_label(r, o("{\"id\": \"c2\"}")?) == "bullpen: proj workers c2"
+    assert cmd.panes.tab.tab_label(r, []) == "bullpen: proj workers"
+}
+
+test "an agent's pane says how to hide it" {
+    provide { bp.Testing } {
+        let t = o("{\"worktree\": \"/wt\"}")?
+        let s = spec(t, "bullpen: BP-1", ["true"], true)
+        assert bp.json.str_at(s, "label") == "bullpen: BP-1 · ctrl+esc hides"
+        let .Some(options) = bp.json.in_(s, "options") else { assert false; return }
+        assert bp.json.str_at(options, "cwd") == "/wt"
+        assert bp.json.str_at(spec(t, "bullpen: BP-1 diff", [], false), "label") == "bullpen: BP-1 diff"
+    }
+    assert Placement.named("tabs") == .Some(.Tabs)
+    assert Placement.named("") is .None
+}

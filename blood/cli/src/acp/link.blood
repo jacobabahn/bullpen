@@ -1,0 +1,136 @@
+/// What a run of `bullpen acp` reaches outside bullpen's state, as two services, so the tests can
+/// stand in for them: `Link`, T3 at the other end of stdout (server.blood), and `Bullpen`, the
+/// repositories, the agents' panes, bullpen's own commands and its program (mod.blood).
+namespace cmd.acp.link
+
+/// What a run needs.
+pub bundle Served = { bp.Sys, Link, Bullpen }
+
+/// Whether a run goes on.
+@derive(Copy, Eq)
+pub enum Halt {
+    Going
+    /// T3 went away
+    Cancelled
+    /// the person stopped the run in T3
+    Stopped
+}
+
+pub shareable service Link {
+    /// Send T3 a message, as one line.
+    fn send(message: bp.json.Value);
+    /// A new question's ID, whose answer is kept for `answer` until `forget`.
+    fn expect() -> str;
+    fn forget(id: str);
+    /// T3 answered the question; nothing when none has that ID.
+    fn answered(id: str, result: bp.json.Value);
+    /// The answer, once: waited for so long.
+    fn answer(id: str, within: std.time.Duration) -> Option<bp.json.Value>;
+    /// A run begins: its number.
+    fn begin() -> i64;
+    fn halt(run: i64, how: Halt);
+    fn halted(run: i64) -> Halt;
+    /// The run is over: how many still go.
+    fn over(run: i64) -> u64;
+    fn going() -> u64;
+    /// Cancel every run.
+    fn cancel_all();
+}
+
+pub shareable service Bullpen {
+    /// The repository a folder is in, or the chief's target.
+    fn repo_of(folder: str) -> Option<bp.repo.Repo>;
+    fn repos() -> Vec<bp.repo.Repo>;
+    /// Type words to the agent in pane; why it wasn't.
+    fn tell(pane: cmd.host.Agent, words: str) -> Result<(), str>;
+    fn interrupt(pane: cmd.host.Agent) -> Result<(), str>;
+    /// Run a bullpen command in the folder root: whether it worked, and what it said.
+    fn run(root: str, args: [str]) -> (bool, str);
+    /// Is there a rebuilt bullpen to go on with? Said once a build.
+    fn rebuilt() -> bool;
+}
+
+/// What `Link.Live` keeps: the questions T3 hasn't answered (None) or has, and the runs going.
+priv struct State {
+    asked: Map<str, Option<bp.json.Value>>
+    next_ask: u64
+    runs: Map<i64, Halt>
+    next_run: i64
+}
+
+/// T3 reading the file descriptor out: a line for each message, whole, whichever thread says it.
+pub layer Link.Live(out: i32): Link needs { bp.Sys } {
+    let state: std.sync.Mutex<State> =
+        std.sync.Mutex.new(State { asked: Map.new(), next_ask: 0, runs: Map.new(), next_run: 0 })
+    let writing: std.sync.Mutex<i32> = std.sync.Mutex.new(out)
+    fn send(message: bp.json.Value) {
+        let line = bp.json.compact(message)
+        line.push("\n")
+        writing.with { mut raw =>
+            let fd = std.os.from_raw(raw)
+            let _ = try std.sys.Fs.write_all(fd, line)
+            let _ = std.os.into_raw(move fd)
+        }
+    }
+    fn expect() -> str {
+        let n: u64 = state.with { mut s =>
+            s.next_ask += 1
+            s.next_ask - 1
+        }
+        let id = "bullpen-ask-$n"
+        state.with { mut s => let _ = s.asked.insert(id.clone(), .None) }
+        id
+    }
+    fn forget(id: str) { state.with { mut s => let _ = s.asked.remove(id) } }
+    fn answered(id: str, result: bp.json.Value) {
+        state.with { mut s =>
+            if (try s.asked.get(id)) is .Ok(.None) { let _ = s.asked.insert(id.clone(), .Some(result.clone())) }
+        }
+    }
+    fn answer(id: str, within: std.time.Duration) -> Option<bp.json.Value> {
+        let until = std.sys.Clock.now() + within.ns.to_u64()
+        loop {
+            let got: Option<bp.json.Value> = state.with { mut s =>
+                let kept = s.asked.get(id) ?? .None
+                if kept is .Some(_) { let _ = s.asked.remove(id) }
+                kept
+            }
+            if got is .Some(v) { return .Some(v.clone()) }
+            let now = std.sys.Clock.now()
+            if now >= until { return .None }
+            let left = until - now
+            std.time.sleep(std.time.Duration { ns: if left < LOOK { left.to_i64() } else { LOOK.to_i64() } })
+        }
+    }
+    fn begin() -> i64 {
+        state.with { mut s =>
+            s.next_run += 1
+            let _ = s.runs.insert(s.next_run, .Going)
+            s.next_run
+        }
+    }
+    fn halt(run: i64, how: Halt) {
+        state.with { mut s =>
+            // stopped by the person stays that when T3 then goes away
+            if (try s.runs.get(run)) is .Ok(was) && was != .Stopped { let _ = s.runs.insert(run, how) }
+        }
+    }
+    fn halted(run: i64) -> Halt { state.with { mut s => s.runs.get(run) ?? .Going } }
+    fn over(run: i64) -> u64 {
+        state.with { mut s =>
+            let _ = s.runs.remove(run)
+            s.runs.len()
+        }
+    }
+    fn going() -> u64 { state.with { mut s => s.runs.len() } }
+    fn cancel_all() {
+        state.with { mut s =>
+            for id in s.runs.keys() {
+                if (s.runs.get(id) ?? .Going) == .Going { let _ = s.runs.insert(id, .Cancelled) }
+            }
+        }
+    }
+}
+
+/// How often a run waiting on T3's answer looks for it.
+const LOOK: u64 = 50_000_000

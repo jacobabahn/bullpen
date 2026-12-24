@@ -1,0 +1,89 @@
+namespace cmd.chief.rules
+
+priv fn task(fields: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for f in fields { out.push(f.clone()) }
+    out
+}
+
+priv fn dict(fields: [bp.json.Field]) -> bp.json.Value { .Dict(task(fields)) }
+
+test "chief_asks_is_a_list_of_rules_all_or_none_and_a_name_it_doesnt_know_asks_everything" {
+    let all_rules: Vec<str> = []
+    for r in RULES { all_rules.push(r.clone()) }
+    assert of(.None) == Asks.Rules(all_rules)
+    assert of(.Some(bp.json.of_strs(["drop"]))) == Asks.Rules(["drop"])
+    assert of(.Some(bp.json.text("drop, revert"))) == Asks.Rules(["drop", "revert"])
+    assert of(.Some(bp.json.text("none"))) == Asks.Rules([])
+    assert of(.Some(bp.json.text("all"))) == Asks.All("all")
+    let odd = of(.Some(bp.json.of_strs(["drop", "dorp"])))
+    match odd {
+        .All(why) => assert why.contains("`dorp`, which isn't a rule")
+        .Rules(_) => assert false
+    }
+}
+
+test "an_act_asks_only_under_a_rule_chief_asks_names" {
+    let some = of(.Some(bp.json.of_strs(["drop"])))
+    assert asking(some, .Some("drop")) == .Some("drop")
+    assert asking(some, .Some("revert")) is .None
+    assert asking(some, .None) is .None
+    assert asking(of(.Some(bp.json.text("all"))), .None) == .Some("all")
+}
+
+test "an_accept_asks_for_high_risk_open_findings_or_no_approval_on_a_ready_task" {
+    assert accept(task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("review", dict([bp.json.of("verdict", bp.json.text("approved"))])),
+        bp.json.of("risk", dict([bp.json.of("level", bp.json.text("low"))])),
+    ])) is .None
+    assert accept(task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("review", dict([bp.json.of("verdict", bp.json.text("approved"))])),
+        bp.json.of("risk", dict([bp.json.of("level", bp.json.text("high"))])),
+    ])) == .Some("accept-high")
+    assert accept(task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("review", dict([bp.json.of("verdict", bp.json.text("changes"))])),
+        bp.json.of("risk", .Null),
+    ])) == .Some("accept-open")
+    assert accept(task([
+        bp.json.of("status", bp.json.text("ready")),
+        bp.json.of("review", dict([])),
+        bp.json.of("risk", .Null),
+    ])) == .Some("accept-unreviewed")
+    assert accept(task([bp.json.of("status", bp.json.text("finished"))])) is .None
+    assert accept(task([
+        bp.json.of("status", bp.json.text("finished")),
+        bp.json.of("keep_branch", .Bool(true)),
+    ])) == .Some("keep-branch")
+}
+
+test "an_option_that_lets_a_prompt_go_on_asks_and_one_that_refuses_doesnt" {
+    for label in ["Yes", "Yes, and always allow access to /tmp/x", "Allow once", "always"] {
+        assert prompt(label) == .Some("prompt-runs")
+    }
+    for label in ["No", "No, and tell Claude what to do differently", "Esc"] {
+        assert prompt(label) is .None
+    }
+}
+
+test "start_asks_past_the_limit_or_when_full" {
+    assert start(false, false) is .None
+    assert start(true, false) == .Some("force")
+    assert start(false, true) == .Some("force")
+    let none: Vec<bp.json.Field> = []
+    assert close(none, true) == .Some("keep-branch")
+    assert close(none, false) is .None
+}
+
+test "clearing_a_usage_limit_asks_the_person_by_default" {
+    assert clear_limit() == .Some("clear-limit")
+    assert asking(of(.None), clear_limit()) == .Some("clear-limit")
+    assert asking(of(.Some(bp.json.text("none"))), clear_limit()) is .None
+    let has_limit = false
+    for a in cmd.chief.acts.ACTS {
+        if a == "limit" { has_limit = true }
+    }
+    assert has_limit
+}

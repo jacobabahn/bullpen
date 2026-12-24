@@ -1,0 +1,45 @@
+/// Who gets a connection, and what a lane's server is given.
+namespace web.door
+
+test "a connection goes to the lane with the fewest" {
+    provide { Open.Lanes(3) } {
+        assert Open.least() == 0
+        assert Open.least() == 1
+        assert Open.least() == 2
+        assert Open.least() == 0
+        Open.closed(1)
+        assert Open.least() == 1
+        Open.closed(2)
+        Open.closed(2) // one more than it had: it has none
+        assert Open.least() == 2
+        assert Open.least() == 1
+        assert Open.least() == 2
+    }
+}
+
+test "a lane takes the connections it was given, and closing one is counted" {
+    provide { std.sys.Net.Live, std.sys.Unix.Live, Open.Lanes(1) } {
+        let (end, theirs) = std.sys.Unix.pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move end)
+        defer std.sys.Net.close_quiet(move theirs)
+        let (one, two) = std.sys.Unix.pair_nonblocking()?
+        defer std.sys.Net.close_quiet(move two)
+        let raw = std.os.into_raw(move one)
+        assert Open.least() == 0
+        std.sys.Net.send(end, bytes_of(raw.to_u32()))?
+        provide { Given } {
+            provide { Counted(0) } {
+                let got = std.sys.Unix.accept(theirs)?
+                assert got.borrow().raw_fd() == raw
+                match (try std.sys.Unix.accept(theirs)) {
+                    .Ok(another) => {
+                        std.sys.Net.close_quiet(move another)
+                        assert false
+                    },
+                    .Err(_) => (),
+                }
+                std.sys.Net.close(move got)?
+            }
+        }
+    }
+}

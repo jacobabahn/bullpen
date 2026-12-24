@@ -1,0 +1,65 @@
+/// The Antigravity (`agy`) process that a command runs under, one of its hooks or a command it
+/// runs: the nearest ancestor whose program is `agy`, with its command line and its folder,
+/// which is its workspace. Read from Linux's /proc; elsewhere none is found.
+namespace cmd.agy_proc
+
+const INTERPRETERS: [str; 7] = ["sh", "bash", "dash", "zsh", "node", "python3", "python"]
+
+@derive(Eq)
+pub struct AgyProc {
+    pub pid: i64
+    pub argv: Vec<str>
+    pub cwd: str
+}
+
+pub fn above() -> Option<AgyProc> needs { bp.Sys } {
+    let kin = cmd.ancestors.above()
+    for i in 0..kin.len() {
+        let pid = kin[i].0
+        if pid < 0 || pid > 4_294_967_295 { continue }
+        if of("/proc", pid) is .Some(p) { return .Some(p) }
+    }
+    .None
+}
+
+pub fn of(proc: str, pid: i64) -> Option<AgyProc> needs { bp.Sys } {
+    let dir = std.path.join(proc, "$pid")
+    let cmdline = try { std.sys.Fs.read(std.path.join(dir, "cmdline"))? } catch { _ => return .None }
+    let argv = argv_of(cmdline)?
+    let cwd = try { std.sys.Fs.read_link(std.path.join(dir, "cwd"))? } catch { _ => return .None }
+    .Some(AgyProc { pid, argv, cwd })
+}
+
+pub fn argv_of(cmdline: [u8]) -> Option<Vec<str>> {
+    let text = std.text.from_utf8_lossy(cmdline)
+    let stripped: str = if text.ends_with("\0") { text[..text.len() - 1].clone() } else { text.clone() }
+    let argv = std.text.split(stripped, "\0")
+    let script: bool = if argv.is_empty() {
+        false
+    } else {
+        match std.path.file_name_view(argv[0]) {
+            .Some(n) => {
+                let found: bool = false
+                for x in INTERPRETERS {
+                    if x == n {
+                        found = true
+                        break
+                    }
+                }
+                found
+            },
+            .None => false,
+        }
+    }
+    let take = 1 + (if script { 1 } else { 0 })
+    let at: Option<u64> = .None
+    for i in 0..argv.len() {
+        if i >= take { break }
+        if std.path.file_name_view(argv[i]) is .Some(n) && n == "agy" {
+            at = .Some(i)
+            break
+        }
+    }
+    let at = at?
+    .Some(argv.slice(at, argv.len()))
+}

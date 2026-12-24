@@ -1,0 +1,18 @@
+/// Tests of note.blood: a news line's time, task and words, and clipping.
+namespace cmd.handoff.note
+
+test "a news line is its time task and words" {
+    let r = cmd.news.record.parse(
+        "2026-12-09T14:02:11.5+01:00 [c1] BP-3 ready: bullpen · BP-3 is   ready: Fix it",
+    ) ?? { fail NotFound {} }
+    assert news_line(r) == "- 14:02 BP-3 BP-3 is ready: Fix it"
+}
+
+test "a long news line is clipped" {
+    let long = std.text.repeat("x", 400)
+    let r = cmd.news.record.parse("2026-12-09T14:02:11+01:00 BP-3 ready: bullpen · $long") ?? { fail NotFound {} }
+    let s = news_line(r)
+    let n: u64 = 0
+    for c in s.chars() { n += 1 }
+    assert n < 230
+}

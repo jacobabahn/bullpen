@@ -1,0 +1,237 @@
+/// A message sent from the page (`tell`, `reply`, Send now) is run at most once, however
+/// often its POST comes: a browser sends one again by itself when its connection is lost
+/// before the answer, and the person may press Retry. The page gives each an ID (`send` in
+/// its body); the first POST of an ID runs, and any other is answered as the first was, or
+/// waits for that. What was answered is final: one refused is never run under that ID. Kept
+/// for KEPT, over a restart too, in `<state>/web-sends.jsonl` (a line before the command
+/// runs, one with its answer), without the words. And web.log's line for each POST.
+namespace web.sends
+
+/// Thirty days, in seconds.
+const KEPT: i64 = 2592000
+pub const FILE: str = "web-sends.jsonl"
+/// How often a POST that waits for another's answer looks for it, in milliseconds.
+const LOOK: i64 = 5
+
+/// What a POST that acts is answered.
+@derive(Eq)
+pub struct Answer {
+    pub status: i64
+    pub body: Vec<bp.json.Field>
+}
+
+/// `{ok: false, error}` with this status: it ran nothing.
+pub fn Answer.refused(status: i64, error: str) -> Answer {
+    Answer { status, body: [bp.json.of("ok", .Bool(false)), bp.json.of("error", bp.json.text(error))] }
+}
+
+/// It may have been typed, and that isn't known.
+pub fn Answer.unknown(error: str) -> Answer {
+    Answer {
+        status: 200,
+        body: [
+            bp.json.of("ok", .Bool(false)),
+            bp.json.of("said", .Str("")),
+            bp.json.of("error", bp.json.text(error)),
+            bp.json.of("unknown", .Bool(true)),
+        ],
+    }
+}
+
+/// It in a word, for the log.
+priv fn Answer.word(a: Answer) -> str {
+    let said = bp.json.s(a.body, "said")
+    if bp.json.flag(a.body, "ok") {
+        return if said.starts_with("sent ") || said.starts_with("typed ") { "sent" } else { "waits" }
+    }
+    if bp.json.flag(a.body, "unknown") { "unknown" } else { "refused" }
+}
+
+/// Is it an action that sends?
+pub fn is_send(action: str) -> bool { action == "tell" || action == "now" || action == "reply" }
+
+/// A POST that sends: its action, whom it's for as the route names them, and its ID.
+pub struct Post {
+    pub action: str
+    pub agent: str
+    pub id: Option<str>
+}
+
+/// What a POST that isn't to be run is answered.
+pub struct Refused { pub answer: Answer }
+
+/// It fails when its ID isn't one.
+pub fn Post.new(action: str, repo: str, id: str, body: [bp.json.Field]) -> Post fails { Refused } {
+    let send: Option<str> = match bp.json.get(body, "send") {
+        .None => .None, // a page from before they had one
+        .Some(.Str(s)) if is_id(s) => .Some(s.clone()),
+        .Some(_) => fail Refused { answer: Answer.refused(400, "`send` isn't an ID: nothing was sent") },
+    }
+    Post { action: action.clone(), agent: "$repo/$id", id: send }
+}
+
+/// What its ID is for, in place of the words a hash of them.
+priv fn Post.of(p: Post, text: str) -> str {
+    let hash = bp.sha256.hex(text)
+    "${p.action} ${p.agent} ${hash[..16]}"
+}
+
+priv fn is_id(s: str) -> bool {
+    if s.len() < 8 || s.len() > 64 { return false }
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-') { return false }
+    }
+    true
+}
+
+/// An ID's first POST: what it was for, and what it was answered once it is.
+pub struct Kept {
+    of: str
+    ended: Option<Answer>
+}
+
+/// What a POST with an ID is.
+@derive(Copy, Eq)
+pub enum Taken {
+    /// the ID's first: run it, and `say` how it ended
+    First
+    /// the ID was run, or is being run: `answered` has how it ended
+    Again
+    /// the ID is another agent's, or other words'
+    Other
+}
+
+pub shareable service Sends default Sends.Live {
+    fn load(move kept: Map<str, Kept>);
+    fn take(id: str, of: str) -> Taken;
+    fn end(id: str, a: Answer);
+    fn ended(id: str) -> Option<Answer>;
+}
+
+pub layer Sends.Live: Sends {
+    let all: std.sync.Mutex<Map<str, Kept>> = std.sync.Mutex.new(Map.new())
+    fn load(move kept: Map<str, Kept>) { all.with { mut a => a = kept.clone() } }
+    fn take(id: str, of: str) -> Taken {
+        all.with { mut a =>
+            if a.get_view_str(id) is .Some(k) { return if k.of == of { .Again } else { .Other } }
+            a.insert(id.clone(), Kept { of: of.clone(), ended: .None })
+            .First
+        }
+    }
+    fn end(id: str, answer: Answer) {
+        all.with { mut a =>
+            if a.remove(id) is .Some(k) { a.insert(id.clone(), Kept { of: k.of, ended: .Some(answer.clone()) }) }
+        }
+    }
+    fn ended(id: str) -> Option<Answer> {
+        all.with { mut a => if a.get_view_str(id) is .Some(k) { k.ended.clone() } else { .None } }
+    }
+}
+
+priv fn file() -> str needs { web.Web } { std.path.join(web.state(), FILE) }
+
+/// Take up those kept, the old ones dropped.
+pub fn load() needs { web.Web } {
+    let file = file()
+    let text: str = match (try std.sys.Fs.read(file)) {
+        .Ok(bytes) => bp.rs.lossy(bytes),
+        .Err(_) => "",
+    }
+    let (kept, lines) = read(text, now())
+    if lines != text {
+        let new = std.path.join(web.state(), "web-sends.new")
+        if (try bp.files.write(new, lines)) is .Ok(_) { let _ = try bp.files.rename(new, file) }
+    }
+    Sends.load(kept)
+}
+
+/// Take the POST's ID for it. It fails when it couldn't be kept, so it isn't to be run.
+pub fn take(id: str, post: Post, text: str) -> Taken needs { web.Web } fails { Refused } {
+    let of = post.of(text)
+    let taken = Sends.take(id, of)
+    if taken is .First {
+        let line = bp.json.compact_obj([
+            bp.json.of("id", bp.json.text(id)),
+            bp.json.of("of", bp.json.text(of)),
+            bp.json.of("at", .Int(now())),
+        ])
+        if (try append(line)) is .Err(e) {
+            let no = Answer.refused(500, "couldn't write ${file()} (${bp.io_text(e)}): nothing was sent")
+            Sends.end(id, no)
+            fail Refused { answer: no }
+        }
+    }
+    taken
+}
+
+/// Say how the ID's first POST ended.
+pub fn say(id: str, a: Answer) needs { web.Web } {
+    // not kept: after a restart it isn't known, which is so
+    let _ = try append(ended_line(id, a))
+    Sends.end(id, a)
+}
+
+/// What the ID's first POST was answered, once it is.
+pub fn answered(id: str) -> Answer needs { web.Web } {
+    loop {
+        if Sends.ended(id) is .Some(a) { return a }
+        std.sys.Clock.sleep(std.time.millis(LOOK))
+    }
+}
+
+/// A line in web.log for a POST that sends: what it was, and what came of it in a word.
+pub fn note(post: Post, word: str) needs { web.Web } {
+    let id = post.id ?? "no-id"
+    let short = if id.len() > 8 { id[..8] } else { id[..] }
+    web.auth.note(std.path.join(web.state(), "web.log"),
+        "${bp.timeutil.iso_now()} ${post.action} ${post.agent} $short: $word")
+}
+
+pub fn note_answer(post: Post, a: Answer) needs { web.Web } { note(post, a.word()) }
+
+/// The IDs a file keeps, and its lines without those that are old or can't be read.
+priv fn read(text: str, now: i64) -> (Map<str, Kept>, str) {
+    let kept: Map<str, Kept> = Map.new()
+    let lines: str = ""
+    for line in bp.rs.lines(text) {
+        let v = web.object(line)
+        let .Some(.Str(id)) = bp.json.at(v, "id") else { continue }
+        let of = bp.json.at(v, "of")
+        let at: Option<u64> = if bp.json.at(v, "at") is .Some(n) { bp.json.as_u64(n) } else { .None }
+        let status: Option<u64> = if bp.json.at(v, "status") is .Some(n) { bp.json.as_u64(n) } else { .None }
+        if of is .Some(.Str(of)) && at is .Some(at) {
+            if at.to_i64() + KEPT < now { continue }
+            let cut = Answer.unknown("bullpen web was started again while this was being sent")
+            kept.insert(id.clone(), Kept { of: of.clone(), ended: .Some(cut) })
+        } else if status is .Some(status) && kept.contains(id) {
+            let of = if kept.lookup(id) is .Some(k) { k.of } else { "" }
+            let body: Vec<bp.json.Field> = []
+            bp.json.extend(mut body, bp.json.obj(v, "body").to_vec())
+            kept.insert(id.clone(), Kept { of, ended: .Some(Answer { status: status.to_i64(), body }) })
+        } else {
+            continue
+        }
+        lines.push(line)
+        lines.push("\n")
+    }
+    (kept, lines)
+}
+
+priv fn ended_line(id: str, a: Answer) -> str {
+    bp.json.compact_obj([
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", .Int(a.status)),
+        bp.json.of("body", .Dict(a.body.clone())),
+    ])
+}
+
+/// The line starts with its line break: what was before it may be one cut short.
+priv fn append(line: str) needs { web.Web } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file()), .Append, 0o666)?
+    let wrote = try std.sys.Fs.write_all(fd, "\n$line")
+    std.sys.Fs.close_quiet(move fd)
+    if wrote is .Err(e) { fail e }
+}
+
+priv fn now() -> i64 needs { web.Web } { std.sys.Clock.wall().ns / 1_000_000_000 }

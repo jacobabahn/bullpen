@@ -1,0 +1,72 @@
+/// `_rex`: the Rex adapter's verbs by themselves, for the tests and for checking a newer Rex
+/// by hand (docs/rex.md, Checking a newer Rex): `features` (what was found, as JSON),
+/// `resolve TARGET`, `submit BLOCK TEXT`, `screen BLOCK` (the live screen; exit 3 where
+/// Rex can't read part of a terminal), `all BLOCK` and `exec -- ARGV...` (on the
+/// session's host, in --cwd).
+namespace cmd.rex.cmd
+
+const VERBS: [str; 6] = ["features", "resolve", "submit", "screen", "all", "exec"]
+
+pub fn cmd_rex(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_rex", argv, [
+        cmd.args.pos("verb", .One, "what to do").choices(VERBS),
+        cmd.args.pos("rest", .Any, "its block or target, the text to submit, or the command"),
+        cmd.args.value("--session", "SESSION", "the session (default: Rex's)"),
+        cmd.args.value("--cwd", "DIR", "where exec runs it (default: your home)"),
+        cmd.args.flag("--vt", "screen and all: with its colours, as escape codes"),
+    ])?
+    let session = a.opt("--session") ?? ""
+    let rest = a.args("rest")
+    let first: str = if rest.is_empty() { "" } else { rest[0].clone() }
+    let format: cmd.rex.read.Format = if a.flag("--vt") { .Vt } else { .Text }
+    match a.arg("verb") ?? "" {
+        "features" => bp.println(bp.json.dumps_line(cmd.rex.features.found())),
+        "resolve" => {
+            let .Some(r) = bp.rex.resolve_block(session, first)? else { return 1 }
+            bp.println(bp.json.dumps_line_obj([
+                bp.json.of("session", .Str(r.session.clone())),
+                bp.json.of("block", .Dict(r.block.clone())),
+            ]))
+        },
+        "submit" => {
+            let text: str = if rest.len() > 1 { rest[1].clone() } else { "" }
+            return said_submit(cmd.rex.input.submit(session, first, text)?)
+        },
+        "screen" => {
+            let .Some(text) = cmd.rex.read.read_screen(session, first, format)? else { return 3 }
+            bp.print(text)
+        },
+        "all" => {
+            let p = cmd.rex.read.read_all(session, first, format, false)?
+            bp.print(p.stdout)
+            return if p.ok() { 0 } else { 1 }
+        },
+        _ => {
+            let cwd: str = if a.opt("--cwd") is .Some(dir) { dir.to_owned() } else { bp.paths.user_home() }
+            let r = cmd.rex.exec.exec_on_session(session, rest, cwd, 10)?
+            bp.println(bp.json.dumps_line_obj([
+                bp.json.of("ok", .Bool(r.ok)),
+                bp.json.of("code", .Int(r.code)),
+                bp.json.of("output", .Str(r.output.clone())),
+            ]))
+        },
+    }
+    0
+}
+
+priv fn said_submit(t: cmd.rex.input.Typing) -> u8 needs { bp.Sys } {
+    match t {
+        .Entered => {
+            bp.println("entered")
+            0
+        },
+        .NotTyped(why) => {
+            bp.println("not typed: $why")
+            1
+        },
+        .NotEntered(why) => {
+            bp.println("not entered: $why")
+            1
+        },
+    }
+}

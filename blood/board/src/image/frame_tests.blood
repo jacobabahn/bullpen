@@ -1,0 +1,241 @@
+/// Tests of frame.blood: the top line and the bottom rows drawn.
+namespace board.image.frame
+
+priv fn block(pm: draw.skia.Pixmap, x0: u32, x1: u32, y0: u32, y1: u32) -> Vec<[u8; 4]> {
+    board.image.testing.block(pm, x0, x1, y0, y1)
+}
+
+priv fn has(px: [[u8; 4]], c: draw.theme.Rgb) -> bool { board.image.testing.has(px, c) }
+
+priv fn inked(px: [[u8; 4]]) -> bool { board.image.testing.inked(px) }
+
+priv fn canvas(size: board.model.TextSize) -> board.image.render.Canvas {
+    board.image.render.Canvas.new(
+        board.image.render.Grid { cols: 40, cell_w: 10, cell_h: 20 }, size, draw.theme.Theme.dark()
+    )
+}
+
+priv fn head_of(counts: [(str, str)]) -> board.ui.list.Head {
+    board.ui.list.Head { name: "bullpen", counts: [c.clone() for c in counts], sep: " · " }
+}
+
+priv fn accept() -> Vec<(str, str)> { [("a", "accept")] }
+
+priv fn keys_on(row: u16) -> board.ui.bottom.Foot { board.ui.bottom.Foot { lines: [(row, .Keys { keys: accept() })] } }
+
+test "the header is its cells high with the name at the left and the counts in their colours at the right" {
+    provide { bp.Sys } {
+        let t = draw.theme.Theme.dark()
+        let fonts = draw.font.Fonts.builtin()
+        let pm = head(head_of([("1 needs you", "needs"), ("2 ready", "ready")]), 2, canvas(.Medium), mut fonts)?
+        assert pm.w == 400 && pm.h == 40
+        assert inked(block(pm, 10, 60, 0, 40))
+        let right = block(pm, 200, 400, 0, 40)
+        assert has(right, t.yellow) && has(right, t.green)
+        // nothing in the last column: it's the list's scroll marks'
+        assert !inked(block(pm, 390, 400, 0, 40))
+    }
+}
+
+test "a header too long for its line cuts the name and keeps the counts" {
+    provide { bp.Sys } {
+        let h = head_of([("3 ready", "ready")])
+        h.name = "a repository whose name is much too long for the line it's on"
+        let fonts = draw.font.Fonts.builtin()
+        let pm = head(h, 2, canvas(.Large), mut fonts)?
+        assert has(block(pm, 250, 400, 0, 40), draw.theme.Theme.dark().green)
+    }
+}
+
+test "the bottom rows put each line on its row in its tone" {
+    provide { bp.Sys } {
+        let t = draw.theme.Theme.dark()
+        let f = board.ui.bottom.Foot { lines: [
+            (1, .Msg { text: "Couldn't accept BP-3: the rebase stopped.", tone: .Red }),
+            (2, .Keys { keys: [("a", "accept"), ("d", "drop")] }),
+        ] }
+        let fonts = draw.font.Fonts.builtin()
+        let pm = foot(f, 3, canvas(.Medium), mut fonts)?
+        assert pm.w == 400 && pm.h == 60
+        // the row above the message has only the rule, half a cell over it
+        let above = block(pm, 0, 400, 0, 20)
+        for p in above { assert p[3] <= t.rule()[3] }
+        assert inked(above)
+        assert has(block(pm, 0, 400, 20, 40), t.red)
+        let keys = block(pm, 0, 400, 40, 60)
+        assert inked(keys) && !has(keys, t.red)
+        // `?` at the right edge
+        assert inked(block(pm, 300, 390, 40, 60))
+    }
+}
+
+test "a key row too long for its width keeps the question mark" {
+    provide { bp.Sys } {
+        let many: Vec<(str, str)> = [("$i", "does something") for i in 0..12]
+        let c = board.image.render.Canvas.new(
+            board.image.render.Grid { cols: 24, cell_w: 10, cell_h: 20 }, .Large, draw.theme.Theme.dark()
+        )
+        let fonts = draw.font.Fonts.builtin()
+        let pm = foot(board.ui.bottom.Foot { lines: [(0, .Keys { keys: many })] }, 1, c, mut fonts)?
+        assert inked(block(pm, 200, 224, 0, 20))
+    }
+}
+
+/// A chip's fill: its colour at its brightest, at 14%.
+priv fn fill(c: draw.theme.Rgb) -> [u8; 4] {
+    let b = draw.theme.bright(c)
+    [b.r, b.g, b.b, 36]
+}
+
+priv fn near(a: u8, b: u8) -> bool { std.num.max(a, b) - std.num.min(a, b) <= 8 }
+
+/// The rows of an image with a pixel of this colour (at its alpha, its colour within what storing it
+/// premultiplied rounds off).
+priv fn rows_with(pm: draw.skia.Pixmap, c: [u8; 4]) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for y in 0..pm.h {
+        for p in block(pm, 0, pm.w, y, y + 1) {
+            if p[3] == c[3] && near(p[0], c[0]) && near(p[1], c[1]) && near(p[2], c[2]) {
+                out.push(y)
+                break
+            }
+        }
+    }
+    out
+}
+
+test "the headers counts are chips with a rule under the line" {
+    provide { bp.Sys } {
+        let t = draw.theme.Theme.dark()
+        let c = canvas(.Medium)
+        let fonts = draw.font.Fonts.builtin()
+        let pm = head(head_of([("1 needs you", "needs"), ("2 ready", "ready")]), 2, c, mut fonts)?
+        // each count on its colour, faintly, a pill a word and a half high
+        let amber = rows_with(pm, fill(t.yellow))
+        let last = amber[amber.len() - 1]
+        let tall = last - amber[0] + 1
+        assert (tall.to_f32() - 1.5 * (c.m.label + 1.0)).abs() <= 2.0
+        assert !rows_with(pm, fill(t.green)).is_empty()
+        // the rule: under the chips, across the line
+        let rule = rows_with(pm, t.rule())
+        assert !rule.is_empty() && rule[0] > last
+        for p in block(pm, c.left().to_u32(), c.right().to_u32(), rule[0], rule[0] + 1) { assert p[3] > 0 }
+        // a header a cell high has no room for it
+        assert rows_with(head(head_of([("2 ready", "ready")]), 1, c, mut fonts)?, t.rule()).is_empty()
+    }
+}
+
+/// Is there a rule: a row of it across the line?
+priv fn ruled(pm: draw.skia.Pixmap, c: board.image.render.Canvas) -> bool {
+    for y in 0..pm.h {
+        let all = true
+        for p in block(pm, c.left().to_u32(), c.right().to_u32(), y, y + 1) {
+            if p[3] != c.theme.rule()[3] { all = false }
+        }
+        if all { return true }
+    }
+    false
+}
+
+test "a three cell header has the status bar in the rules place and only the chip of what needs you" {
+    provide { bp.Sys } {
+        let t = draw.theme.Theme.dark()
+        let c = canvas(.Medium)
+        let h = head_of([("1 needs you", "needs"), ("2 ready", "ready")])
+        h.tallies = [
+            board.ui.list.Tally { n: 1, word: "needs you", status: "needs" },
+            board.ui.list.Tally { n: 2, word: "ready", status: "ready" },
+            board.ui.list.Tally { n: 1, word: "in review", status: "review" },
+        ]
+        let fonts = draw.font.Fonts.builtin()
+        let pm = head(h, 3, c, mut fonts)?
+        assert pm.h == 60
+        // the line: the amber chip, not the green one (the counts under the bar say it)
+        assert !rows_with(pm, fill(t.yellow)).is_empty()
+        assert rows_with(pm, fill(t.green)).is_empty()
+        // the bar, solid in its groups' colours, and no rule (a row of it across the line)
+        assert !ruled(pm, c)
+        let bar = block(pm, 0, 400, 35, 40)
+        assert has(bar, t.yellow) && has(bar, t.green) && has(bar, t.blue)
+        // with no task open, the rule as before
+        h.tallies = []
+        assert ruled(head(h, 3, c, mut fonts)?, c)
+    }
+}
+
+test "the counts are numbers only when their words dont fit" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.builtin()
+        let words: Vec<(str, str)> = [("3 need you", "needs"), ("4 ready", "ready")]
+        assert counts(words.clone(), f, 15.0, 400.0) == words
+        let numbers: Vec<(str, str)> = [("3", "needs"), ("4", "ready")]
+        assert counts(words, f, 15.0, 120.0) == numbers
+    }
+}
+
+test "each key is in a cap" {
+    provide { bp.Sys } {
+        let t = draw.theme.Theme.dark()
+        let fonts = draw.font.Fonts.builtin()
+        let pm = foot(keys_on(0), 1, canvas(.Medium), mut fonts)?
+        // the cap's fill and its edge, a little stronger, round the key
+        assert !rows_with(pm, t.cap()).is_empty()
+        assert !rows_with(pm, t.cap_edge()).is_empty()
+    }
+}
+
+test "at 36 columns the keys and question mark dont overlap and the question mark stays with its word" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let keys: Vec<(str, str)> = [
+            ("a", "accept"), ("g", "tour"), ("d", "drop"), ("⏎", "open"), ("v", "diff"), ("t", "tell"), ("p", "peek"),
+        ]
+        let sizes: Vec<board.model.TextSize> = [.Small, .Medium, .Large]
+        for size in sizes {
+            let c = board.image.render.Canvas.new(
+                board.image.render.Grid { cols: 35, cell_w: 16, cell_h: 34 }, size, draw.theme.Theme.dark()
+            )
+            let room = c.right() - 16.0
+            for n in 0..keys.len() + 1 {
+                let some: Vec<(str, str)> = [keys[i].clone() for i in 0..n]
+                let (shown, help) = fit_keys(fonts, some, c.m.label, room)
+                // the last keys go first
+                for i in 0..shown.len() { assert shown[i] == keys[i] }
+                let used = keys_width(fonts, shown, c.m.label) + keys_width(fonts, help, c.m.label)
+                let gap: f32 = if shown.is_empty() { 0.0 } else { KEY_GAP * c.m.label }
+                assert used + gap <= room
+                // ? keeps its word: the keys go first
+                assert help[0].0 == "?" && help[0].1 == "keys"
+            }
+        }
+    }
+}
+
+test "the rule over the bottom rows stays put when a message comes" {
+    provide { bp.Sys } {
+        let (c, t) = (canvas(.Medium), draw.theme.Theme.dark())
+        let fonts = draw.font.Fonts.builtin()
+        let quiet = foot(keys_on(2), 3, c, mut fonts)?
+        let f = board.ui.bottom.Foot {
+            lines: [(1, .Msg { text: "Accepted BP-1.", tone: .Green }), (2, .Keys { keys: accept() })]
+        }
+        let said = foot(f, 3, c, mut fonts)?
+        let (a, b) = (rows_with(quiet, t.rule()), rows_with(said, t.rule()))
+        // above the message's row, there or not
+        assert !a.is_empty() && a == b
+        assert a[0] < c.grid.cell_h
+    }
+}
+
+test "with no message the keys sit midway between the rule and the foot" {
+    provide { bp.Sys } {
+        let (c, t) = (canvas(.Medium), draw.theme.Theme.dark())
+        let fonts = draw.font.Fonts.builtin()
+        let pm = foot(keys_on(2), 3, c, mut fonts)?
+        let rule = rows_with(pm, t.rule())[0]
+        let on: Vec<u32> = [y for y in rule + 3..pm.h if inked(block(pm, 0, 120, y, y + 1))]
+        let (top, bottom) = (on[0].to_f32(), on[on.len() - 1].to_f32() + 1.0)
+        // the keys' caps as far from the rule as from the image's foot, to a pixel or two
+        assert ((top - rule.to_f32()) - (pm.h.to_f32() - bottom)).abs() <= 3.0
+    }
+}

@@ -1,0 +1,438 @@
+/// The routes (docs/prd/web.md, Routes), each a few lines over the modules that do the
+/// work, all behind the checks in auth.blood. The page's files are page.blood's.
+///
+/// The server's lanes (main.blood) answer what's ready (the page's files, the snapshot) and feed
+/// the event streams; what may block (a transcript read, a `bullpen` run) is a worker's (`Work`).
+namespace web.routes
+
+const JSON: str = "application/json"
+const TEXT: str = "text/plain; charset=utf-8"
+
+const FLEET: u32 = 1
+const CHECK: u32 = 2
+const EVENTS: u32 = 3
+const SCREEN_CSS: u32 = 4
+const CHAT: u32 = 10
+const CHIEF_CHAT: u32 = 11
+const SCREEN: u32 = 12
+const CHIEF_SCREEN: u32 = 13
+const CHIEF_LOG: u32 = 14
+const CHIEF_ASKS: u32 = 15
+const MISSION: u32 = 16
+const PROMPT: u32 = 20
+const CHIEF_PROMPT: u32 = 21
+const DIFF: u32 = 22
+const TOUR: u32 = 23
+const ACT: u32 = 24
+const LATER: u32 = 25
+const LIMIT: u32 = 26
+const ACT_CHIEF: u32 = 27
+const ANSWER_ASK: u32 = 28
+/// The page's files: this and up, in web.page.FILES' order.
+const FILE: u32 = 100
+
+/// The routes a worker answers.
+const WORKED: [(http.Method, str, u32); 16] = [
+    (.Get, "/api/chat/{repo}/{id}", CHAT),
+    (.Get, "/api/chat/chief", CHIEF_CHAT),
+    (.Get, "/api/screen/{repo}/{id}", SCREEN),
+    (.Get, "/api/screen/chief", CHIEF_SCREEN),
+    (.Get, "/api/chief/log", CHIEF_LOG),
+    (.Get, "/api/chief/asks", CHIEF_ASKS),
+    (.Get, "/api/mission", MISSION),
+    (.Get, "/api/prompt/{repo}/{id}", PROMPT),
+    (.Get, "/api/prompt/chief", CHIEF_PROMPT),
+    (.Get, "/api/diff/{repo}/{id}", DIFF),
+    (.Get, "/api/tour/{repo}/{id}", TOUR),
+    (.Post, "/api/act/{repo}/{id}/{action}", ACT), // its own prefix: no read can take it
+    (.Post, "/api/later/{repo}/{item}/{action}", LATER),
+    (.Post, "/api/limit/{scope}/{action}", LIMIT),
+    (.Post, "/api/act/chief/{action}", ACT_CHIEF),
+    (.Post, "/api/act/chief/asks/{ask}/{answer}", ANSWER_ASK),
+]
+
+/// An answer other than the one a route is for.
+priv struct No { answer: http.Response }
+
+/// One of the server's threads: `lane`, of `lanes`. Each numbers its requests from 1, and `own`
+/// makes a number no other has of them.
+pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { web.Web } {
+    /// the page itself, and each file's type
+    let front: str = web.page.front()
+    let kinds: Vec<str> = web.page.kinds()
+    fn routes(mut b: http.RouterBuilder) fails { http.RouteConflict } {
+        b.add(.Get, "/api/fleet", FLEET)?
+        b.add(.Post, "/api/mission/check", CHECK)?
+        b.add(.Get, "/events", EVENTS)?
+        b.add(.Get, "/screen.css", SCREEN_CSS)?
+        for i in 0..web.page.FILES.len() { b.add(.Get, web.page.FILES[i].0, FILE + i.to_u32())? }
+        for (method, path, id) in WORKED {
+            b.add(method, path, id, http.RoutePolicy { encoding: .Encoded, body_plan: http.BodyPlan.Worker {} })?
+        }
+    }
+    /// One with a body is refused before any of it is read, which ends its connection. Any other is
+    /// refused where it's answered (here and in `Work`), so that its connection stays.
+    fn check_head(meta: http.RequestMeta, req: http.Request) -> http.ExchangeHeadVerdict {
+        let head = req.head()
+        if !head.chunked && head.content_length == 0 { return .Proceed }
+        match turned_away(gate, req) {
+            .Some(answer) => .Reply(answer),
+            .None => .Proceed,
+        }
+    }
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
+        if meta.route_id == EVENTS { return stream(own(meta.request_id, lane, lanes), req) }
+        if meta.route_id == FILE { return .Reply(typed(kinds[0], .Text(front.clone()))) }
+        if meta.route_id > FILE && meta.route_id != http.NO_ROUTE {
+            let i = (meta.route_id - FILE).to_u64()
+            return .Reply(typed(kinds[i], .Bytes(web.page.body(i).into_vec())))
+        }
+        .Reply(ready(meta, req))
+    }
+    fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
+        let kind = head.headers.get("content-type") ?? ""
+        for (name, value) in web.auth.headers(kind) { let _ = try head.headers.set(name, value) }
+    }
+    fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
+        if web.events.pull(flight.raw(), mut out) { .More } else { .Wait }
+    }
+    fn on_close(meta: http.RequestMeta, reason: http.StreamCloseReason) {
+        if meta.route_id == EVENTS { web.events.close(own(meta.request_id, lane, lanes)) }
+    }
+}
+
+priv fn own(request: u64, lane: u64, lanes: u64) -> u64 { request * lanes + lane }
+
+/// The bare 403 of a request the gate refuses, with its line in the log; None for one it lets in.
+priv fn turned_away(gate: web.auth.Gate, req: http.Request) -> Option<http.Response> needs { web.Web } {
+    let method = http.method_name(req.method())
+    let why = gate.refusal(method, head_of(req)) ?? { return .None }
+    gate.log(method, bp.rs.lossy(req.path()), head_of(req), why)
+    .Some(http.Response.empty(403))
+}
+
+/// A request's header lines, as they came.
+priv fn head_of(req: http.Request) -> [u8] from { req } {
+    let h = req.head().headers
+    req.rx.view_range(h.off.to_u64(), h.off.to_u64() + h.len.to_u64())
+}
+
+/// What the server's threads answer themselves, but for the page's files.
+priv fn ready(meta: http.RequestMeta, req: http.Request) -> http.Response needs { web.Web } {
+    match meta.route_id {
+        FLEET => typed(JSON, .Text(web.fleet.Latest.json())),
+        SCREEN_CSS => typed(web.page.CSS, .Text(web.page.screen_css())),
+        CHECK => {
+            web.mission.check_now()
+            json([bp.json.of("ok", .Str("doctor is running: the Health panel has what it finds"))])
+        },
+        // nothing here: a bare 404, or 405 with what may be asked
+        _ if meta.match_status == 405 => http.Response.empty(405).with_header("allow", allowed(req.allow)),
+        _ => http.Response.empty(404),
+    }
+}
+
+/// What a path allows, as "GET,HEAD".
+priv fn allowed(allow: str) -> str {
+    let out: str = ""
+    for m in allow.split(",") {
+        let m = bp.rs.trim(m)
+        if m == "OPTIONS" { continue }
+        if !out.is_empty() { out.push(",") }
+        out.push(m)
+    }
+    out
+}
+
+/// The event stream, with the chat `watch` names (`{repo}/{id}[/{who}]`, or `chief`), from the
+/// offset `cursor` a page of it (of the transcript `transcript`, found as `source` says)
+/// was read to, and with `screen=1` its pane's screen. A stream the browser opens again by itself sends the
+/// `Last-Event-ID` it got to, which has all of that as it is now; one the page opens
+/// has the last event's id, on whatever stream, as `last`: the chat's part of that may
+/// be another chat's, so `cursor` says it.
+priv fn stream(id: u64, req: http.Request) -> http.Outcome needs { web.Web } {
+    let q = asked(req)
+    let again: Option<web.resume.At> = match req.header("last-event-id") {
+        .Some(id) => .Some(web.resume.At.parse(id)),
+        .None => .None,
+    }
+    let at = web.resume.At {}
+    let chat: Option<web.transcripts.Position> = .None
+    if again is .Some(a) {
+        chat = a.chat.clone()
+        at = a.clone()
+    } else if value(q, "last") is .Some(id) {
+        at = web.resume.At.parse(id)
+    }
+    if chat is .None && number(value(q, "cursor") ?? "") is .Some(cursor) {
+        chat = .Some(web.transcripts.Position {
+            cursor,
+            transcript: value(q, "transcript") ?? "",
+            source: if value(q, "source") is .Some(w) { bp.chat.Source.named(w) } else { .None },
+        })
+    }
+    at.chat = chat
+    let watched = value(q, "watch")
+    let panels: Option<Vec<web.mission.Panel>> = .None
+    if value(q, "panels") is .Some(p) {
+        match (try web.mission.panels(p)) {
+            .Ok(p) => { panels = .Some(p) },
+            .Err(e) => return .Reply(refused(400, std.text.show(e))),
+        }
+    } else if watched is .Some(w) && w == "mission" {
+        panels = .Some(web.mission.ALL.to_vec())
+    }
+    let watch: Option<web.events.Watch> = .None
+    if watched is .Some(w) && web.chat.Target.watched(w) is .Some(target) {
+        watch = .Some(web.events.Watch { target, screen: (value(q, "screen") ?? "") == "1" })
+    }
+    let head = http.ResponseHead.ok()
+    let _ = try head.headers.set("content-type", "text/event-stream")
+    if !(req.method() is .Head) { web.events.open(id, watch, panels, at) }
+    .Pull { head, flight: http.FlightId.new(id) }
+}
+
+pub layer Work(gate: web.auth.Gate): http.WorkerHandler needs { web.Web } {
+    fn handle(meta: http.RequestMeta, mut req: http.Request, body: http.CompletedBody) -> http.Outcome {
+        if turned_away(gate, req) is .Some(answer) { return .Reply(answer) }
+        .Reply(try { worked(meta.route_id, req)? } catch { No { answer } => answer })
+    }
+}
+
+/// What a worker answers.
+priv fn worked(route: u32, req: http.Request) -> http.Response needs { web.Web } fails { No } {
+    match route {
+        CHAT => chat(target(req)?, value(asked(req), "before"))?,
+        CHIEF_CHAT => chat(web.chat.Target.chief(), value(asked(req), "before"))?,
+        SCREEN => screen(target(req)?)?,
+        CHIEF_SCREEN => screen(web.chat.Target.chief())?,
+        CHIEF_LOG => chief_log(value(asked(req), "before"))?,
+        CHIEF_ASKS => {
+            let v = web.chief.waiting(web.fleet.parsed())
+                ?? { fail No { answer: refused(500, "the chief's asks couldn't be read") } }
+            as_json(v)
+        },
+        MISSION => mission(value(asked(req), "panels"))?,
+        PROMPT => {
+            let (repo, id) = two(req, "repo", "id")?
+            as_json(read(try web.act_routes.read_prompt(repo, id))?)
+        },
+        CHIEF_PROMPT => as_json(read(try web.act_routes.read_prompt("", "chief"))?),
+        DIFF => {
+            let (repo, id) = two(req, "repo", "id")?
+            as_json(read(try web.act_routes.read_diff(repo, id))?)
+        },
+        TOUR => {
+            let (repo, id) = two(req, "repo", "id")?
+            as_json(read(try web.act_routes.read_tour(repo, id, value(asked(req), "step")))?)
+        },
+        ACT => {
+            let (repo, id) = two(req, "repo", "id")?
+            let action = part(req, 2, "action")?
+            let body = sent(req)?
+            did(try web.act_routes.act(repo, id, action, body))
+        },
+        LATER => {
+            let (repo, item) = two(req, "repo", "item")?
+            did(try web.act_routes.later(repo, item, part(req, 2, "action")?))
+        },
+        LIMIT => {
+            let (scope, action) = two(req, "scope", "action")?
+            did(try web.act_routes.limit(scope, action))
+        },
+        ACT_CHIEF => {
+            let action = part(req, 0, "action")?
+            let body = sent(req)?
+            did(try web.act_routes.act("", "chief", action, body))
+        },
+        ANSWER_ASK => {
+            let (ask, answer) = two(req, "ask", "answer")?
+            let _ = sent(req)?
+            did(try web.act_routes.answer_ask(ask, answer))
+        },
+        _ => http.Response.empty(404),
+    }
+}
+
+/// A page of a chat: the last items, or those before `before`.
+priv fn chat(t: web.chat.Target, before: Option<str>) -> http.Response needs { web.Web } fails { No } {
+    let place = try { web.chat.locate(web.fleet.parsed(), t)? } catch { m => fail No { answer: missing(m) } }
+    let answer: Option<Vec<bp.json.Field>> = match (try place.find()) {
+        .Ok((path, source)) => match web.transcripts.page(path, source, place.cwd, true, before) {
+            .Some(page) => .Some(web.chat.answer(place, .As(source), .Some(page))),
+            .None => .None,
+        },
+        .Err(why) => if before is .None { .Some(web.chat.answer(place, .Not(why), .None)) } else { .None },
+    }
+    match answer {
+        .Some(a) => json(a),
+        .None => refused(404, "no item ${before ?? ""} in this chat"),
+    }
+}
+
+/// The end of a pane's screen, read now: `{lines, at, prompt, error}`.
+priv fn screen(t: web.chat.Target) -> http.Response needs { web.Web } fails { No } {
+    as_json(try { web.screens.read(t)? } catch { m => fail No { answer: missing(m) } })
+}
+
+priv fn chief_log(before: Option<str>) -> http.Response needs { web.Web } fails { No } {
+    let at: Option<u64> = .None
+    if before is .Some(b) {
+        at = number(b)
+        if at is .None { fail No { answer: refused(400, "before is where an entry starts: a number") } }
+    }
+    let folder = web.chief.folder(web.fleet.parsed())
+        ?? { return json([bp.json.of("entries", .List([])), bp.json.of("more", .Bool(false))]) }
+    as_json(web.chief.log_page(folder, at))
+}
+
+priv fn mission(panels: Option<str>) -> http.Response needs { web.Web } fails { No } {
+    let wanted: Vec<web.mission.Panel> = match panels {
+        .None => web.mission.ALL.to_vec(),
+        .Some(p) => try { web.mission.panels(p)? } catch { e => fail No { answer: refused(400, std.text.show(e)) } },
+    }
+    match web.mission.answer(wanted) {
+        .Some(j) => typed(JSON, .Text(j)),
+        .None => refused(503, "the panels took too long: try again"),
+    }
+}
+
+// ---- what a request says ----
+
+/// The target `{repo}/{id}?who=` names; a 400 when `who` is something else.
+priv fn target(req: http.Request) -> web.chat.Target needs { web.Web } fails { No } {
+    let (repo, id) = two(req, "repo", "id")?
+    try { web.chat.Target.new(repo, id, value(asked(req), "who"))? } catch {
+        e => fail No { answer: refused(400, std.text.show(e)) },
+    }
+}
+
+/// The first two parts of the path that a route names.
+priv fn two(req: http.Request, a: str, b: str) -> (str, str) fails { No } { (part(req, 0, a)?, part(req, 1, b)?) }
+
+/// The part of the path at i, decoded; a 400 when it isn't text.
+priv fn part(req: http.Request, i: u64, name: str) -> str fails { No } {
+    text_of(req.param(i) ?? "") ?? {
+        fail No { answer: said(400, "Invalid URL: Invalid UTF-8 in `$name`") }
+    }
+}
+
+/// A part of a path, decoded; None when its bytes aren't text.
+priv fn text_of(raw: str) -> Option<str> {
+    let bytes: Option<Vec<u8>> = try std.enc.percent_decode_bytes(raw)
+    (try std.bytes.to_str(bytes ?? { return .None })).ok()
+}
+
+/// The query's keys and values, decoded (`+` is a space; bytes that aren't text are replaced).
+priv fn asked(req: http.Request) -> Vec<(str, str)> { pairs(bp.rs.lossy(req.query())) }
+
+priv fn pairs(query: str) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for p in query.split("&") {
+        if p.is_empty() { continue }
+        let at = p.find("=") ?? p.len()
+        out.push((decoded(p[..at]), if at < p.len() { decoded(p[at + 1..]) } else { "" }))
+    }
+    out
+}
+
+priv fn decoded(text: str) -> str {
+    let out: str = ""
+    std.enc.push_percent_decode_form_lossy(mut out, text)
+    out
+}
+
+priv fn number(text: str) -> Option<u64> {
+    let n: Option<u64> = try std.num.parse_u64(text)
+    n
+}
+
+/// A key's value; of more than one, the last.
+priv fn value(q: [(str, str)], key: str) -> Option<str> {
+    let i = q.len()
+    while i > 0 {
+        i -= 1
+        if q[i].0 == key { return .Some(q[i].1.clone()) }
+    }
+    .None
+}
+
+/// The JSON a request that changes something has as its body (what isn't an object, as an empty
+/// one); a 400 when it isn't JSON.
+priv fn sent(req: http.Request) -> Vec<bp.json.Field> fails { No } {
+    match (try bp.json.parse(req.body_bytes())) {
+        .Ok(.Dict(o)) => o.clone(),
+        .Ok(_) => [],
+        .Err(e) => fail No { answer: said(400, "Failed to parse the request body as JSON: ${std.text.show(e)}") },
+    }
+}
+
+// ---- answers ----
+
+priv fn typed(kind: str, move body: http.Body) -> http.Response {
+    http.Response { status: 200, content_type: kind.clone(), headers: "", body }
+}
+
+priv fn said(status: u16, text: str) -> http.Response {
+    http.Response { status, content_type: TEXT, headers: "", body: .Text(text.clone()) }
+}
+
+priv fn as_json(v: bp.json.Value) -> http.Response { typed(JSON, .Text(bp.json.compact(v))) }
+
+priv fn json(o: [bp.json.Field]) -> http.Response { typed(JSON, .Text(bp.json.compact_obj(o))) }
+
+/// `{error}`, for a request that can't be answered.
+priv fn refused(status: u16, error: str) -> http.Response {
+    let r = json([bp.json.of("error", bp.json.text(error))])
+    r.status = status
+    r
+}
+
+priv fn missing(m: web.chat.Missing) -> http.Response {
+    match m {
+        .Unknown { why } => refused(404, why),
+        .Wrong { why } => refused(400, why),
+    }
+}
+
+/// What an action is answered, whether it ran or not.
+priv fn did(a: Result<web.sends.Answer, web.sends.Refused>) -> http.Response {
+    match a {
+        .Ok(a) => answer(a),
+        .Err(web.sends.Refused { answer: a }) => answer(a),
+    }
+}
+
+priv fn answer(a: web.sends.Answer) -> http.Response {
+    let r = json(a.body)
+    r.status = a.status.to_u16()
+    r
+}
+
+priv fn read(v: Result<bp.json.Value, web.sends.Refused>) -> bp.json.Value fails { No } {
+    match v {
+        .Ok(v) => v.clone(),
+        .Err(web.sends.Refused { answer: a }) => fail No { answer: answer(a) },
+    }
+}
+
+test "a query's pairs, as a form has them" {
+    let q = pairs("a=1&b=x+y%2Fz&a=2&c&&d=%ff&e=%zz")
+    assert value(q, "a") == .Some("2")
+    assert value(q, "b") == .Some("x y/z")
+    assert value(q, "c") == .Some("")
+    assert value(q, "d") == .Some("\u{fffd}")
+    assert value(q, "e") == .Some("%zz")
+    assert value(q, "f") is .None
+}
+
+test "a part of a path is decoded" {
+    assert text_of("a%2Fb%20c+d") == .Some("a/b c+d")
+    assert text_of("%ff") is .None
+}
+
+test "what a path allows" {
+    assert allowed("GET, HEAD, OPTIONS") == "GET,HEAD"
+    assert allowed("POST") == "POST"
+}

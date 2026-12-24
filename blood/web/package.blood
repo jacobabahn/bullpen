@@ -1,0 +1,18 @@
+/// `bullpen web`'s server, the program `bullpen-web`. `pages.c` holds the page's files.
+Package {
+    name: "web"
+    src: "src"
+    entry: "web.main"
+    ffi: Ffi {
+        symbols: ["bullpen_page_len", "bullpen_page_copy"]
+        common: Link {
+            c_sources: ["pages.c"]
+            c_flags: ["-std=c23"]
+        }
+    }
+    deps: [
+        Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "http", source: .Blood, caps: [.Clock, .Fs, .Net, .Process, .Random, .Scheduler] }
+        Dep { name: "watch", source: .Blood, caps: [.Clock, .Env, .Fs], allow_ffi: true }
+    ]
+}

@@ -1,0 +1,74 @@
+namespace cmd.verify_skill
+
+priv fn checkout(base: str, name: str) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = "$base/verify-$name"
+    let _ = try std.sys.Fs.remove_tree(dir)
+    std.sys.Fs.make_dir_all(dir)?
+    dir
+}
+
+priv fn skill(dir: str, path: str, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let file = std.path.join(dir, path)
+    if std.path.parent_view(file) is .Some(parent) {
+        std.sys.Fs.make_dir_all(parent)?
+    }
+    std.sys.write_text(file, text)?
+}
+
+test "a checkout without a verify skill gets no text" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = checkout(env.dir, "none")?
+        assert brief_line(dir, "- ") == ""
+        skill(dir, ".claude/skills/tidy/SKILL.md", "---\nname: verify-tidy\n---\n")?
+        skill(dir, ".claude/skills/verify-empty/README.md", "no SKILL.md here")?
+        skill(dir, ".agents/skills/verifyx/SKILL.md", "not a verify- folder")?
+        assert find(dir).is_empty()
+        assert brief_line(dir, "- ") == ""
+    }
+}
+
+test "a verify skill is named by its front matter on one line" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = checkout(env.dir, "one")?
+        skill(
+            dir,
+            ".claude/skills/verify-app/SKILL.md",
+            "---\ndescription: drive it\nname: \"check-the-app\"\n---\n\n# name: not this\n",
+        )?
+        let said = brief_line(dir, "- ")
+        assert said.starts_with("\n- ")
+        assert std.text.count(said, "\n") == 1
+        assert said.contains("`check-the-app` (`.claude/skills/verify-app/SKILL.md`)")
+    }
+}
+
+test "without a name in front matter the folder names it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = checkout(env.dir, "folder")?
+        skill(dir, ".agents/skills/verify-site/SKILL.md", "# Verify the site\n\nname: not front matter\n")?
+        assert find(dir) == [("verify-site", ".agents/skills/verify-site/SKILL.md")]
+    }
+}
+
+test "every verify skill goes in the one line" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = checkout(env.dir, "two")?
+        skill(dir, ".agents/skills/verify-b/SKILL.md", "---\nname: b\n---\n")?
+        skill(dir, ".claude/skills/verify-a/SKILL.md", "---\nname: a\n---\n")?
+        let names: Vec<str> = []
+        for f in find(dir) { names.push(f.0.clone()) }
+        assert names == ["a", "b"]
+        let said = brief_line(dir, "   ")
+        assert std.text.count(said, "\n") == 1
+        assert said.contains("`.claude/skills/verify-a/SKILL.md`")
+            && said.contains("`.agents/skills/verify-b/SKILL.md`")
+    }
+}

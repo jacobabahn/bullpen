@@ -1,0 +1,85 @@
+namespace cmd.issues.judge
+
+priv fn score(w: str) -> Score {
+    match parse_score(w) {
+        .Ok(s) => s,
+        .Err(_) => {
+            assert false
+            Score { clarity: "", size: "", risk: "", worth: "" }
+        },
+    }
+}
+
+test "a score is a word from each list" {
+    let got = score(" Clear, small ,LOW, Unsure")
+    assert got.clarity == "clear"
+    assert got.size == "small"
+    assert got.risk == "low"
+    assert got.worth == "unsure"
+    let lists = "--score is four words, clarity,size,risk,worth: clarity clear or vague; "
+    lists.push("size small, medium or large; risk low or high; worth (is it worth doing) ")
+    lists.push("yes, unsure or no (`--score clear,small,low,yes`)")
+    let bads: Vec<str> = [
+        "", "clear,small", "clear,small,low", "clear,small,low,maybe", "clear,small,low,yes,x",
+        "clear,tiny,low,yes", "low,small,clear,yes", "yes,clear,small,low", "clear,small,medium,yes",
+    ]
+    for bad in bads {
+        match parse_score(bad) {
+            .Err(e) => assert e == lists,
+            .Ok(_) => assert false,
+        }
+    }
+}
+
+test "the threshold" {
+    let yes = cmd.issues.trust.Trust { yes: true, why: "me" }
+    let no = cmd.issues.trust.Trust { yes: false, why: "ann isn't trusted" }
+    let small = score("clear,small,low,yes")
+    let medium = score("clear,medium,low,yes")
+    assert why_it_asks(small, "small", yes) is .None
+    assert why_it_asks(medium, "medium", yes) is .None
+    assert why_it_asks(small, "medium", yes) is .None
+    if why_it_asks(medium, "small", yes) is .Some(w) {
+        assert w.starts_with("issues_start is small")
+    } else {
+        assert false
+    }
+    if why_it_asks(small, "off", yes) is .Some(w) {
+        assert w.starts_with("issues_start is off")
+    } else {
+        assert false
+    }
+    let bads: Vec<str> = ["vague,small,low,yes", "clear,small,high,yes", "clear,large,low,yes"]
+    for w in bads {
+        assert why_it_asks(score(w), "medium", yes).is_some()
+    }
+    assert why_it_asks(small, "small", no) == .Some("ann isn't trusted")
+}
+
+test "only one worth doing starts by itself" {
+    let yes = cmd.issues.trust.Trust { yes: true, why: "me" }
+    let starts: Vec<str> = ["off", "small", "medium"]
+    let words: Vec<str> = ["unsure", "no"]
+    for start in starts {
+        for w in words {
+            let sc = score("clear,small,low,$w")
+            assert !within(sc, start)
+            assert why_it_asks(sc, start, yes).is_some()
+        }
+    }
+    let unsure = score("clear,small,low,unsure")
+    let no = score("clear,small,low,no")
+    assert why_it_asks(unsure, "small", yes) == .Some("the coordinator isn't sure it's worth doing")
+    assert why_it_asks(no, "medium", yes) == .Some("the coordinator doesn't think it's worth doing")
+    assert no.said() == "clear, small, low, worth doing: no"
+}
+
+priv fn judged(sc: str) -> Vec<bp.json.Field> {
+    [bp.json.of("score", bp.json.text(sc))]
+}
+
+test "a judgement from before the fourth word counts as unsure" {
+    assert score_of(judged("clear, small, low")) == "clear, small, low, worth doing: unsure"
+    assert score_of(judged("clear, small, low, worth doing: no")) == "clear, small, low, worth doing: no"
+    assert score_of(judged("")) == ""
+}

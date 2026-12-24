@@ -1,0 +1,126 @@
+/// An agent's transcript as turns, read on from an offset: its lines fed one by one to
+/// core's chat (`Chat`), so the offset each turn ends at is known (a file's to the byte, an
+/// OpenCode session's at the message after its `idle`: core's `read_lines`). A
+/// turn's items keep their first place as they change (a tool line gaining calls, a
+/// call finishing), and an item that changes after its turn ended changes it there. A
+/// divider or a queued message after a turn's end starts no turn, and belongs to none.
+/// `newest_within` picks the newest turns whose items fit a budget, at least the last.
+namespace cmd.acp.turns
+
+@derive(Eq)
+pub struct Turn {
+    pub items: Vec<bp.chat.items.Item>
+    pub end: Option<u64>
+}
+
+/// The message that opened the turn, if one did.
+pub fn Turn.opener(t: Turn) -> Option<view bp.chat.items.Item> from { t } {
+    if !t.items.is_empty() && is_message(t.items[0].kind) { .Some(t.items[0]) } else { .None }
+}
+
+pub fn is_message(k: bp.chat.items.Kind) -> bool {
+    match k {
+        .Brief { .. } | .You { .. } | .Coordinator { .. } | .Chief { .. } | .News { .. } => true,
+        _ => false,
+    }
+}
+
+pub struct Reader {
+    pub path: str
+    pub from: u64
+    pub offset: u64
+    pub turns: Vec<Turn>
+    priv chat: bp.chat.items.Chat
+    /// each item's turn, by its ID
+    priv placed: Map<str, u64>
+}
+
+pub fn Reader.new(path: str, from: u64) -> Reader {
+    Reader {
+        path: path.clone(), from, offset: from, turns: [], chat: bp.chat.items.Chat.new(), placed: Map.new(),
+    }
+}
+
+/// Read what was written since; whether there was any.
+pub fn Reader.read(mut r: Reader) -> bool needs { bp.Sys } fails { std.sys.IoError } {
+    let (lines, end) = bp.chat.read_lines(r.path, r.offset)?
+    if end < r.offset {
+        r = Reader.new(r.path, 0)
+        return r.read()?
+    }
+    for l in lines {
+        let ended = r.chat.turns_ended()
+        r.chat.line(l.0)
+        for item in r.chat.take_changed() { r.place(item.clone()) }
+        if r.chat.turns_ended() > ended { r.close(l.1) }
+    }
+    r.offset = end
+    !lines.is_empty()
+}
+
+/// The turns that have ended.
+pub fn Reader.done(r: Reader) -> [Turn] from { r } {
+    r.turns[..if r.is_open() { r.turns.len() - 1 } else { r.turns.len() }]
+}
+
+/// The turn still going on, if one is: the last of `turns`.
+pub fn Reader.open(r: Reader) -> Option<view Turn> from { r } {
+    if r.is_open() { .Some(r.turns[r.turns.len() - 1]) } else { .None }
+}
+
+pub fn Reader.ended_at(r: Reader) -> u64 {
+    last_end(r.turns) ?? r.from
+}
+
+pub fn newest_within(turns: [Turn], items: u64) -> u64 {
+    let total = 0u64
+    let first = turns.len()
+    while first > 0 {
+        total += turns[first - 1].items.len()
+        if total > items && first < turns.len() { break }
+        first -= 1
+    }
+    first
+}
+
+/// Where the last of turns that ended did.
+pub fn last_end(turns: [Turn]) -> Option<u64> {
+    let i = turns.len()
+    while i > 0 {
+        i -= 1
+        if turns[i].end is .Some(at) { return .Some(at) }
+    }
+    .None
+}
+
+priv fn Reader.is_open(r: Reader) -> bool { !r.turns.is_empty() && r.turns[r.turns.len() - 1].end is .None }
+
+priv fn Reader.place(mut r: Reader, move item: bp.chat.items.Item) {
+    if (try r.placed.get(item.id)) is .Ok(t) {
+        for i in 0..r.turns[t].items.len() {
+            if r.turns[t].items[i].id == item.id {
+                r.turns[t].items[i] = item
+                return
+            }
+        }
+        return
+    }
+    if !r.is_open() {
+        if !opens(item.kind) { return }
+        r.turns.push(Turn { items: [], end: .None })
+    }
+    let t = r.turns.len() - 1
+    if !item.id.is_empty() { let _ = r.placed.insert(item.id.clone(), t) }
+    r.turns[t].items.push(item)
+}
+
+priv fn Reader.close(mut r: Reader, at: u64) {
+    if r.is_open() { r.turns[r.turns.len() - 1].end = .Some(at) }
+}
+
+priv fn opens(k: bp.chat.items.Kind) -> bool {
+    match k {
+        .Worked { .. } | .Compacted | .Error { .. } | .Queued { .. } | .Interrupted => false,
+        _ => true,
+    }
+}

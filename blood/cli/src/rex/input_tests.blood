@@ -1,0 +1,24 @@
+namespace cmd.rex.input
+
+priv fn done(err: str) -> bp.proc.Done { bp.proc.Done { code: 2, stdout: "", stderr: err.clone() } }
+
+test "a message goes without the line breaks it ends with" {
+    assert without_end_breaks("fix it\r\n") == "fix it"
+    assert without_end_breaks("fix it\n\n") == "fix it"
+    assert without_end_breaks("two\nlines\r") == "two\nlines"
+    assert without_end_breaks("as it is") == "as it is"
+}
+
+test "a message of lines or a long one is a paste, a short line isn't" {
+    assert pastes("one\ntwo")
+    assert pastes(std.text.repeat("x", LONG))
+    assert !pastes("bullpen · BP-1 is ready")
+}
+
+test "why typing failed never quotes the message" {
+    let msg = "- first point\n- second point"
+    let why = why_not(done("Error: unknown shorthand flag: ' ' in - first point\nUsage: ..."), msg)
+    assert !why.contains("first point")
+    assert why_not(done("block blk9 not found"), msg) == "block blk9 not found"
+    assert why_not(done(""), msg) == "typing into its pane failed"
+}

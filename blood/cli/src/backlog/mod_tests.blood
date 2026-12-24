@@ -1,0 +1,239 @@
+namespace cmd.backlog
+
+priv fn task(pairs: [(str, bp.json.Value)]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for p in pairs { out.push(bp.json.of(p.0, p.1.clone())) }
+    out
+}
+
+priv fn err_of(r: Result<str, bp.Fail>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(e) => "$e",
+    }
+}
+
+test "show says where a task came from" {
+    assert from_line(task([("id", bp.json.text("BP-1"))])) is .None
+    let t = task([
+        ("from", bp.json.text("L7")),
+        ("origin", bp.json.text("backlog")),
+        ("started_by", bp.json.text("c3")),
+    ])
+    assert from_line(t) == .Some("     from: the backlog (L7), started by c3")
+    let t = task([
+        ("from", bp.json.text("L7")),
+        ("origin", bp.json.text("backlog")),
+        ("started_by", bp.json.text("person")),
+    ])
+    assert from_line(t) == .Some("     from: the backlog (L7), started by you")
+    let t = task([
+        ("from", bp.json.text("L9")),
+        ("origin", bp.json.text("check")),
+        ("started_by", bp.json.text("itself")),
+    ])
+    assert from_line(t) == .Some("     from: L9 (check), started by itself")
+    let t = task([("from", bp.json.text("L9")), ("origin", bp.json.text("found"))])
+    assert from_line(t) == .Some("     from: L9 (found)")
+    let t = task([("from", bp.json.text("L9")), ("origin", bp.json.text("")), ("started_by", bp.json.text("c2"))])
+    assert from_line(t) == .Some("     from: the backlog (L9), started by c2")
+    assert from_line(task([("from", bp.json.text("")), ("origin", bp.json.text("backlog"))])) is .None
+}
+
+test "keep puts a kept, asked, dropped or done item on the list" {
+    let kept = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+    ])
+    assert keep(mut kept)? == "L7 is on the list already"
+    assert bp.json.s(kept, "state") == "kept"
+    for state in ["asks", "dropped", "done"] {
+        let item = task([
+            ("id", bp.json.text("L7")),
+            ("title", bp.json.text("Idea")),
+            ("state", bp.json.text(state)),
+        ])
+        assert keep(mut item)? == "L7 is on the list: Idea"
+        assert bp.json.s(item, "state") == "kept"
+    }
+}
+
+test "keep says when an issue's item needs a brief" {
+    let item = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Fix")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("issue")),
+        ("issue", .Dict([bp.json.of("number", .Int(12))])),
+    ])
+    assert keep(mut item)? ==
+        "L7 is on the list: Fix. It needs a brief before it can start: `bullpen issue 12 --brief-file FILE`"
+    assert bp.json.s(item, "state") == "kept"
+    let with_brief = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Fix")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("issue")),
+        ("brief", bp.json.text("L7.md")),
+        ("issue", .Dict([bp.json.of("number", .Int(12))])),
+    ])
+    assert keep(mut with_brief)? == "L7 is on the list: Fix"
+    let by_person = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Fix")),
+        ("state", bp.json.text("done")),
+        ("by", bp.json.text("person")),
+        ("issue", .Dict([bp.json.of("number", .Int(12))])),
+    ])
+    assert keep(mut by_person)? == "L7 is on the list: Fix"
+    let no_number = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Fix")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("issue")),
+        ("issue", .Dict([])),
+    ])
+    assert keep(mut no_number)? == "L7 is on the list: Fix"
+    let quoted = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Fix")),
+        ("state", bp.json.text("asks")),
+        ("by", bp.json.text("issue")),
+        ("issue", .Dict([bp.json.of("number", bp.json.text("12"))])),
+    ])
+    assert keep(mut quoted)? ==
+        "L7 is on the list: Fix. It needs a brief before it can start: `bullpen issue \"12\" --brief-file FILE`"
+}
+
+test "keep refuses an item that isn't on the list" {
+    let started = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert err_of(try keep(mut started)) == "L7 is a task already (BP-3): see to it there"
+    assert bp.json.s(started, "state") == "started"
+    let odd = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("")),
+    ])
+    assert err_of(try keep(mut odd)) == "L7 is , not on the list"
+    assert bp.json.s(odd, "state") == ""
+}
+
+test "not open says why an item can't change" {
+    let started = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert not_open(started) == "L7 is a task already (BP-3): see to it there"
+    let missing = task([("id", bp.json.text("L7")), ("state", bp.json.text("started"))])
+    assert not_open(missing) == "L7 is a task already (None): see to it there"
+    let nulled = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("started")),
+        ("task", .Null),
+    ])
+    assert not_open(nulled) == "L7 is a task already (None): see to it there"
+    let dropped = task([("id", bp.json.text("L7")), ("state", bp.json.text("dropped"))])
+    assert not_open(dropped) == "L7 was dropped: `bullpen later L7 --keep` puts it back first"
+    for state in ["kept", "asks", "done", ""] {
+        let item = task([("id", bp.json.text("L7")), ("state", bp.json.text(state))])
+        assert not_open(item) == "L7 is $state, not on the list"
+    }
+}
+
+test "drop takes an item off the list, with why if given" {
+    for state in ["asks", "kept"] {
+        let item = task([
+            ("id", bp.json.text("L7")),
+            ("title", bp.json.text("Idea")),
+            ("state", bp.json.text(state)),
+        ])
+        assert drop(mut item, .None)? == "L7 dropped: Idea"
+        assert bp.json.s(item, "state") == "dropped"
+        assert !bp.json.has(item, "note")
+    }
+    let why = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+    ])
+    assert drop(mut why, .Some("  overlaps BP-3  "))? == "L7 dropped: Idea"
+    assert bp.json.s(why, "note") == "overlaps BP-3"
+    let blank = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+        ("note", bp.json.text("old")),
+    ])
+    assert drop(mut blank, .Some("   "))? == "L7 dropped: Idea"
+    assert bp.json.s(blank, "note") == "old"
+    let empty = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("kept")),
+    ])
+    assert drop(mut empty, .Some(""))? == "L7 dropped: Idea"
+    assert !bp.json.has(empty, "note")
+    let started = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert err_of(try drop(mut started, .None)) == "L7 is a task already (BP-3): see to it there"
+    assert bp.json.s(started, "state") == "started"
+    let dropped = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("dropped")),
+    ])
+    assert err_of(try drop(mut dropped, .None)) ==
+        "L7 was dropped: `bullpen later L7 --keep` puts it back first"
+    let done = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("done")),
+    ])
+    assert err_of(try drop(mut done, .None)) == "L7 is done, not on the list"
+    let odd = task([
+        ("id", bp.json.text("L7")),
+        ("title", bp.json.text("Idea")),
+        ("state", bp.json.text("")),
+    ])
+    assert err_of(try drop(mut odd, .None)) == "L7 is , not on the list"
+}
+
+test "skip passes over an open item and needs why" {
+    for state in ["asks", "kept"] {
+        let item = task([
+            ("id", bp.json.text("L7")),
+            ("title", bp.json.text("Idea")),
+            ("state", bp.json.text(state)),
+        ])
+        assert skip(mut item, "  overlaps BP-3  ")? == "L7 skipped: overlaps BP-3"
+        assert bp.json.s(item, "skipped") == "overlaps BP-3"
+        assert bp.json.s(item, "state") == state
+        assert err_of(try skip(mut item, "   ")) ==
+            "say why it's skipped: `--skip \"overlaps BP-3\"`"
+    }
+    let started = task([
+        ("id", bp.json.text("L7")),
+        ("state", bp.json.text("started")),
+        ("task", bp.json.text("BP-3")),
+    ])
+    assert err_of(try skip(mut started, "done")) == "L7 is a task already (BP-3): see to it there"
+    assert !bp.json.has(started, "skipped")
+    let dropped = task([("id", bp.json.text("L7")), ("state", bp.json.text("dropped"))])
+    assert err_of(try skip(mut dropped, "done")) ==
+        "L7 was dropped: `bullpen later L7 --keep` puts it back first"
+    let done = task([("id", bp.json.text("L7")), ("state", bp.json.text("done"))])
+    assert err_of(try skip(mut done, "done")) == "L7 is done, not on the list"
+    let odd = task([("id", bp.json.text("L7")), ("state", bp.json.text(""))])
+    assert err_of(try skip(mut odd, "done")) == "L7 is , not on the list"
+}

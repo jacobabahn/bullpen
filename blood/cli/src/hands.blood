@@ -1,0 +1,112 @@
+/// A task's hand: one act at a time on a task, whoever acts (the person, a coordinator,
+/// the chief). Each command that changes a task (accept, close, drop, start, resume,
+/// answer, reply, tell, brief, review) takes it first (`take`): a lock on
+/// <repo state>/hands/BP-3.json, held while the command runs, with who holds it and
+/// what it's doing written in it. A second command waits up to WAIT, then is refused
+/// with the holder's words ("BP-3: c1 is starting it; try again once that's done").
+///
+/// The lock is the system's (flock): it goes with the process that held it, so a hand
+/// whose process is gone is taken over. A command run under one that holds the hand (a
+/// process above this one) goes ahead: it's the same act.
+namespace cmd.hands
+
+/// Where the hands this command holds are kept: each file's path, and its lock's number.
+const HELD: str = "hands.held"
+
+/// How long a second command waits for a task's hand.
+pub const WAIT: std.time.Duration = std.time.seconds(2)
+
+pub fn path(repo: bp.repo.Repo, id: str) -> str { std.path.join(std.path.join(repo.dir, "hands"), "$id.json") }
+
+pub fn take(repo: bp.repo.Repo, id: str, doing: str) needs { bp.Sys } fails { bp.Fail } {
+    let p = path(repo, id)
+    if held().any({ h => h.key == p }) { return }
+    if (try { bp.lock.try_lock(p)? } catch { e => fail bp.io(e) }) is .Some(first) {
+        hold(p, move first, repo, doing)?
+        return
+    }
+    if held_above(holder(repo, id)) { return }
+    if (try { bp.lock.take_within(p, WAIT)? } catch { e => fail bp.io(e) }) is .Some(second) {
+        hold(p, move second, repo, doing)?
+        return
+    }
+    fail refusal(repo, id)
+}
+
+/// Why the task isn't this command's to act on now: who holds its hand.
+priv fn refusal(repo: bp.repo.Repo, id: str) -> bp.Fail needs { bp.Sys } {
+    let h = holder(repo, id)
+    let what = bp.json.s(h, "what")
+    let does = if what.is_empty() { "acting on it" } else { what.to_owned() }
+    let who = words(bp.json.s(h, "who"))
+    bp.said("$id: $who is $does; try again once that's done")
+}
+
+priv fn held() -> Vec<bp.json.Field> needs { bp.Sys } {
+    if bp.Mem.get(HELD) is .Some(.Dict(o)) { o.clone() } else { [] }
+}
+
+/// Hold the lock from now on, with who holds it and what it's doing written in it.
+priv fn hold(
+    p: str,
+    move lock: bp.lock.Held,
+    repo: bp.repo.Repo,
+    doing: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let me = std.sys.Process.pid().to_i64()
+    let rec = bp.json.dumps_obj([
+        bp.json.of("who", .Str(who(repo))),
+        bp.json.of("what", bp.json.text(doing)),
+        bp.json.of("pid", .Int(me)),
+        bp.json.of("started", bp.json.opt(cmd.ancestors.started(me))),
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+    ])
+    let put: Result<(), std.sys.IoError> = try lock.put("$rec\n")
+    if put is .Err(e) {
+        bp.lock.release(move lock)
+        fail bp.io(e)
+    }
+    let all = held()
+    bp.json.set(mut all, p, .Int(bp.lock.number(move lock).to_i64()))
+    let _ = bp.Mem.swap(HELD, .Some(.Dict(all)))
+}
+
+pub fn task(repo: bp.repo.Repo, arg: str, doing: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(repo.task(arg)?, "id").clone()
+    take(repo, id, doing)?
+    repo.task(id)?
+}
+
+pub fn release() needs { bp.Sys } {
+    for h in held() {
+        if h.value is .Int(n) {
+            let lock = bp.lock.known(n.to_i32())
+            let _ = try lock.put("")
+            bp.lock.release(move lock)
+        }
+    }
+    let _ = bp.Mem.swap(HELD, .None)
+}
+
+pub fn holder(repo: bp.repo.Repo, id: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let text = std.sys.Fs.read_text(path(repo, id)) ?? { return [] }
+    if (try bp.json.parse(text)) is .Ok(.Dict(o)) { o.clone() } else { [] }
+}
+
+priv fn held_above(h: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let .Some(.Int(pid)) = bp.json.at(h, "pid") else { return false }
+    let at = bp.json.s(h, "started")
+    for (p, from) in cmd.ancestors.above() { if p == pid && from == at { return true } }
+    false
+}
+
+priv fn who(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    if cmd.persons.chief_here() { return "chief" }
+    if cmd.coordinators.calling_coordinator(repo) is .Some(c) { bp.json.s(c, "id").to_owned() } else { "person" }
+}
+
+priv fn words(who: str) -> str {
+    if who == "chief" { return "the chief" }
+    if who.is_empty() || who == "person" { return "the person" }
+    "$who"
+}

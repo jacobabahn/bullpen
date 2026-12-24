@@ -1,6 +1,6 @@
 //! Writing an image as PNG (8-bit RGBA, straight alpha), for the terminal and for
-//! `--render`: each row filtered the way that leaves it smallest (none, against the
-//! pixel to its left, or against the row above), then zlib (miniz_oxide).
+//! `--render`: each row filtered (against the row above, or the pixel to its left), then
+//! zlib (miniz_oxide).
 
 use tiny_skia::Pixmap;
 
@@ -29,7 +29,7 @@ pub fn encode(pm: &Pixmap) -> Vec<u8> {
     ihdr.extend((h as u32).to_be_bytes());
     ihdr.extend([8, 6, 0, 0, 0]); // 8 bits, RGBA, deflate, adaptive filters, no interlace
     chunk(&mut out, b"IHDR", &ihdr);
-    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 6));
+    chunk(&mut out, b"IDAT", &miniz_oxide::deflate::compress_to_vec_zlib(&raw, 3));
     chunk(&mut out, b"IEND", &[]);
     out
 }
@@ -50,27 +50,19 @@ fn unmultiplied() -> &'static [u8] {
     })
 }
 
-/// A row filtered into `into` (the filter's number, then the bytes): by Sub (each byte
-/// less the pixel's to its left) or Up (less the byte above), whichever leaves the
-/// smaller bytes, or not at all.
+/// A row filtered into `into` (the filter's number, then the bytes): by Up when it's the row
+/// above again, which leaves nothing, else by Sub (each byte less the pixel's to its left).
+/// Adding up what each would leave, to take the least, cost more than it saved.
 fn filter(row: &[u8], above: Option<&[u8]>, into: &mut [u8]) {
-    let small = |b: u8| (b as i8).unsigned_abs() as u32;
-    let sub = |i: usize| row[i].wrapping_sub(if i >= 4 { row[i - 4] } else { 0 });
-    let none_cost: u32 = row.iter().map(|&b| small(b)).sum();
-    let sub_cost: u32 = (0..row.len()).map(|i| small(sub(i))).sum();
-    let up_cost = above.map(|a| row.iter().zip(a).map(|(x, y)| small(x.wrapping_sub(*y))).sum::<u32>());
     let (kind, bytes) = into.split_at_mut(1);
-    if up_cost.is_some_and(|u| u < sub_cost.min(none_cost)) {
+    if above == Some(row) {
         kind[0] = 2;
-        let a = above.expect("a row above");
-        bytes.iter_mut().zip(row.iter().zip(a)).for_each(|(o, (x, y))| *o = x.wrapping_sub(*y));
-    } else if sub_cost < none_cost {
-        kind[0] = 1;
-        bytes.iter_mut().enumerate().for_each(|(i, o)| *o = sub(i));
-    } else {
-        kind[0] = 0;
-        bytes.copy_from_slice(row);
+        return;
     }
+    kind[0] = 1;
+    bytes[..4].copy_from_slice(&row[..4]);
+    let left = row[4..].iter().zip(row);
+    bytes[4..].iter_mut().zip(left).for_each(|(o, (x, y))| *o = x.wrapping_sub(*y));
 }
 
 fn chunk(out: &mut Vec<u8>, kind: &[u8; 4], data: &[u8]) {

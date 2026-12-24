@@ -1,0 +1,88 @@
+/// Antigravity's limits in the words agy 1.5.27 has for them (its binary's own strings).
+namespace cmd.limit_agy
+
+priv fn at() -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    bp.timeutil.parse("2026-12-09T09:00:00-08:00") ?? { fail NotFound {} }
+}
+
+priv fn after(text: str) -> Option<i64> needs { bp.Sys } fails { NotFound } {
+    let at_stamp = at()?
+    match reset(text, at_stamp) {
+        .Some(w) => .Some((w.ns - at_stamp.ns) / 1_000_000_000),
+        .None => .None,
+    }
+}
+
+test "its quota and rate limit words say a limit and others dont" {
+    let said_yes: [str; 8] = [
+        "You have exhausted your quota on this model.",
+        "Error: 5-hour usage limit reached",
+        "5-hour third-party usage limit reached",
+        "You have exhausted your capacity on this model. Your quota will reset after 2h31m14s.",
+        "Error 429: Resource has been exhausted (e.g. check quota).",
+        "RESOURCE_EXHAUSTED",
+        "model gemini-4-neon-high is out of quota until 2026-12-09T13:00:00Z",
+        "Our servers are experiencing high traffic right now, please try again in a minute.",
+    ]
+    for said in said_yes { assert says_limit(said) }
+    let said_no: [str; 3] = [
+        "The stream was interrupted. Please continue the task you were working on.",
+        "AI: Out of credits",
+        "rate limit",
+    ]
+    for said in said_no { assert !says_limit(said) }
+}
+
+test "it resets when it says and a rolling limit within five hours" {
+    provide { bp.Testing } {
+        assert after("Your quota will reset after 2h31m14s.")? == .Some(2 * 3600 + 31 * 60 + 14)
+        assert after("please try again in a minute.")? == .Some(60)
+        assert after("Quota resets in 3 hours and 5 minutes")? == .Some(3 * 3600 + 300)
+        assert after("5-hour usage limit reached")? == .Some(5 * 3600)
+        assert after("model x is out of quota until 2026-12-09T18:00:00Z.")? == .Some(3600)
+        assert after("You have exhausted your quota on this model.")? is .None
+        assert after("try again in a while")? is .None
+    }
+}
+
+test "its footer names its model" {
+    let foot =
+        "I'm done.\n────────\n>\n────────\n? for shortcuts          Gemini 4 Neon · high · 1 task(s) · /tasks\n\n"
+    assert footer_model(foot) == .Some("Gemini 4 Neon")
+    let flash = "esc to cancel                              accept-edits · Gemini 3.8 Flash · low\n"
+    assert footer_model(flash) == .Some("Gemini 3.8 Flash")
+    assert footer_model("? for shortcuts\n") is .None
+}
+
+test "only a line that is one of its errors says a limit on its screen" {
+    let errors: [str; 4] = [
+        "Error: You have exhausted your quota on this model.",
+        "You have exhausted your quota on this model.",
+        "5-hour usage limit reached",
+        "Error (429): Resource has been exhausted (e.g. check quota).",
+    ]
+    for error in errors {
+        let looked = on_screen(screen(error))
+        let ok = match looked {
+            .Some(t) => t.starts_with(error),
+            .None => false,
+        }
+        assert ok
+    }
+    let quoted: [str; 7] = [
+        "I made it read errors like You have exhausted your quota on this model.",
+        "Detecting usage limit reached",
+        "out of quota, and Resource has been exhausted.",
+        "Errors are fine here.",
+        "Errors such as usage limit reached now pause the agent.",
+        "Error handling: out of quota is read too.",
+        "Erroring on Resource has been exhausted is right.",
+    ]
+    for text in quoted {
+        assert on_screen(screen(text)) is .None
+    }
+}
+
+priv fn screen(l: str) -> str {
+    "  $l\n\n────────\n>\n────────\n? for shortcuts      Gemini 4 Neon · high\n"
+}

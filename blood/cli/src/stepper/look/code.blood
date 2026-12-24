@@ -1,0 +1,579 @@
+/// A step's code, drawn: its patch read into files, hunks and lines; each file a strip
+/// with its name and +/− counts, each hunk under the lines it covers in the new file
+/// and the function it's in, each line with its number in a gutter, added and removed
+/// lines on a green or red wash with a bar at their edge. It's drawn on the terminal's
+/// grid: a character a cell and a line a row, at the terminal's own size. The code's
+/// colours are a small highlighter's (keywords, strings, comments, numbers and type
+/// names, by the file's extension), in the terminal's colours.
+namespace cmd.stepper.look.code
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Context
+    Added
+    Removed
+}
+
+@derive(Eq)
+pub struct Line {
+    pub kind: Kind
+    /// its number: in the new file, or in the old one for a removed line
+    pub n: u32
+    pub text: str
+}
+
+@derive(Eq)
+pub struct Hunk {
+    /// the lines it covers in the new file
+    pub from: u32
+    pub to: u32
+    /// what git says it's in (the function's line)
+    pub within: str
+    pub lines: Vec<Line>
+}
+
+@derive(Eq)
+pub struct File {
+    pub name: str
+    pub hunks: Vec<Hunk>
+    pub added: u32
+    pub removed: u32
+    /// a binary file, or one with no hunks (a rename, a mode change)
+    pub note: Option<str>
+}
+
+/// A step's patch (git's, as `tour --step` gives it) as files.
+pub fn parse(patch: str) -> Vec<File> {
+    let files: Vec<File> = []
+    let old: u32 = 0
+    let new: u32 = 0
+    for l in bp.rs.lines(patch) {
+        if l.starts_with("diff --git a/") {
+            let rest: view str = l[13..]
+            let at = rest.rfind(" b/") ?? rest.len()
+            let name: str = if at < rest.len() {
+                let tail: view str = rest[at + 3..]
+                tail.to_owned()
+            } else {
+                rest.to_owned()
+            }
+            let hunks: Vec<Hunk> = []
+            files.push(File { name, hunks, added: 0, removed: 0, note: .None })
+            continue
+        }
+        if files.is_empty() { continue }
+        let fi = files.len() - 1
+        if l.starts_with("@@") {
+            let ws = bp.rs.words(l)
+            let o_part: view str = if ws.len() > 1 { ws[1] } else { "" }
+            let n_part: view str = if ws.len() > 2 { ws[2] } else { "" }
+            let o = range(o_part)
+            let n = range(n_part)
+            old = o.0
+            new = n.0
+            let raw: view str = ""
+            let first = l.find("@@") ?? l.len()
+            if first < l.len() {
+                let rest1: view str = l[first + 2..]
+                let second = rest1.find("@@") ?? rest1.len()
+                if second < rest1.len() {
+                    raw = rest1[second + 2..]
+                }
+            }
+            let within: str = bp.rs.trim(raw).to_owned()
+            let to = n.0 + std.num.max(n.1, 1) - 1
+            let lines: Vec<Line> = []
+            files[fi].hunks.push(Hunk { from: n.0, to, within, lines })
+            continue
+        }
+        if files[fi].hunks.is_empty() {
+            if l.starts_with("Binary files") {
+                files[fi].note = .Some("A binary file: no lines to show.")
+            }
+            continue
+        }
+        let hi = files[fi].hunks.len() - 1
+        let tail: view str = if l.len() > 1 && l.is_char_boundary(1) { l[1..] } else { "" }
+        let text: str = ""
+        let ti: u64 = 0
+        while ti < tail.len() {
+            let td = std.text.decode_char(tail, ti)
+            if td.c == '\t' {
+                text.push("    ")
+            } else {
+                let piece: view str = tail[ti..ti + td.len]
+                text.push(piece)
+            }
+            ti += td.len
+        }
+        let b0: u8 = if l.is_empty() { 0 } else { l.byte(0) }
+        let kind: Kind = if b0 == '+' { .Added } else if b0 == '-' { .Removed }
+            else if b0 == '\\' { continue } else { .Context }
+        let n: u32 = if kind is .Removed { old } else { new }
+        files[fi].hunks[hi].lines.push(Line { kind, n, text })
+        if kind is .Removed { old += 1 } else { new += 1 }
+        if kind is .Added {
+            files[fi].added += 1
+        } else if kind is .Removed {
+            files[fi].removed += 1
+        } else {
+            old += 1
+        }
+    }
+    for i in 0..files.len() {
+        if files[i].hunks.is_empty() && files[i].note is .None {
+            files[i].note = .Some("No lines changed (a rename or a mode change).")
+        }
+    }
+    files
+}
+
+/// "-12,5" or "+3": its start and count.
+priv fn range(part: view str) -> (u32, u32) {
+    let from: u64 = 0
+    while from < part.len() && (part.byte(from) == '-' || part.byte(from) == '+') { from += 1 }
+    let p: view str = part[from..]
+    let first = p.find(",") ?? p.len()
+    let start_part: view str = p[..first]
+    let start = number(start_part, 0)
+    let count = if first < p.len() {
+        let rest: view str = p[first + 1..]
+        let second = rest.find(",") ?? rest.len()
+        let count_part: view str = rest[..second]
+        number(count_part, 1)
+    } else {
+        1
+    }
+    (start, count)
+}
+
+priv fn number(s: str, fallback: u32) -> u32 {
+    let v = std.num.parse_u64(s) ?? { return fallback }
+    if v > 4_294_967_295 { return fallback }
+    v.to_u32()
+}
+
+@derive(Copy, Eq)
+pub enum Tok {
+    Plain
+    Keyword
+    Str
+    Comment
+    Number
+    Name
+}
+
+/// A run of a line's text that has one colour.
+@derive(Eq)
+pub struct Token {
+    pub text: str
+    pub tok: Tok
+}
+
+/// The languages the highlighter knows, by how they comment and what their keywords are.
+@derive(Copy, Eq)
+priv enum Lang {
+    Rust
+    Python
+    Lua
+    Shell
+    Toml
+    Json
+    Clike
+    Md
+    Make
+}
+
+priv const RUST: [str; 38] = [
+    "as", "async", "await", "break", "const", "continue", "crate", "dyn", "else", "enum", "extern", "false", "fn",
+    "for", "if", "impl", "in", "let", "loop", "match", "mod", "move", "mut", "pub", "ref", "return", "self", "Self",
+    "static", "struct", "super", "trait", "true", "type", "unsafe", "use", "where", "while",
+]
+priv const PYTHON: [str; 36] = [
+    "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del", "elif", "else", "except",
+    "False", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "None", "nonlocal", "not", "or",
+    "pass", "raise", "return", "True", "try", "while", "with", "yield", "self",
+]
+priv const LUA: [str; 22] = [
+    "and", "break", "do", "else", "elseif", "end", "false", "for", "function", "goto", "if", "in", "local", "nil",
+    "not", "or", "repeat", "return", "then", "true", "until", "while",
+]
+priv const SHELL: [str; 17] = [
+    "case", "do", "done", "elif", "else", "esac", "export", "fi", "for", "function", "if", "in", "local", "return",
+    "then", "until", "while",
+]
+priv const C_LIKE: [str; 31] = [
+    "break", "case", "class", "const", "continue", "default", "else", "enum", "export", "false", "for", "func",
+    "function", "go", "if", "import", "interface", "let", "new", "null", "package", "return", "static", "struct",
+    "switch", "this", "true", "type", "var", "void", "while",
+]
+
+priv fn lang(file: str) -> Option<Lang> {
+    let dot = file.rfind(".") ?? file.len()
+    let ext: view str = if dot < file.len() { file[dot + 1..] } else { "" }
+    let slash = file.rfind("/") ?? file.len()
+    let name: view str = if slash < file.len() { file[slash + 1..] } else { file }
+    match ext {
+        "rs" => .Some(.Rust),
+        "py" => .Some(.Python),
+        "lua" => .Some(.Lua),
+        "sh" | "bash" | "zsh" => .Some(.Shell),
+        "toml" | "yaml" | "yml" => .Some(.Toml),
+        "json" => .Some(.Json),
+        "js" | "ts" | "tsx" | "jsx" | "go" | "c" | "h" | "cpp" | "java" | "swift" | "kt" => .Some(.Clike),
+        "md" => .Some(.Md),
+        _ => if name.starts_with("Makefile") || ext.is_empty() { .Some(.Make) } else { .None },
+    }
+}
+
+priv fn in_list(xs: [str], word: str) -> bool {
+    for x in xs { if x == word { return true } }
+    false
+}
+
+priv fn line_comment(lg: Lang, rest: str) -> bool {
+    match lg {
+        .Rust | .Clike => rest.starts_with("//"),
+        .Python | .Shell | .Toml | .Make => rest.starts_with("#"),
+        .Lua => rest.starts_with("--"),
+        .Json | .Md => false,
+    }
+}
+
+priv fn is_quote(lg: Lang, c: u32) -> bool {
+    match lg {
+        .Rust => c == '"',
+        .Python | .Lua | .Shell | .Toml | .Make => c == '"' || c == '\'',
+        .Json => c == '"',
+        .Clike => c == '"' || c == '\'' || c == '`',
+        .Md => c == '`',
+    }
+}
+
+priv fn keyword(lg: Lang, word: str) -> bool {
+    match lg {
+        .Rust => in_list(RUST, word),
+        .Python => in_list(PYTHON, word),
+        .Lua => in_list(LUA, word),
+        .Shell => in_list(SHELL, word),
+        .Toml => word == "true" || word == "false",
+        .Json => word == "true" || word == "false" || word == "null",
+        .Clike => in_list(C_LIKE, word),
+        .Md => false,
+        .Make => in_list(SHELL, word),
+    }
+}
+
+priv fn is_upper(c: u32) -> bool {
+    if c < 128 { return c >= 'A' && c <= 'Z' }
+    if std.text.Char.check(c) is .Some(ch) {
+        std.text.upper_char(ch) == ch && std.text.lower_char(ch) != ch
+    } else {
+        false
+    }
+}
+
+priv fn is_lower(c: u32) -> bool {
+    if c < 128 { return c >= 'a' && c <= 'z' }
+    if std.text.Char.check(c) is .Some(ch) {
+        std.text.lower_char(ch) == ch && std.text.upper_char(ch) != ch
+    } else {
+        false
+    }
+}
+
+priv fn has_lowercase(word: str) -> bool {
+    for c: u32 in word.chars() {
+        if is_lower(c) { return true }
+    }
+    false
+}
+
+priv fn push_token(mut out: Vec<Token>, s: str, t: Tok) {
+    if out.len() > 0 && out[out.len() - 1].tok == t {
+        out[out.len() - 1].text.push(s)
+    } else {
+        out.push(Token { text: "$s", tok: t })
+    }
+}
+
+pub fn tokens(file: str, text: str) -> Vec<Token> {
+    let .Some(lg) = lang(file) else {
+        let one: Vec<Token> = []
+        one.push(Token { text: "$text", tok: .Plain })
+        return one
+    }
+    if file.ends_with(".md") && text.starts_with("#") {
+        let one: Vec<Token> = []
+        one.push(Token { text: "$text", tok: .Keyword })
+        return one
+    }
+    let out: Vec<Token> = []
+    let at: u64 = 0
+    while at < text.len() {
+        let d = std.text.decode_char(text, at)
+        let c = d.c
+        let rest: view str = text[at..]
+        if line_comment(lg, rest) {
+            push_token(mut out, rest, .Comment)
+            break
+        }
+        if is_quote(lg, c) && !(c == '\'' && file.ends_with(".rs")) {
+            let start = at
+            let j = at + d.len
+            while j < text.len() {
+                let dj = std.text.decode_char(text, j)
+                if dj.c == c { break }
+                if dj.c == '\\' {
+                    let after = j + dj.len
+                    if after < text.len() {
+                        j = after + std.text.decode_char(text, after).len
+                    } else {
+                        j = text.len()
+                    }
+                } else {
+                    j += dj.len
+                }
+            }
+            let end: u64 = if j < text.len() { j + std.text.decode_char(text, j).len } else { text.len() }
+            push_token(mut out, text[start..end], .Str)
+            at = end
+            continue
+        }
+        if std.text.is_alphanumeric(c) || c == '_' {
+            let start = at
+            while at < text.len() {
+                let dx = std.text.decode_char(text, at)
+                if !(std.text.is_alphanumeric(dx.c) || dx.c == '_') { break }
+                at += dx.len
+            }
+            let word: view str = text[start..at]
+            let tok: Tok = if c >= '0' && c <= '9' {
+                .Number
+            } else if keyword(lg, word) {
+                .Keyword
+            } else if is_upper(c) && has_lowercase(word) {
+                .Name
+            } else {
+                .Plain
+            }
+            push_token(mut out, word, tok)
+            continue
+        }
+        push_token(mut out, text[at..at + d.len], .Plain)
+        at += d.len
+    }
+    out
+}
+
+/// Two colours mixed: `a` with `t` of `b`.
+priv fn mix(a: draw.theme.Rgb, b: draw.theme.Rgb, t: f32) -> draw.theme.Rgb {
+    draw.theme.rgb(channel(a.r, b.r, t), channel(a.g, b.g, t), channel(a.b, b.b, t))
+}
+
+priv fn channel(x: u8, y: u8, t: f32) -> u8 {
+    (x.to_f32() + (y.to_f32() - x.to_f32()) * t).round().to_u8()
+}
+
+/// The terminal's colours for code: on a dark pane its colours lifted toward the
+/// foreground, so each reads on the washes; on a light one its colours as they are,
+/// toward the foreground, dark enough to read on white.
+pub fn colour(th: draw.theme.Theme, tok: Tok) -> [u8; 4] {
+    let light = luma(th.bg) > luma(th.fg)
+    match tok {
+        .Plain => th.text(),
+        .Keyword => toward(th, light, th.blue, if light { 0.15 } else { 0.3 }),
+        .Str => toward(th, light, th.green, if light { 0.2 } else { 0.25 }),
+        .Comment => draw.theme.faint(th.fg, 0.7),
+        .Number => toward(th, light, th.amber(), if light { 0.55 } else { 0.2 }),
+        .Name => toward(th, light, th.between(), if light { 0.2 } else { 0.35 }),
+    }
+}
+
+priv fn toward(th: draw.theme.Theme, light: bool, c: draw.theme.Rgb, t: f32) -> [u8; 4] {
+    draw.theme.solid(mix(if light { c } else { draw.theme.lit(c) }, th.fg, t))
+}
+
+pub fn luma(c: draw.theme.Rgb) -> f32 {
+    0.299 * c.r.to_f32() + 0.587 * c.g.to_f32() + 0.114 * c.b.to_f32()
+}
+
+/// A line's wash: green added, red removed, at their brightest and faint.
+pub fn wash(th: draw.theme.Theme, kind: Kind) -> Option<[u8; 4]> {
+    match kind {
+        .Added => .Some(draw.theme.faint(draw.theme.bright(th.green), 0.13)),
+        .Removed => .Some(draw.theme.faint(draw.theme.bright(th.red), 0.11)),
+        .Context => .None,
+    }
+}
+
+/// The rows the files' code takes on the terminal's grid: a file's strip a row, a row
+/// between files, a row for a file's note, a row over each hunk (its lines and the
+/// function it's in) and a row each line.
+pub fn rows(files: [File]) -> u64 {
+    let n: u64 = 0
+    for k in 0..files.len() {
+        if k > 0 { n += 1 }
+        n += 1
+        if files[k].note is .Some(_) { n += 1 }
+        for h in files[k].hunks {
+            n += 1 + h.lines.len()
+        }
+    }
+    n
+}
+
+/// How tall the files' code is, in rows `ch` high.
+pub fn height(files: [File], ch: f32) -> f32 {
+    rows(files).to_f32() * ch
+}
+
+priv fn digits(files: [File]) -> u64 {
+    let most: u64 = 0
+    for f in files {
+        for h in f.hunks {
+            for l in h.lines {
+                let d = "${l.n}".len()
+                if d > most { most = d }
+            }
+        }
+    }
+    std.num.max(most, 2)
+}
+
+/// Draw the files' code from `top` (a row's top), `w` wide from x (a cell's edge): every
+/// character in a cell of the terminal's grid, a line a row, as the terminal's own text.
+/// A line's number is in the gutter, its code after it; a line too long is cut.
+pub fn draw(mut ink: cmd.stepper.look.ink.Ink, files: [File], x: f32, top: f32, w: f32) {
+    let th = ink.th
+    let cw = ink.sz.cw
+    let ch = ink.sz.ch
+    let d = digits(files)
+    let code_x = x + (d + 3).to_f32() * cw
+    let cols = ((x + w - code_x) / cw).floor().max(1.0).to_u64()
+    let y = top
+    for k in 0..files.len() {
+        if k > 0 {
+            y += ch
+        }
+        if ink.shows(y, ch) {
+            strip(mut ink, files[k], x, y, w)
+        }
+        y += ch
+        if files[k].note is .Some(note) {
+            let _ = ink.boxed(note, .Ui, ink.sz.detail, code_x, y, ch, th.dim())
+            y += ch
+        }
+        for hk in 0..files[k].hunks.len() {
+            if ink.shows(y, ch) {
+                let from = files[k].hunks[hk].from
+                let to = files[k].hunks[hk].to
+                let label = "lines ${from}–${to}"
+                let used = ink.cells(label, .Mono, code_x, y, cols, th.dim())
+                let room = cols.saturating_sub(used + 2)
+                if !files[k].hunks[hk].within.is_empty() && room > 3 {
+                    let within = bp.text.fit(files[k].hunks[hk].within, room.to_i64())
+                    let _ = ink.cells(within, .Mono, code_x + (used + 2).to_f32() * cw, y, room, th.dim())
+                }
+                if hk > 0 {
+                    for dot in 0..3 {
+                        let cy = y + ch / 2.0 + (dot.to_f32() - 1.0) * 0.22 * ch
+                        ink.disc(x + (d + 2).to_f32() * cw / 2.0, cy, 1.8 * ink.s, draw.theme.faint(th.fg, 0.45))
+                    }
+                }
+            }
+            y += ch
+            for li in 0..files[k].hunks[hk].lines.len() {
+                if ink.shows(y, ch) {
+                    code_line(mut ink, files[k].name, files[k].hunks[hk].lines[li], x, y, w, d, cols)
+                }
+                y += ch
+            }
+        }
+    }
+}
+
+/// A file's strip, a row: its folder dim, its name, and its counts at the right, on the
+/// grid as the code under it.
+priv fn strip(mut ink: cmd.stepper.look.ink.Ink, file: File, x: f32, y: f32, w: f32) {
+    let th = ink.th
+    let s = ink.s
+    let cw = ink.sz.cw
+    let ch = ink.sz.ch
+    ink.rrect(x, y, w, ch, 8.0 * s, draw.theme.faint(th.fg, 0.075))
+    let cells = (w / cw).floor().to_u64()
+    let slash = file.name.rfind("/") ?? file.name.len()
+    let dir: view str = if slash < file.name.len() { file.name[..slash] } else { "" }
+    let base: view str = if slash < file.name.len() { file.name[slash + 1..] } else { file.name }
+    let plus = "+${file.added}"
+    let minus = "−${file.removed}"
+    let at = cells.saturating_sub(1 + bp.text.width(plus) + 2 + bp.text.width(minus))
+    let room = at.saturating_sub(3)
+    let base = bp.text.fit(base, room.to_i64())
+    let dir_room = room.saturating_sub(bp.text.width(base))
+    let pen: u64 = 1
+    if !dir.is_empty() && dir_room >= 4 {
+        let dir_fit = bp.text.fit("${dir}/", dir_room.to_i64())
+        pen += ink.cells(dir_fit, .Mono, x + cw, y, dir_room, th.dim())
+    }
+    let _ = ink.cells(base, .MonoBold, x + pen.to_f32() * cw, y, room, th.text())
+    let ax = x + at.to_f32() * cw
+    let used = ink.cells(plus, .Mono, ax, y, cells, colour(th, .Str))
+    let red = draw.theme.solid(mix(draw.theme.lit(th.red), th.fg, 0.1))
+    let _ = ink.cells(minus, .Mono, ax + (used + 2).to_f32() * cw, y, cells, red)
+}
+
+/// One line: its wash and bar, its number, its code in its colours, a character a cell
+/// (cut at `cols`, "…" in the last).
+priv fn code_line(
+    mut ink: cmd.stepper.look.ink.Ink,
+    file: str,
+    line: Line,
+    x: f32,
+    y: f32,
+    w: f32,
+    d: u64,
+    cols: u64,
+) {
+    let th = ink.th
+    let s = ink.s
+    let cw = ink.sz.cw
+    let ch = ink.sz.ch
+    if wash(th, line.kind) is .Some(c) {
+        ink.rect(x, y, w, ch, c)
+        let bar = if line.kind is .Added { th.green } else { th.red }
+        ink.rect(x, y, (4.0 * s).max(2.0), ch, draw.theme.solid(bar))
+    }
+    let n = "${line.n}"
+    let ink_n = if line.kind is .Context {
+        draw.theme.faint(th.fg, 0.5)
+    } else {
+        draw.theme.faint(th.fg, 0.7)
+    }
+    let nx = x + (1 + d).saturating_sub(n.len()).to_f32() * cw
+    let _ = ink.cells(n, .Mono, nx, y, n.len(), ink_n)
+    let code_x = x + (d + 3).to_f32() * cw
+    let cut = bp.text.width(line.text) > cols
+    let left = if cut { cols.saturating_sub(1) } else { cols }
+    let col: u64 = 0
+    for tok in tokens(file, line.text) {
+        if col >= left {
+            break
+        }
+        let used = ink.cells(
+            tok.text,
+            .Mono,
+            code_x + col.to_f32() * cw,
+            y,
+            left - col,
+            colour(th, tok.tok),
+        )
+        col += used
+        if used < bp.text.width(tok.text) {
+            break
+        }
+    }
+    if cut {
+        let _ = ink.cells("…", .Mono, code_x + col.to_f32() * cw, y, 1, th.dim())
+    }
+}

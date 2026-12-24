@@ -1,0 +1,77 @@
+namespace cmd.screen.spinner
+
+/// A real pane's screen (Claude Code 2.1.333, in Rex).
+priv fn screen(name: str) -> str needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text("../cli/src/screen/tests/input/spin_$name.txt")?
+}
+
+priv fn running(secs: Option<u64>, doing: Option<Doing>) -> Option<Spinner> {
+    .Some(Spinner.Running { secs, doing })
+}
+
+priv fn boxed(above: str) -> str {
+    "$above\n\n──────────\n❯ \n──────────\n  ⏸ manual mode on"
+}
+
+test "what each screen says" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let cases: Vec<(str, Option<Spinner>)> = [
+            ("started", running(.None, .None)), // its first second has no time
+            ("thinking", running(.Some(1), .Some(.Thinking))),
+            ("tool", running(.Some(5), .None)),
+            ("writing", running(.Some(12), .None)),
+            ("compacting", running(.Some(2), .Some(.Compacting))),
+            ("none", .None),  // it writes text, and the line isn't there
+            ("shell", .None), // the turn's over: "Brewed for 3s · done 11:43 AM · 1 shell still running"
+            ("agent", .Some(Spinner.Waiting)),
+        ]
+        for pair in cases {
+            let (name, expected) = pair
+            assert spinner_in(screen(name)?) == expected
+        }
+    }
+}
+
+test "the parts of the line" {
+    let cases: Vec<(str, Option<Spinner>)> = [
+        (
+            "✢ Forging… (7m 28s · ↓ 9.4k tokens · thinking with high effort)",
+            running(.Some(448), .Some(.Thinking)),
+        ),
+        ("* Forging… (1h 2m 3s · ↑ 3 tokens · still thinking)", running(.Some(3723), .Some(.Thinking))),
+        ("· Forging… (4s · ↓ 98 tokens · thought for 2s)", running(.Some(4), .None)),
+        ("✶ Forging… (9s · thinking some more)", running(.Some(9), .Some(.Thinking))),
+        ("✶ Writing the tests… (9s)", running(.Some(9), .None)),
+        ("✶ Forging… (soon · what's this)", running(.None, .None)), // not understood, left out
+        ("✶ Forging… (9s · ↓ 9", .None),                           // cut short
+        ("✽ Brewed for 5s · done 11:27 AM", .None),
+        ("● Reading 1 file, running 1 shell command · 2s…", .None),
+        ("● I thought about it… (and so on) and more", .None),
+        ("no mark… (3s)", .None),
+    ]
+    for pair in cases {
+        let (line, expected) = pair
+        assert read(line) == expected
+    }
+}
+
+test "it is the line over the input box" {
+    let one = running(.Some(3), .None)
+    // a tip, a notice, a queued message and a todo list are under it
+    let unders: Vec<str> = [
+        "  ⎿  Tip: be brief",
+        "  ⎿  ☐ one\n     ☐ two",
+        "\n❯ also this\n  ⎿  Queued · ctrl+enter to send now",
+    ]
+    for under in unders {
+        assert spinner_in(boxed("✢ Forging… (3s)\n$under")) == one
+    }
+    // one further up is an earlier turn's, or the agent's words
+    assert spinner_in(boxed("✢ Forging… (3s)\n\n● It says so.")) is .None
+    assert spinner_in(boxed("● It says:\n\n  ✢ Forging… (3s)")) is .None
+    // no input box: a prompt or a dialog is there
+    assert spinner_in("✢ Forging… (3s)\n\n  Do you want to proceed?\n  ❯ 1. Yes") is .None
+    assert spinner_in("") is .None
+}

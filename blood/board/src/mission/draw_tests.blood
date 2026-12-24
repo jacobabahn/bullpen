@@ -1,0 +1,252 @@
+namespace board.mission.draw
+
+priv fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
+    board.mission.testing.t(id, status, title, minutes)
+}
+
+priv fn with(id: str, status: str, title: str, minutes: i64, more: str) -> bp.json.Value needs { bp.Sys } {
+    board.mission.testing.t_with(id, status, title, minutes, more)
+}
+
+priv fn press(mut m: board.mission.Mission, c: str) needs { bp.Sys } { let _ = m.key(board.keys.ch(c)) }
+
+priv fn screen(mut m: board.mission.Mission, w: u16, h: u16) -> Vec<str> needs { bp.Sys } {
+    board.mission.testing.screen(mut m, w, h)
+}
+
+priv fn sample(state: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let said = "\"summary\": \"Adds bullpen stats.\\n\\nWhere each task's time went.\""
+    let c3 = "[{\"id\": \"c3\", \"block\": \"block:c3\", \"session\": \"s\"}]"
+    let _ = board.mission.testing.repo(state, "bullpen", c3, [
+        with("BP-126", "stopped", "Measure the test suite's time", 3, "{\"why\": \"Its worker exited.\"}"),
+        with("BP-127", "ready", "bullpen stats", 22, "{\"diffstat\": \"9 files, +612 −40\", $said}"),
+        t("BP-129", "review", "close --keep-branch docs", 4), t("BP-130", "working", "Design: mission control", 31),
+        t("BP-132", "todo", "Board split, step 1", 0),
+    ])?
+    let _ = board.mission.testing.repo(state, "jj-evolved", "[]", [
+        with("BP-12", "needs", "Split the rebase planner", 14,
+            "{\"why\": \"Asks: Allow `jj git push --all`?\", \"stop\": {\"by\": \"worker\", \"kind\": \"prompt\"}}"),
+        t("BP-13", "working", "Evolve across merges", 48),
+    ])?
+}
+
+priv fn has(s: [str], text: str) -> bool { s.any(|l| l.contains(text)) }
+
+/// The line this is on.
+priv fn at(s: [str], text: str) -> u64 { s.find_index(|l| l.contains(text)) ?? bp.never("no $text on the screen") }
+
+priv fn line_with(s: [str], text: str) -> str { "${s[at(s, text)]}" }
+
+test "wide: two frames and a line of detail under every task" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 150, 30)
+        assert s[0].starts_with(" MISSION CONTROL   2 need you · 1 ready · 3 of 7 running · 2 repos")
+        assert s[1].contains("Inbox and repos") && s[1].contains("Detail")
+        // the inbox: what needs you, longest wait first, each with its repo; then what's ready
+        assert at(s, "NEEDS YOU") < at(s, "jj-evolved BP-12") && at(s, "jj-evolved BP-12") < at(s, "bullpen    BP-126")
+        assert at(s, "bullpen    BP-126") < at(s, "READY") && at(s, "READY") < at(s, "bullpen    BP-127")
+        // then each repo, with its coordinators and its other tasks, each with what it's doing
+        assert line_with(s, "c3 ○ idle").contains("5 open")
+        assert at(s, "c3 ○ idle") < at(s, "BP-129  close --keep-branch docs")
+        assert at(s, "Reviewer on round 1 of 2") == at(s, "BP-129  close") + 1
+        assert line_with(s, "jj-evolved   no coordinator").contains("2 open")
+        // the selected task's detail, beside
+        assert line_with(s, "NEEDS YOU").contains("BP-12  Split the rebase planner")
+        assert has(s, "● needs you · 14m")
+        assert s[29].starts_with(" i answer  ⏎ open  t tell  p peek  n next  / find  q quit")
+    }
+}
+
+test "under wide the repos' tasks get a line each" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 100, 24)
+        assert s[1].contains("Inbox and repos") && s[1].contains("Detail")
+        assert has(s, "Asks: Allow") // the inbox keeps its detail
+        assert !has(s, "Reviewer on round") // the repos' tasks don't
+        assert has(s, "BP-129  close --keep-branch docs")
+    }
+}
+
+test "under two columns: one, with the selected task's detail in the list" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 60, 22)
+        assert s[0].starts_with(" MISSION   ●2 ✔1 3/7")
+        assert !has(s, "Inbox and repos") && !has(s, "┌")
+        assert has(s, "Asks: Allow") // the selected task's
+        assert !has(s, "Its agent exited") // the others' go
+        assert line_with(s, "bullpen   c3 ○").contains("5 open") // marks for the coordinators
+        press(mut m, "j")
+        let s = screen(mut m, 60, 22)
+        assert has(s, "Its agent exited") && !has(s, "Asks: Allow")
+    }
+}
+
+test "a ready task's detail has the size of its change and what its worker said" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        press(mut m, "j")
+        press(mut m, "j")
+        assert board.mission.testing.selected(m) == "bullpen BP-127"
+        let s = screen(mut m, 150, 30)
+        assert has(s, "✔ ready to accept · 22m")
+        assert has(s, "9 files, +612 −40 · Not toured yet")
+        assert at(s, "What its worker said") < at(s, "Adds bullpen stats.")
+        assert at(s, "Adds bullpen stats.") < at(s, "Where each task's time went.")
+        assert s[29].starts_with(" a accept  g tour  d drop  ⏎ open")
+    }
+}
+
+test "a question asks on the task's row and the key row says what y does" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        for c in ["j", "j", "a"] { press(mut m, c) }
+        let s = screen(mut m, 150, 30)
+        assert line_with(s, "bullpen    BP-127").contains("y / n")
+        // review is on and it has no verdict: the board's risky question, in red
+        assert has(s, "BP-127: Not reviewed. Accept and clean up anyway?")
+        assert s[29].starts_with(" y accept anyway   any other key cancels")
+        let f = board.mission.testing.drawn(mut m, 150, 30)
+        assert board.ui.testing.cell_of(f, "y / n") is .Some(c) && c.fg == .Red
+    }
+}
+
+test "t types on the last row, and i on a prompt takes the screen" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        press(mut m, "t")
+        press(mut m, "h")
+        let f = board.mission.testing.drawn(mut m, 100, 24)
+        assert f.cursor == .Some((14, 23))
+        assert screen(mut m, 100, 24)[23] == " Tell BP-12: h"
+        let _ = m.key(board.keys.key(.Esc))
+        press(mut m, "i")
+        let s = screen(mut m, 100, 24)
+        assert s[0] == " ● BP-12 needs your answer" && s[1] == "   Split the rebase planner"
+        assert has(s, "Reading its screen…")
+    }
+}
+
+test "with no repos it says how to start one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 100, 20)
+        assert has(s, "No repositories yet.") && has(s, "Nothing open in any repository.")
+        assert s[0].contains("0 repos")
+    }
+}
+
+test "any size draws without a trap" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        let m = board.mission.testing.mission(env.state())
+        press(mut m, "q") // a message row too
+        m.msg = board.app.failed("A long failure that wraps over a few rows, on a screen far too small for it.")
+        let sizes: [(u16, u16); 7] = [(1, 1), (10, 1), (20, 3), (79, 4), (80, 5), (140, 6), (300, 100)]
+        for s in sizes { assert screen(mut m, s.0, s.1).len() == s.1.to_u64() }
+        for w in 1u16..90 { for h in 1u16..9 { assert screen(mut m, w, h).len() == h.to_u64() } }
+    }
+}
+
+test "a ready task's risk shows before its age in the inbox" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let risk = "{\"risk\": {\"level\": \"high\", \"why\": \"changes how accept merges\"}}"
+        let _ = board.mission.testing.repo(env.state(), "bullpen", "[]", [
+            with("BP-127", "ready", "bullpen stats", 22, risk),
+        ])?
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 150, 30)
+        let row = line_with(s, "bullpen BP-127")
+        assert row.contains("bullpen stats") && row.contains("high  22m")
+        assert has(s, "High risk: changes how accept merges.")
+    }
+}
+
+/// The colour of `word` on the first line that has `on`.
+priv fn ink(f: board.screen.Frame, on: str, word: str) -> board.screen.Color {
+    let y = at(board.ui.testing.rows(f), on).to_u16()
+    for x in 0u16..f.buf.area.width {
+        let said = ""
+        for i in x..std.num.min(x + 30, f.buf.area.width) { said.push(f.buf.symbol(i, y)) }
+        if said.starts_with(word) { return f.buf.cell(x, y).fg }
+    }
+    bp.never("no $word")
+}
+
+test "a coordinator says whether it is working, idle or blocked, and blocked stands out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        std.sys.Fs.make_dir_all("$state/doing")?
+        for s in [("busy", "working"), ("quiet", "idle"), ("waits", "blocked")] {
+            let c1 = "[{\"id\": \"c1\", \"block\": \"block:${s.0}\", \"session\": \"s\"}]"
+            let _ = board.mission.testing.repo(state, s.0, c1, [t("BP-1", "todo", "a", 1)])?
+            let note = "{\"state\": \"${s.1}\", \"text\": \"Allow `rm -r build`?\", \"at\": 0}"
+            std.sys.write_text("$state/doing/block_${s.0}.json", note)?
+        }
+        let m = board.mission.testing.mission(state)
+        let s = screen(mut m, 150, 30)
+        assert s[0].starts_with(" MISSION CONTROL   1 coordinator blocked · 3 open · 3 repos")
+        assert line_with(s, "busy").contains("c1 ● working") && !line_with(s, "busy").contains("▌")
+        assert line_with(s, "quiet").contains("c1 ○ idle") && !line_with(s, "quiet").contains("▌")
+        assert line_with(s, "waits").contains("│▌waits") && line_with(s, "waits").contains("c1 ● blocked")
+        // the blocked one in amber, as a task that needs you; the others dim, and the top line amber
+        let f = board.mission.testing.drawn(mut m, 150, 30)
+        assert ink(f, "waits", "c1 ● blocked") == board.ui.AMBER && ink(f, "waits", "▌") == board.ui.AMBER
+        assert ink(f, "busy", "c1 ● working") != board.ui.AMBER && ink(f, "quiet", "c1 ○ idle") != board.ui.AMBER
+        assert ink(f, "MISSION", "1 coordinator blocked") == board.ui.AMBER
+        // narrow, marks only: the top line still counts it
+        let s = screen(mut m, 60, 22)
+        assert s[0].starts_with(" MISSION   c●1 0/3")
+        assert line_with(s, "waits").starts_with("▌waits") && line_with(s, "waits").contains("c1 ●")
+    }
+}
+
+test "the chief's asks are first, with their reason and the selected one's detail" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        sample(env.state())?
+        board.mission.testing.ask(env.state(), "A1", "accept", "bullpen", "BP-127", 6)?
+        let m = board.mission.testing.mission(env.state())
+        let s = screen(mut m, 150, 30)
+        assert s[0].starts_with(" MISSION CONTROL   1 ask from the chief · 2 need you")
+        assert at(s, "THE CHIEF ASKS") < at(s, "? bullpen") && at(s, "? bullpen") < at(s, "NEEDS YOU")
+        assert line_with(s, "▌? bullpen    A1      accept BP-127").contains("6m │")
+        assert at(s, "it's what you asked for · asks first: accept-high") == at(s, "? bullpen") + 1
+        assert line_with(s, "THE CHIEF ASKS").contains("A1  The chief asks: accept BP-127")
+        assert has(s, "? asks you · 6m") && has(s, "Why: it's what you asked for")
+        assert has(s, "A yes runs, as you: bullpen accept BP-127")
+        assert s[29].starts_with(" i answer  n next  / find  q quit")
+        let s = screen(mut m, 70, 24)
+        assert s[0].starts_with(" MISSION   ?1 ●2")
+        assert has(s, "A1      accept BP-127") && has(s, "it's what you asked for · asks first: accept-high")
+    }
+}

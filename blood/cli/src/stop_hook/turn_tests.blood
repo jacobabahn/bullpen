@@ -1,0 +1,138 @@
+namespace cmd.stop_hook.turn
+
+priv fn obj(move v: bp.json.Value) -> Vec<bp.json.Field> {
+    match move v {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+/// What Claude Code 2.1.326 gave a Stop hook, seen in a scratch session.
+priv fn input(said: str, move jobs: bp.json.Value) -> Vec<bp.json.Field> {
+    obj(.Dict([
+        bp.json.of("session_id", .Str("6047dc6f")),
+        bp.json.of("transcript_path", .Str("/x.jsonl")),
+        bp.json.of("cwd", .Str("/w")),
+        bp.json.of("hook_event_name", .Str("Stop")),
+        bp.json.of("stop_hook_active", .Bool(false)),
+        bp.json.of("last_assistant_message", .Str(said.clone())),
+        bp.json.of("background_tasks", jobs),
+        bp.json.of("session_crons", .List([])),
+    ]))
+}
+
+test "the_record_keeps_the_running_jobs_and_the_end_of_what_it_said" {
+    provide { bp.Testing } {
+        let jobs: bp.json.Value = .List([
+            .Dict([
+                bp.json.of("id", .Str("b1")),
+                bp.json.of("type", .Str("shell")),
+                bp.json.of("status", .Str("running")),
+                bp.json.of("description", .Str("Run the tests")),
+                bp.json.of("command", .Str("cargo test")),
+            ]),
+            .Dict([
+                bp.json.of("id", .Str("b2")),
+                bp.json.of("type", .Str("shell")),
+                bp.json.of("status", .Str("completed")),
+                bp.json.of("description", .Str("ls")),
+                bp.json.of("command", .Str("ls")),
+            ]),
+            .Dict([
+                bp.json.of("id", .Str("a1")),
+                bp.json.of("type", .Str("subagent")),
+                bp.json.of("status", .Str("running")),
+                bp.json.of("description", .Str("Look")),
+                bp.json.of("agent_type", .Str("general-purpose")),
+            ]),
+            .Dict([
+                bp.json.of("id", .Str("d1")),
+                bp.json.of("type", .Str("dream")),
+                bp.json.of("status", .Str("running")),
+                bp.json.of("description", .Str("x")),
+            ]),
+        ])
+        let rec = record(input("Waiting for the tests.", jobs))
+        assert bp.json.s(rec, "session") == "6047dc6f"
+        assert bp.json.s(rec, "transcript") == "/x.jsonl"
+        assert bp.json.cloned(rec, "jobs") == .List([
+            .Dict([bp.json.of("command", .Str("cargo test")), bp.json.of("description", .Str("Run the tests"))]),
+        ])
+        assert bp.json.s(rec, "said") == "Waiting for the tests."
+        assert jobs_phrase(rec) == .Some("cargo test")
+        let long = "${std.text.repeat("x", 5000)}end"
+        let rec = record(input(long, .List([])))
+        assert std.text.char_count(bp.json.s(rec, "said")) == SAID_MAX
+        assert bp.json.s(rec, "said").ends_with("end")
+        assert jobs_phrase(rec) == .None
+        assert bp.json.cloned(record(obj(.Dict([]))), "jobs") == .List([])
+    }
+}
+
+test "several_jobs_are_named_by_the_first" {
+    let rec = obj(.Dict([bp.json.of("jobs", .List([
+        .Dict([bp.json.of("command", .Str("npm run `dev`\nx")), bp.json.of("description", .Str(""))]),
+        .Dict([bp.json.of("command", .Str("b"))]),
+    ]))]))
+    assert jobs_phrase(rec) == .Some("npm run 'dev' x and 1 more")
+    let rec = obj(.Dict([bp.json.of("jobs", .List([
+        .Dict([bp.json.of("command", .Str("")), bp.json.of("description", .Str("Watch the log"))]),
+    ]))]))
+    assert jobs_phrase(rec) == .Some("Watch the log")
+}
+
+test "the_question_is_the_last_sentence_asked" {
+    assert question("Which config file?") == .Some("Which config file?")
+    let said = "I read both.\n\nThe repo has two. Which config file should I use? I'd pick the first.\n"
+    assert question(said) == .Some("Which config file should I use?")
+    assert question("**Should I `rm -rf` it?**") == .Some("Should I 'rm -rf' it?")
+    assert question("Done. All tests pass.") == .None
+    assert question("Use \"a\"\u{1b}[31m or b?") == .Some("Use 'a' [31m or b?")
+    let long = "${std.text.repeat("why ", 100)}?"
+    let q = match question(long) {
+        .Some(q) => q,
+        .None => {
+            assert false
+            ""
+        },
+    }
+    assert std.text.char_count(q) == QUESTION_MAX
+    assert !q.contains("\n")
+}
+
+test "the_line_says_what_it_waits_on" {
+    provide { bp.Testing } {
+        let t = obj(.Dict([bp.json.of("id", .Str("BP-5"))]))
+        let asked = obj(.Dict([bp.json.of("said", .Str("Two configs here.\nWhich config file?"))]))
+        assert ended_line("BP-5", t, .Some(asked.clone()), .None, false) ==
+            "BP-5 ended its turn with a question: \"Which config file?\": `bullpen peek BP-5`"
+        let quiet = obj(.Dict([bp.json.of("said", .Str("Stopping here."))]))
+        assert ended_line("BP-5", t, .Some(quiet), .None, false) ==
+            "BP-5 ended its turn without `ready`: read it with `bullpen peek BP-5`"
+        let waiting = t.clone()
+        let jobs = obj(.Dict([bp.json.of("jobs", .List([
+            .Dict([bp.json.of("command", .Str("cargo test"))]),
+        ]))]))
+        wait_on_job(mut waiting, .Some(jobs))
+        assert job_what(waiting) == .Some("cargo test")
+        let want1 = "BP-5 ended its turn without `ready` 25 min ago, and still waits on its job (cargo test): "
+        want1.push("read it with `bullpen peek BP-5`")
+        assert ended_line("BP-5", waiting, .None, .Some(25), false) == want1
+        let want2 = "BP-5 waited on its job (cargo test), which has ended, but hasn't taken a turn since: "
+        want2.push("read it with `bullpen peek BP-5`")
+        assert ended_line("BP-5", waiting, .Some(asked), .None, true) == want2
+        assert ended_line("BP-5", t, .None, .Some(25), false).contains("a background shell of its own still runs")
+    }
+}
+
+test "a_wait_keeps_its_start" {
+    provide { bp.Testing } {
+        let t = obj(.Dict([bp.json.of("job", .Dict([
+            bp.json.of("what", .Null),
+            bp.json.of("since", .Str("2026-11-17T09:00:00-06:00")),
+        ]))]))
+        wait_on_job(mut t, .None)
+        assert bp.json.s(bp.json.obj(t, "job"), "since") == "2026-11-17T09:00:00-06:00"
+        assert job_what(t) == .Some("")
+    }
+}

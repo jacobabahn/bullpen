@@ -1,0 +1,556 @@
+/// The hook that parks the waiter (`news --wake`, waiter.blood), in the repo's
+/// `.claude/settings.local.json`: a Stop and a StopFailure entry, each
+/// `{"type":"command","command":"<bullpen> news --wake","asyncRewake":true,"timeout":86400}`.
+///
+/// `config --news wake` writes them, another value removes them, `up` keeps them
+/// current and `doctor` checks them (doctor/news.blood). The file is the person's and
+/// Claude Code's: bullpen finds its own entries by the command's `news --wake` ending
+/// and touches nothing else. It keeps the keys' order, writes by rename, and removes
+/// only the lists (and the file) it emptied itself. The file is added to the
+/// checkout's `.git/info/exclude`: it holds one person's path to bullpen.
+///
+/// With an Antigravity coordinator the hook is one in `.agents/hooks.json` instead
+/// (agy_hooks.blood, agy.blood), and with an OpenCode one in its plugin (opencode_plugin.blood,
+/// opencode.blood); `install`, `remove` and `sync` keep all three files.
+///
+/// `put` and `take` change the settings as read; `install`, `remove` and `sync` the file.
+namespace cmd.news.hook
+
+/// The settings file, from the repo's root.
+pub const FILE: str = ".claude/settings.local.json"
+/// The turn ends that park a waiter: one that went well, and one that ended in an API error.
+pub const EVENTS: [str; 2] = ["Stop", "StopFailure"]
+/// How bullpen knows its own entries: their command ends with this.
+priv const ENDING: str = "news --wake"
+
+pub fn path(repo: bp.repo.Repo) -> str {
+    std.path.join(repo.root, FILE)
+}
+
+/// The command the hook runs: the waiter, of the copy of bullpen the repo's coordinator
+/// uses (as the watcher is; this copy with none recorded).
+pub fn command(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    let words: Vec<str> = ["news", "--wake"]
+    bp.text.shell_join(run_by(repo, words))
+}
+
+/// What has the coordinator's copy of bullpen run these words.
+pub fn run_by(repo: bp.repo.Repo, words: [str]) -> Vec<str> needs { bp.Sys } {
+    let found = cmd.copies.coordinator_copy(repo)
+    let copy: str = match found {
+        .Some(c) => if cmd.copies.there(c) { c } else { bp.paths.home() },
+        .None => bp.paths.home(),
+    }
+    let argv: Vec<str> = [std.path.join(copy, "bin/bullpen")]
+    for w in words { argv.push(w.clone()) }
+    cmd.rex.with_state(argv)
+}
+
+priv fn handler(command: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", .Str(command.clone())),
+        bp.json.of("asyncRewake", .Bool(true)),
+        bp.json.of("timeout", .Int(cmd.news.waiter.TIMEOUT.to_u64().to_i64())),
+    ])
+}
+
+priv fn ours(h: bp.json.Value) -> bool {
+    match h {
+        .Dict(o) => {
+            let command: view str = bp.json.s(o, "command")
+            let trimmed: view str = bp.rs.trim_end(command)
+            trimmed.ends_with(ENDING)
+        },
+        _ => false,
+    }
+}
+
+/// Is the coordinator's agent Claude Code? Only it has the hook.
+pub fn claude(repo: bp.repo.Repo) -> bool {
+    match program(repo) {
+        .Some(p) => bp.task.is_claude([p]),
+        .None => false,
+    }
+}
+
+pub fn kind(repo: bp.repo.Repo) -> Option<bp.task.AgentKind> {
+    bp.task.AgentKind.of_cmd(bp.json.strs(repo.cfg, "coordinator_cmd"))
+}
+
+pub fn no_monitor(repo: bp.repo.Repo) -> str {
+    let k: bp.task.AgentKind = kind(repo) ?? .Claude
+    let agent = k.title()
+    "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator is $agent: use `"
+        .concat("bullpen config --news wake` or `--news type`")
+}
+
+/// Does the coordinator wait for its news with `news --wait`, by a hook in its own file?
+pub fn waits(repo: bp.repo.Repo) -> bool {
+    hooks(repo).is_some()
+}
+
+pub fn hooks(repo: bp.repo.Repo) -> Option<cmd.agy_hooks.Hooks> {
+    let k = kind(repo) ?? { return .None }
+    match k {
+        .Agy => .Some(cmd.agy_hooks.Hooks.Agy),
+        .OpenCode => .Some(cmd.agy_hooks.Hooks.OpenCode),
+        .Claude => .None,
+    }
+}
+
+/// The command a waiting coordinator's hook runs at its turn's end.
+pub fn stop_command(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    match kind(repo) {
+        .Some(.OpenCode) => cmd.news.opencode.command(repo),
+        _ => cmd.news.agy.command(repo),
+    }
+}
+
+/// The file the coordinator's hook is in.
+pub fn file(repo: bp.repo.Repo) -> str {
+    match hooks(repo) {
+        .Some(h) => h.file(),
+        .None => FILE,
+    }
+}
+
+pub fn program(repo: bp.repo.Repo) -> Option<str> {
+    let xs = bp.json.strs(repo.cfg, "coordinator_cmd")
+    if xs.is_empty() { .None } else { .Some(xs[0].clone()) }
+}
+
+/// The settings as the file has them; None with no file. Err: it doesn't parse, or
+/// isn't an object.
+pub fn read(path: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    read_named(path, FILE)?
+}
+
+/// read, for a file that errors call name.
+pub fn read_named(path: str, name: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return .None,
+        e => fail bp.said("$name can't be read (${bp.io_text(e)})"),
+    }
+    let text = try { std.text.from_utf8(raw)? } catch {
+        std.Malformed { .. } => fail bp.said("$name can't be read (stream did not contain valid UTF-8)"),
+    }
+    if bp.rs.trim(text).is_empty() {
+        let empty: Vec<bp.json.Field> = []
+        return .Some(empty)
+    }
+    let v = try { bp.json.parse(std.bytes.of_str(text))? } catch {
+        b => fail bp.said("$name doesn't parse (${std.text.show(b)})"),
+    }
+    match v {
+        .Dict(o) => .Some(o),
+        _ => fail bp.said("$name isn't a JSON object"),
+    }
+}
+
+priv fn index_in(o: [bp.json.Field], key: str) -> u64 {
+    for i in 0..o.len() {
+        if o[i].key == key { return i }
+    }
+    o.len()
+}
+
+/// An event's groups, each `{"matcher"?, "hooks": [handler, ...]}`: of bullpen's
+/// handlers the first becomes `want` (with None it goes too) and the rest go, with any
+/// group that leaves empty. (Changed, one was kept.)
+priv fn settle(mut groups: Vec<bp.json.Value>, want: Option<bp.json.Value>) -> (bool, bool) {
+    let changed = false
+    let kept = false
+    let old = groups.clone()
+    groups.clear()
+    for g in move old {
+        let next: Option<bp.json.Value> = match move g {
+            .Dict(o) => {
+                let hi = index_in(o, "hooks")
+                if hi >= o.len() {
+                    .Some(.Dict(o))
+                } else if !(o[hi].value is .List(_)) {
+                    .Some(.Dict(o))
+                } else {
+                    let hs: Vec<bp.json.Value> = match o[hi].value {
+                        .List(a) => a.clone(),
+                        _ => [],
+                    }
+                    let before = hs.len()
+                    let new_hs: Vec<bp.json.Value> = []
+                    for h in move hs {
+                        if !ours(h) {
+                            new_hs.push(h)
+                            continue
+                        }
+                        if want.is_some() && !kept {
+                            kept = true
+                            let w = want.clone() ?? { .Null }
+                            if h != w { changed = true }
+                            new_hs.push(w)
+                        }
+                    }
+                    if new_hs.len() != before { changed = true }
+                    if new_hs.is_empty() && before > 0 {
+                        .None
+                    } else {
+                        o[hi].value = .List(new_hs)
+                        .Some(.Dict(o))
+                    }
+                }
+            },
+            other => .Some(other),
+        }
+        if next is .Some(v) { groups.push(v) }
+    }
+    (changed, kept)
+}
+
+/// Put bullpen's entry for command under each event, once each. True if that changed
+/// the settings.
+pub fn put(mut settings: Vec<bp.json.Field>, command: str) -> bool fails { bp.Fail } {
+    let want = handler(command)
+    let hi = index_in(settings, "hooks")
+    if hi < settings.len() {
+        if !(settings[hi].value is .Dict(_)) {
+            fail bp.said("$FILE's `hooks` isn't an object")
+        }
+    } else {
+        bp.json.set(mut settings, "hooks", .Dict([]))
+        hi = index_in(settings, "hooks")
+    }
+    let hooks: Vec<bp.json.Field> = match settings[hi].value {
+        .Dict(o) => o.clone(),
+        _ => fail bp.said("$FILE's `hooks` isn't an object"),
+    }
+    let changed = false
+    for event in EVENTS {
+        let ei = index_in(hooks, event)
+        if ei >= hooks.len() {
+            bp.json.set(mut hooks, event, .List([]))
+            ei = index_in(hooks, event)
+        } else if !(hooks[ei].value is .List(_)) {
+            fail bp.said("$FILE's hooks.$event isn't a list")
+        }
+        let groups: Vec<bp.json.Value> = match hooks[ei].value {
+            .List(a) => a.clone(),
+            _ => fail bp.said("$FILE's hooks.$event isn't a list"),
+        }
+        let (settled, kept) = settle(mut groups, .Some(want.clone()))
+        if !kept {
+            groups.push(.Dict([bp.json.of("hooks", .List([want.clone()]))]))
+        }
+        changed = changed || settled || !kept
+        hooks[ei].value = .List(groups)
+        settings[hi].value = .Dict(hooks.clone())
+    }
+    changed
+}
+
+/// Take bullpen's entries out, with the lists that leaves empty. True if there were any.
+pub fn take(mut settings: Vec<bp.json.Field>) -> bool fails { bp.Fail } {
+    let hi = index_in(settings, "hooks")
+    if hi >= settings.len() { return false }
+    if !(settings[hi].value is .Dict(_)) {
+        fail bp.said("$FILE's `hooks` isn't an object")
+    }
+    let hooks: Vec<bp.json.Field> = match settings[hi].value {
+        .Dict(o) => o.clone(),
+        _ => fail bp.said("$FILE's `hooks` isn't an object"),
+    }
+    let changed = false
+    for event in EVENTS {
+        let ei = index_in(hooks, event)
+        if ei >= hooks.len() { continue }
+        if !(hooks[ei].value is .List(_)) {
+            fail bp.said("$FILE's hooks.$event isn't a list")
+        }
+        let groups: Vec<bp.json.Value> = match hooks[ei].value {
+            .List(a) => a.clone(),
+            _ => fail bp.said("$FILE's hooks.$event isn't a list"),
+        }
+        let (settled, _) = settle(mut groups, .None)
+        if settled && groups.is_empty() {
+            let _ = try hooks.remove(ei)
+        } else {
+            hooks[ei].value = .List(groups)
+        }
+        changed = changed || settled
+        settings[hi].value = .Dict(hooks.clone())
+    }
+    if changed && hooks.is_empty() {
+        let _ = bp.json.remove(mut settings, "hooks")
+    }
+    changed
+}
+
+/// (event, command) of each of bullpen's entries in the settings.
+pub fn found(settings: [bp.json.Field]) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    let hooks = bp.json.obj(settings, "hooks")
+    for event in EVENTS {
+        if bp.json.list(hooks, event) is .Some(groups) {
+            for g in groups {
+                if g is .Dict(o) {
+                    if bp.json.list(o, "hooks") is .Some(hs) {
+                        for h in hs {
+                            if ours(h) {
+                                if h is .Dict(ho) {
+                                    out.push((event.clone(), bp.json.s(ho, "command").to_owned()))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
+/// Would `put` change nothing: the entries are there, once each, for this command?
+pub fn current(settings: [bp.json.Field], command: str) -> bool {
+    let copy: Vec<bp.json.Field> = []
+    for i in 0..settings.len() { copy.push(settings[i].clone()) }
+    let res: Result<bool, bp.Fail> = try { put(mut copy, command)? }
+    match res {
+        .Ok(changed) => !changed,
+        .Err(_) => false,
+    }
+}
+
+/// Write the settings: 2 spaces, the keys in their order, by rename over the file a
+/// link leads to, with the mode it had.
+pub fn write(path: str, settings: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let target = std.sys.Fs.resolve(path) ?? path.clone()
+    let dir = std.path.parent(target) ?? "."
+    bp.files.make_dirs(dir)?
+    let out = pretty_obj(settings)
+    out.push("\n")
+    let tmp = std.path.join(dir, ".settings.local.json.bullpen-${std.sys.Process.pid()}")
+    let done: Result<(), bp.Fail> = try {
+        bp.files.write(tmp, out)?
+        if bp.files.stat(target) is .Some(st) {
+            try { set_mode(tmp, st.mode.to_u32())? } catch { e => fail bp.io(e) }
+        }
+        bp.files.rename(tmp, target)?
+    }
+    if done is .Err(e) {
+        let _ = try std.sys.Fs.remove(tmp)
+        fail e.clone()
+    }
+}
+
+priv fn set_mode(path: str, mode: u32) -> () needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open(path, .WriteOnly)?
+    let done: Result<(), std.sys.IoError> = try {
+        std.sys.set_file_mode(fd, mode)?
+    }
+    std.sys.Fs.close_quiet(move fd)
+    done?
+}
+
+priv fn pad(mut out: str, depth: u64) {
+    for _ in 0..depth { out.push("  ") }
+}
+
+priv fn put_pretty(mut out: str, v: bp.json.Value, depth: u64) {
+    match v {
+        .List(items) => {
+            if items.is_empty() {
+                out.push("[]")
+                return
+            }
+            out.push("[")
+            for i in 0..items.len() {
+                if i > 0 { out.push(",") }
+                out.push("\n")
+                pad(mut out, depth + 1)
+                put_pretty(mut out, items[i], depth + 1)
+            }
+            out.push("\n")
+            pad(mut out, depth)
+            out.push("]")
+        },
+        .Dict(o) => put_pretty_obj(mut out, o, depth),
+        _ => out.push(bp.json.compact(v)),
+    }
+}
+
+priv fn put_pretty_obj(mut out: str, o: [bp.json.Field], depth: u64) {
+    if o.is_empty() {
+        out.push("{}")
+        return
+    }
+    out.push("{")
+    for i in 0..o.len() {
+        if i > 0 { out.push(",") }
+        out.push("\n")
+        pad(mut out, depth + 1)
+        out.push(bp.json.compact(.Str(o[i].key.clone())))
+        out.push(": ")
+        put_pretty(mut out, o[i].value, depth + 1)
+    }
+    out.push("\n")
+    pad(mut out, depth)
+    out.push("}")
+}
+
+priv fn pretty_obj(o: [bp.json.Field]) -> str {
+    let out: str = ""
+    put_pretty_obj(mut out, o, 0)
+    out
+}
+
+priv fn pretty(v: bp.json.Value) -> str {
+    let out: str = ""
+    put_pretty(mut out, v, 0)
+    out
+}
+
+/// Git leaves the file out of the checkout's commits: a line in `.git/info/exclude`.
+pub fn ignore(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let line = "/$FILE"
+    let said = bp.proc.git(repo.root, ["rev-parse", "--git-path", "info/exclude"], true)?
+    let exclude = std.path.join(repo.root, bp.rs.trim(said.stdout).to_owned())
+    let text = try { std.sys.Fs.read_text(exclude)? } catch { _ => "" }
+    for l in bp.rs.lines(text) {
+        let t: view str = bp.rs.trim(l)
+        if t == line || t == FILE { return }
+    }
+    let dir = std.path.parent(exclude) ?? ""
+    if !dir.is_empty() {
+        bp.files.make_dirs(dir)?
+    }
+    let gap = if text.is_empty() || text.ends_with("\n") { "" } else { "\n" }
+    bp.files.write(exclude, "$text$gap$line\n")?
+}
+
+/// Does git ignore the file? (A committed one isn't ignored, whatever the excludes say.)
+pub fn ignored(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let done = bp.proc.git(repo.root, ["check-ignore", "-q", FILE], false)?
+    done.ok()
+}
+
+/// Write the hook, or bring it up to date, and remove the other agent's. True if its file
+/// changed.
+pub fn install(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let own = hooks(repo)
+    let changed = match own {
+        .Some(h) => h.put(repo, repo.root, cmd.agy_hooks.NEWS, stop_command(repo))?,
+        .None => install_claudes(repo)?,
+    }
+    if own.is_some() {
+        let removed: Result<bool, bp.Fail> = try remove_claudes(repo)
+        warn(FILE, removed)
+    }
+    let others: Vec<cmd.agy_hooks.Hooks> = [.Agy, .OpenCode]
+    for i in 0..others.len() {
+        let other = others[i]
+        let elsewhere = match own {
+            .Some(h) => h.file() != other.file(),
+            .None => true,
+        }
+        if elsewhere {
+            let removed: Result<bool, bp.Fail> = try remove_from(repo, other)
+            warn(other.file(), removed)
+        }
+    }
+    changed
+}
+
+/// The other agent's hook, once the new one is there: it's in the way of nothing.
+priv fn warn(file: str, removed: Result<bool, bp.Fail>) needs { bp.Sys } {
+    match removed {
+        .Err(e) => cmd.lines.eprintln("bullpen: the news hook wasn't removed from $file: ${std.text.show(e)}"),
+        .Ok(_) => {},
+    }
+}
+
+priv fn install_claudes(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let path = path(repo)
+    let got = read(path)?
+    let settings: Vec<bp.json.Field> = got ?? []
+    ignore(repo)?
+    let changed = put(mut settings, command(repo))?
+    if !changed { return false }
+    write(path, settings)?
+    true
+}
+
+/// Remove the hook, whichever file it's in: the files it was in.
+pub fn remove(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let r1: Result<bool, bp.Fail> = try remove_claudes(repo)
+    let h1: cmd.agy_hooks.Hooks = .Agy
+    let r2: Result<bool, bp.Fail> = try remove_from(repo, h1)
+    let h2: cmd.agy_hooks.Hooks = .OpenCode
+    let r3: Result<bool, bp.Fail> = try remove_from(repo, h2)
+    let out: Vec<str> = []
+    if r1? { out.push(FILE.clone()) }
+    if r2? { out.push(cmd.agy_hooks.FILE.clone()) }
+    if r3? { out.push(cmd.opencode_plugin.FILE.clone()) }
+    out
+}
+
+priv fn remove_from(repo: bp.repo.Repo, h: cmd.agy_hooks.Hooks) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let its = match hooks(repo) {
+        .Some(own) => own.file() == h.file(),
+        .None => false,
+    }
+    let found_res: Result<Option<bp.json.Value>, bp.Fail> = try h.found(repo.root, cmd.agy_hooks.NEWS)
+    match found_res {
+        .Err(_) => if !its { return false },
+        .Ok(_) => {},
+    }
+    h.take(repo, repo.root, cmd.agy_hooks.NEWS)?
+}
+
+/// Remove Claude Code's. True if it was there. A file left with nothing in it goes too.
+priv fn remove_claudes(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let path = path(repo)
+    let got = read(path)?
+    let settings: Vec<bp.json.Field> = match got {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let changed = take(mut settings)?
+    if !changed { return false }
+    if settings.is_empty() {
+        try { std.sys.Fs.remove(path)? } catch { e => fail bp.io(e) }
+    } else {
+        write(path, settings)?
+    }
+    true
+}
+
+/// Why `wake` can't be this repo's news, if it can't: the coordinator isn't Claude Code (or
+/// Antigravity, with a hooks file of bullpen's to write).
+pub fn refusal(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    if claude(repo) { return .None }
+    if hooks(repo) is .Some(h) {
+        if h.refusal(repo.root) is .Some(why) {
+            return .Some("$why: use `bullpen config --news type`")
+        }
+        return .None
+    }
+    let runs = match program(repo) {
+        .Some(p) => "`$p`",
+        .None => "nothing",
+    }
+    .Some("`wake` needs Claude Code as the coordinator (its Stop hook parks the waiter), and this repo's "
+        .concat("coordinator_cmd runs $runs: use `bullpen config --news type`"))
+}
+
+/// Make the file match the setting: the hook with `wake`, none otherwise. What was
+/// done, in words; None when nothing had to be.
+pub fn sync(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if repo.cfg_str("news") == "wake" {
+        if refusal(repo) is .Some(why) { fail bp.said(why) }
+        let changed = install(repo)?
+        if changed { return .Some("wrote the news hook to ${file(repo)}") }
+        return .None
+    }
+    let from = remove(repo)?
+    if from.is_empty() { return .None }
+    .Some("removed bullpen's news hook from ${std.text.join(from, " and ")}")
+}

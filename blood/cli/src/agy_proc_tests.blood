@@ -1,0 +1,36 @@
+namespace cmd.agy_proc
+
+test "a command line runs agy by its name or its path or as a script" {
+    assert argv_of(b"agy\0--model\0x\0") is .Some(v1) && v1 == ["agy", "--model", "x"]
+    assert argv_of(b"/home/me/.local/bin/agy\0") is .Some(v2) && v2 == ["/home/me/.local/bin/agy"]
+    assert argv_of(b"/bin/sh\0/tmp/fake/agy\0-i\0hi there\0") is .Some(v3)
+        && v3 == ["/tmp/fake/agy", "-i", "hi there"]
+    assert argv_of(b"sh\0-c\0agy\0") is .None
+    assert argv_of(b"claude\0--resume\0agy\0") is .None
+    assert argv_of(b"agyx\0") is .None
+    assert argv_of(b"/x/bullpen-cli-test\0agy\0") is .None
+}
+
+test "a process is read with its folder only when it runs agy" {
+    if !std.os.linux() { return }
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert of("/proc", std.sys.Process.pid().to_i64()) is .None
+        let pid = std.path.join(env.dir, "42")
+        std.sys.Fs.make_dir_all(pid)?
+        let cmd: Vec<u8> = b"agy\0--dangerously-skip-permissions\0"
+        std.sys.Fs.write(std.path.join(pid, "cmdline"), cmd)?
+        let _ = try std.sys.Fs.remove(std.path.join(pid, "cwd"))
+        std.sys.Fs.symlink("/tmp/where", std.path.join(pid, "cwd"))?
+        let found = match of(env.dir, 42) {
+            .Some(f) => f,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert found.pid == 42 && found.cwd == "/tmp/where"
+        assert found.argv == ["agy", "--dangerously-skip-permissions"]
+    }
+}

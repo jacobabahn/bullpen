@@ -1,0 +1,425 @@
+/// What the drawn tour draws with: an image (`Ink`) in the terminal's colours, its type
+/// (Inter for prose, JetBrains Mono for code), shapes, prose with `code` in it wrapped
+/// by pixels (a code span on a faint chip, in the monospace), and the board's keycaps.
+/// An image is a window on what's drawn on it: a tile of a page is the page drawn
+/// shifted up by the tile's top, so a long page is never an image of its own.
+/// The type's sizes come from the terminal's cell (`Sizes`): code at the size where a
+/// character's advance is the cell's width, one to a cell as the terminal's own, and
+/// prose from the cell's height as the board's medium (or large) type. The rest (room,
+/// marks, cards) is the tour's at a 2× cell (34 pixels high), scaled to the terminal's (`s`).
+namespace cmd.stepper.look.ink
+
+@derive(Copy, Eq)
+pub enum Face {
+    Ui
+    UiBold
+    Mono
+    MonoBold
+}
+
+/// The tour's type: prose (Inter, or `board_font`) and code, and whether the prose is
+/// large (`board_text_size large`; else medium, the board's default and the tour's least).
+pub struct Type {
+    pub ui: draw.font.Fonts
+    pub mono: draw.font.Fonts
+    pub large: bool
+}
+
+pub fn Type.new(move ui: draw.font.Fonts) -> Type needs { bp.Sys } {
+    Type { ui, mono: draw.font.Fonts.mono(), large: false }
+}
+
+pub fn Type.width(ty: Type, text: str, face: Face, px: f32) -> f32 {
+    match face {
+        .Ui => ty.ui.width(text, .Regular, px),
+        .UiBold => ty.ui.width(text, .Bold, px),
+        .Mono => ty.mono.width(text, .Regular, px),
+        .MonoBold => ty.mono.width(text, .Bold, px),
+    }
+}
+
+/// Text cut to max pixels, with "…" when it was.
+pub fn Type.fit(ty: Type, text: str, face: Face, px: f32, max: f32) -> str {
+    match face {
+        .Ui => ty.ui.fit(text, .Regular, px, max),
+        .UiBold => ty.ui.fit(text, .Bold, px, max),
+        .Mono => ty.mono.fit(text, .Regular, px, max),
+        .MonoBold => ty.mono.fit(text, .Bold, px, max),
+    }
+}
+
+/// Text wrapped to max pixels, `most` lines at most, no word alone on its last line.
+pub fn Type.wrap(ty: Type, text: str, face: Face, px: f32, max: f32, most: u64) -> Vec<str> {
+    match face {
+        .Ui => {
+            let lines = ty.ui.wrap(text, .Regular, px, max, max, most)
+            ty.ui.no_widow(mut lines, .Regular, px, max)
+            lines
+        },
+        .UiBold => {
+            let lines = ty.ui.wrap(text, .Bold, px, max, max, most)
+            ty.ui.no_widow(mut lines, .Bold, px, max)
+            lines
+        },
+        .Mono => {
+            let lines = ty.mono.wrap(text, .Regular, px, max, max, most)
+            ty.mono.no_widow(mut lines, .Regular, px, max)
+            lines
+        },
+        .MonoBold => {
+            let lines = ty.mono.wrap(text, .Bold, px, max, max, most)
+            ty.mono.no_widow(mut lines, .Bold, px, max)
+            lines
+        },
+    }
+}
+
+pub fn Type.cap_height(ty: Type, px: f32) -> f32 { ty.ui.cap_height(px) }
+
+/// A word of prose: its text, whether it's code, and whether it follows the word before
+/// with no space ("`yes`," is a code span, then a comma glued to it).
+@derive(Eq)
+pub struct Word {
+    pub text: str
+    pub code: bool
+    pub glued: bool
+}
+
+/// The words of prose with `code` spans in it. A short span is one word, kept whole; a
+/// backtick with none to close it is text.
+pub fn words(text: str) -> Vec<Word> {
+    let out: Vec<Word> = []
+    let spaced = true
+    let parts = text.split("`")
+    let unclosed = parts.len() % 2 == 0
+    for i in 0..parts.len() {
+        let part: view str = parts[i]
+        let code = i % 2 == 1 && !(unclosed && i == parts.len() - 1)
+        if code && !part.is_empty() && part.char_count() < 28 {
+            out.push(Word { text: part.to_owned(), code, glued: !spaced })
+            spaced = false
+            continue
+        }
+        let words = bp.rs.words(part)
+        for k in 0..words.len() {
+            let glued = k == 0 && !spaced && !starts_whitespace(part)
+            out.push(Word { text: words[k].to_owned(), code, glued })
+        }
+        if !part.is_empty() {
+            spaced = ends_whitespace(part)
+        }
+    }
+    out
+}
+
+priv fn starts_whitespace(s: str) -> bool {
+    if s.is_empty() { return false }
+    std.text.is_whitespace(std.text.decode_char(s, 0).c)
+}
+
+priv fn ends_whitespace(s: str) -> bool {
+    if s.is_empty() { return false }
+    let at = std.text.char_start_before(s, s.len())
+    std.text.is_whitespace(std.text.decode_char(s, at).c)
+}
+
+/// The sizes the tour is drawn at on a terminal, from its cell (pixels).
+@derive(Copy)
+pub struct Sizes {
+    /// the cell's width and height
+    pub cw: f32
+    pub ch: f32
+    /// the room, marks and cards: 1 at a 2× cell (34 pixels high)
+    pub s: f32
+    /// the page's title
+    pub heading: f32
+    /// what you read: the note, comments, the rail's steps (the board's title size)
+    pub body: f32
+    /// the files line, the rail's task, the end's labels (the board's detail size)
+    pub detail: f32
+    /// the foot's keys (the board's label size)
+    pub label: f32
+    /// code's em: its advance a cell's width, unless that's too tall for a row
+    pub code: f32
+}
+
+/// The board's medium type, of a cell's height: its titles, its details and its labels
+/// (board/src/image/metrics.rs's `Metrics`); large is about 1.15 times it. The page's
+/// title is a step above.
+const BODY: f32 = 0.80
+const DETAIL: f32 = 0.70
+const LABEL: f32 = 0.60
+const HEADING: f32 = 1.15
+const LARGE: f32 = 1.15
+
+/// The most of a row's height code's em is: a taller one's capitals and descenders
+/// would touch the next row's.
+const CODE_ROW: f32 = 0.9
+
+pub fn Sizes.of(cell: draw.cut.Cell, ty: Type) -> Sizes {
+    let cw = std.num.max(cell.w, 1).to_f32()
+    let ch = std.num.max(cell.h, 1).to_f32()
+    let k: f32 = if ty.large { LARGE } else { 1.0 }
+    let advance = ty.width("0", Face.Mono, 1.0).max(0.1)
+    Sizes {
+        cw,
+        ch,
+        s: ch / 34.0,
+        heading: HEADING * k * ch,
+        body: BODY * k * ch,
+        detail: DETAIL * k * ch,
+        label: LABEL * k * ch,
+        code: (cw / advance).min(CODE_ROW * ch),
+    }
+}
+
+/// y moved down to the next row's top.
+pub fn Sizes.on_row(sz: Sizes, y: f32) -> f32 { (y / sz.ch - 0.001).ceil() * sz.ch }
+
+/// What the tour draws with: an image being drawn, the type, the colours and the sizes (`s`, the
+/// scale of the rest, is theirs: 1 at a 2× cell's 34 pixels). One `Ink` draws image after image:
+/// `start` gives it a new one, `finish` hands over what was drawn.
+pub struct Ink {
+    pub pm: draw.skia.Pixmap
+    /// where the image's top is in what's drawn: what's above it or under it isn't drawn
+    pub oy: f32
+    pub ty: Type
+    pub th: draw.theme.Theme
+    pub sz: Sizes
+    pub s: f32
+}
+
+/// An ink on an image a pixel wide and high, to `start`.
+pub fn Ink.new(move ty: Type, th: draw.theme.Theme, sz: Sizes) -> Ink {
+    Ink { pm: blank(), oy: 0.0, ty, th, sz, s: sz.s }
+}
+
+priv fn blank() -> draw.skia.Pixmap {
+    match draw.skia.Pixmap.new(1, 1) {
+        .Some(pm) => pm,
+        .None => draw.skia.Pixmap { w: 1, h: 1, data: std.bytes.Bytes.zeroed(4).into_vec() },
+    }
+}
+
+/// Draw on a new image w by h pixels (1 at least) from now on, showing what's drawn from `oy` down.
+/// False when it can't be made.
+pub fn Ink.start(mut ink: Ink, w: u32, h: u32, oy: f32) -> bool {
+    match draw.skia.Pixmap.new(std.num.max(w, 1), std.num.max(h, 1)) {
+        .Some(pm) => {
+            ink.pm = pm
+            ink.oy = oy
+            true
+        },
+        .None => false,
+    }
+}
+
+/// The image drawn; the ink is left on one a pixel wide and high.
+pub fn Ink.finish(mut ink: Ink) -> draw.skia.Pixmap {
+    let out = std.mem.replace(mut ink.pm, blank())
+    ink.oy = 0.0
+    out
+}
+
+pub fn Ink.w(ink: Ink) -> f32 { ink.pm.w.to_f32() }
+
+/// The image's height.
+pub fn Ink.h(ink: Ink) -> f32 { ink.pm.h.to_f32() }
+
+pub fn Ink.shows(ink: Ink, y: f32, h: f32) -> bool {
+    y + h > ink.oy && y < ink.oy + ink.pm.h.to_f32()
+}
+
+pub fn Ink.rect(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, c: [u8; 4]) {
+    let .Some(r) = draw.skia.Rect.from_xywh(x, y - ink.oy, w, h) else { return }
+    ink.pm.fill_rect(r, draw.shape.paint(c))
+}
+
+pub fn Ink.rrect(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, r: f32, c: [u8; 4]) {
+    let .Some(p) = draw.shape.rounded(x, y - ink.oy, w, h, r) else { return }
+    ink.pm.fill_path(p, draw.shape.paint(c), 0.0, 0.0)
+}
+
+pub fn Ink.rstroke(mut ink: Ink, x: f32, y: f32, w: f32, h: f32, r: f32, width: f32, c: [u8; 4]) {
+    let .Some(p) = draw.shape.rounded(x, y - ink.oy, w, h, r) else { return }
+    let st = draw.skia.Stroke { width }
+    ink.pm.stroke_path(p, draw.shape.paint(c), st, 0.0, 0.0)
+}
+
+pub fn Ink.disc(mut ink: Ink, cx: f32, cy: f32, r: f32, c: [u8; 4]) {
+    ink.rrect(cx - r, cy - r, 2.0 * r, 2.0 * r, r, c)
+}
+
+pub fn Ink.ring(mut ink: Ink, cx: f32, cy: f32, r: f32, width: f32, c: [u8; 4]) {
+    ink.rstroke(cx - r, cy - r, 2.0 * r, 2.0 * r, r, width, c)
+}
+
+/// Text from (x, its baseline); where the pen ends.
+pub fn Ink.text(mut ink: Ink, text: str, face: Face, px: f32, x: f32, base: f32, c: [u8; 4]) -> f32 {
+    let shows = ink.shows(base - 1.5 * px, 2.5 * px)
+    if !shows { return x + ink.ty.width(text, face, px) }
+    let baseline = base - ink.oy
+    match face {
+        .Ui => ink.ty.ui.draw(mut ink.pm, text, .Regular, px, x, baseline, c),
+        .UiBold => ink.ty.ui.draw(mut ink.pm, text, .Bold, px, x, baseline, c),
+        .Mono => ink.ty.mono.draw(mut ink.pm, text, .Regular, px, x, baseline, c),
+        .MonoBold => ink.ty.mono.draw(mut ink.pm, text, .Bold, px, x, baseline, c),
+    }
+}
+
+/// Text in a band `h` high from `top`, centred on its capitals; where the pen ends.
+pub fn Ink.boxed(mut ink: Ink, text: str, face: Face, px: f32, x: f32, top: f32, h: f32, c: [u8; 4]) -> f32 {
+    let base = (top + (h + ink.ty.cap_height(px)) / 2.0).round()
+    ink.text(text, face, px, x, base, c)
+}
+
+/// Code on the terminal's grid, in a row from `top`: from x (a cell's edge), a
+/// character a cell (two for a wide one), each glyph's pen on a whole pixel, as the
+/// terminal's own text; `most` cells at most. The cells it took.
+pub fn Ink.cells(mut ink: Ink, text: str, face: Face, x: f32, top: f32, most: u64, c: [u8; 4]) -> u64 {
+    let cw = ink.sz.cw
+    let ch = ink.sz.ch
+    let px = ink.sz.code
+    let base = (top + (ch + ink.ty.mono.cap_height(px)) / 2.0).round() - ink.oy
+    let shows = ink.shows(top, ch)
+    let col: u64 = 0
+    for k: u32 in text.chars() {
+        let w = bp.text.char_width(k)
+        if w == 0 { continue }
+        if col + w > most { break }
+        if shows && k != ' ' {
+            let pen = (x + col.to_f32() * cw).round()
+            let one = std.text.from_scalar(k)
+            match face {
+                .Ui => { let _ = ink.ty.ui.draw(mut ink.pm, one, .Regular, px, pen, base, c) },
+                .UiBold => { let _ = ink.ty.ui.draw(mut ink.pm, one, .Bold, px, pen, base, c) },
+                .Mono => { let _ = ink.ty.mono.draw(mut ink.pm, one, .Regular, px, pen, base, c) },
+                .MonoBold => { let _ = ink.ty.mono.draw(mut ink.pm, one, .Bold, px, pen, base, c) },
+            }
+        }
+        col += w
+    }
+    col
+}
+
+/// A code span's width on its chip.
+priv fn Ink.code_width(ink: Ink, text: str, px: f32) -> f32 {
+    ink.ty.width(text, Face.Mono, CODE_IN_PROSE * px) + 0.4 * px
+}
+
+/// Prose wrapped to max pixels: each line's words.
+pub fn Ink.lines(ink: Ink, text: str, bold: bool, px: f32, max: f32) -> Vec<Vec<Word>> {
+    let face: Face = if bold { .UiBold } else { .Ui }
+    let space = ink.ty.width(" ", face, px)
+    let lines: Vec<Vec<Word>> = []
+    let first: Vec<Word> = []
+    lines.push(first)
+    let used: f32 = 0.0
+    for word in move words(text) {
+        let w = if word.code { ink.code_width(word.text, px) } else { ink.ty.width(word.text, face, px) }
+        let last = lines.len() - 1
+        let empty = lines[last].is_empty()
+        let gap: f32 = if word.glued || empty { 0.0 } else { space }
+        if !empty && !word.glued && used + gap + w > max {
+            used = w
+            let one: Vec<Word> = []
+            one.push(word)
+            lines.push(one)
+        } else {
+            used += gap + w
+            lines[last].push(word)
+        }
+    }
+    lines.retain { l => !l.is_empty() }
+    lines
+}
+
+/// How prose is set: its type, the most a line is wide, a line's height and its colour.
+@derive(Copy)
+pub struct Prose {
+    pub bold: bool = false
+    pub px: f32
+    pub max: f32
+    pub lh: f32
+    pub c: [u8; 4]
+}
+
+/// Prose with `code` in it, wrapped to max from x, a line every `lh` from top: the
+/// height it took.
+pub fn Ink.prose(mut ink: Ink, text: str, x: f32, top: f32, how: Prose) -> f32 {
+    let face: Face = if how.bold { .UiBold } else { .Ui }
+    let space = ink.ty.width(" ", face, how.px)
+    let cap = ink.ty.cap_height(how.px)
+    let y = top
+    for line in text.split("\n") {
+        for words in ink.lines(line, how.bold, how.px, how.max) {
+            let base = (y + (how.lh + cap) / 2.0).round()
+            let pen = x
+            for k in 0..words.len() {
+                if k > 0 && !words[k].glued {
+                    pen += space
+                }
+                if words[k].code {
+                    let w = ink.code_width(words[k].text, how.px)
+                    let h = (1.25 * how.px).round()
+                    let chip = draw.theme.faint(ink.th.fg, 0.09)
+                    ink.rrect(pen, base - cap - (h - cap) / 2.0, w, h, 0.22 * how.px, chip)
+                    let _ = ink.text(words[k].text, .Mono, CODE_IN_PROSE * how.px, pen + 0.2 * how.px, base, how.c)
+                    pen += w
+                } else {
+                    pen = ink.text(words[k].text, face, how.px, pen, base, how.c)
+                }
+            }
+            y += how.lh
+        }
+    }
+    y - top
+}
+
+pub fn Ink.prose_height(ink: Ink, text: str, bold: bool, px: f32, max: f32, lh: f32) -> f32 {
+    let sum: u64 = 0
+    for l in text.split("\n") {
+        sum += ink.lines(l, bold, px, max).len()
+    }
+    sum.to_f32() * lh
+}
+
+/// A key in a cap, then what it does, dim; where it ends.
+pub fn Ink.keycap(mut ink: Ink, key: str, what: str, px: f32, x: f32, cy: f32) -> f32 {
+    let kw = keycap_cap(ink.ty, key, px)
+    let h = (1.45 * px).round()
+    let top = (cy - h / 2.0).round()
+    let cap = ink.th.cap()
+    ink.rrect(x, top, kw, h, 0.28 * px, cap)
+    let edge = (1.5 * ink.s).max(1.0)
+    let edge_c = ink.th.cap_edge()
+    ink.rstroke(x + edge / 2.0, top + edge / 2.0, kw - edge, h - edge, 0.28 * px, edge, edge_c)
+    let tw = ink.ty.width(key, .UiBold, px)
+    let text_c = ink.th.text()
+    let _ = ink.boxed(key, .UiBold, px, x + (kw - tw) / 2.0, top, h, text_c)
+    if what.is_empty() { return x + kw }
+    let dim = ink.th.dim()
+    ink.boxed(what, .Ui, px, x + kw + 0.4 * px, top, h, dim)
+}
+
+const CODE_IN_PROSE: f32 = 0.86
+
+/// A keycap's cap alone.
+priv fn keycap_cap(ty: Type, key: str, px: f32) -> f32 {
+    (ty.width(key, .UiBold, px) + 0.7 * px).max(1.45 * px)
+}
+
+/// A key, and what it does.
+pub struct Key {
+    pub key: str
+    pub what: str
+}
+
+/// How wide a row of keys is, each cap and what it does, a gap between.
+pub fn keys_width(ty: Type, keys: [Key], px: f32) -> f32 {
+    let sum: f32 = 0.0
+    for k in keys {
+        sum += keycap_cap(ty, k.key, px) + 0.4 * px + ty.width(k.what, .Ui, px)
+    }
+    sum + keys.len().saturating_sub(1).to_f32() * 1.1 * px
+}

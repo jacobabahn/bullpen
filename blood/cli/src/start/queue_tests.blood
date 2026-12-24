@@ -1,0 +1,72 @@
+namespace cmd.start.queue
+
+priv fn task(id: str, status: str, after: [str], closed: bool) -> Vec<bp.json.Field> {
+    let t: Vec<bp.json.Field> = [bp.json.of("id", .Str(id.clone())), bp.json.of("status", .Str(status.clone()))]
+    if !after.is_empty() { bp.json.set(mut t, "after", bp.json.of_strs(after)) }
+    if closed { bp.json.set(mut t, "closed", .Bool(true)) }
+    t
+}
+
+priv fn every(tasks: [Vec<bp.json.Field>]) -> Map<str, Vec<bp.json.Field>> {
+    let out: Map<str, Vec<bp.json.Field>> = Map.new()
+    for t in tasks { out.insert(bp.json.s(t, "id").to_owned(), t.clone()) }
+    out
+}
+
+test "the queue takes todo tasks whose dependencies are all done, in ID order" {
+    let empty = task("BP-8", "todo", [], false)
+    bp.json.set(mut empty, "after", .List([]))
+    let all = every([
+        task("BP-10", "todo", ["BP-1"], false),
+        task("BP-9", "todo", ["BP-1", "BP-2"], false),
+        task("BP-1", "done", [], false),
+        task("BP-2", "done", [], true),
+        task("BP-3", "todo", [], false),
+        task("BP-4", "todo", ["BP-5"], false),
+        task("BP-5", "working", [], false),
+        task("BP-6", "todo", ["BP-404"], false),
+        task("BP-7", "stopped", ["BP-1"], false),
+        empty,
+    ])
+    let ids: Vec<str> = []
+    for t in queued(all) { ids.push(bp.json.s(t, "id").to_owned()) }
+    assert ids == ["BP-9", "BP-10"]
+}
+
+test "why names how the slot was freed" {
+    assert why("BP-1", "accepted") == "BP-1 was accepted"
+    assert why("BP-1", "closed") == "BP-1 was closed"
+    assert why("BP-1", "review") == "BP-1 went to review, freeing a slot"
+    assert why("BP-1", "ready") == "BP-1 is ready, freeing a slot"
+    assert why("BP-1", "finished") == "BP-1 finished, freeing a slot"
+    assert why("BP-1", "dropped") == "BP-1 was dropped, freeing a slot"
+}
+
+test "running_count counts only working tasks" {
+    let all = [
+        task("BP-1", "working", [], false),
+        task("BP-2", "review", [], false),
+        task("BP-3", "working", [], false),
+    ]
+    assert running_count(all) == 2
+}
+
+test "done_phrase says how the dependencies ended" {
+    let all = every([
+        task("BP-1", "done", [], false),
+        task("BP-2", "done", [], true),
+        task("BP-3", "done", [], true),
+    ])
+    assert done_phrase(task("BP-4", "todo", ["BP-1"], false), all) == "BP-1 is accepted already"
+    assert done_phrase(task("BP-5", "todo", ["BP-2", "BP-3"], false), all) == "BP-2, BP-3 are closed already"
+    assert done_phrase(task("BP-6", "todo", ["BP-1", "BP-2"], false), all) == "BP-1, BP-2 are done already"
+}
+
+test "said tells what became of the task" {
+    let done = "BP-1 is accepted already"
+    assert said("BP-2", done, .Started) == "BP-2 started: BP-1 is accepted already"
+    let queued = "BP-2 is queued (BP-1 is accepted already): max_running (3) tasks are working, so it starts when one "
+    assert said("BP-2", done, .NoRoom(3)) == "${queued}frees a slot"
+    assert said("BP-2", done, .Limit("at 5pm")).contains("`bullpen start BP-2` after the reset")
+    assert said("BP-2", done, .Failed("no Rex session")).contains("`bullpen start BP-2` tries again")
+}

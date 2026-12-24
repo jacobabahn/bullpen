@@ -1,0 +1,84 @@
+/// What Claude Code took as a paste, in the text of a message: it puts each in
+/// `<pasted_content id="d536">` and `</pasted_content id="d536">` (the closing tag had no
+/// ID before), words typed before and after it outside.
+namespace bp.chat.pastes
+
+/// A part of a message: words, or what was pasted.
+@derive(Copy)
+pub enum Part {
+    Words(view str)
+    Pasted(view str)
+}
+
+impl Eq for Part {
+    fn eq(a: Self, b: Self) -> bool {
+        match (a, b) {
+            (.Words(x), .Words(y)) => x == y,
+            (.Pasted(x), .Pasted(y)) => x == y,
+            _ => false,
+        }
+    }
+}
+
+const OPEN: str = "<pasted_content"
+const PLAIN: str = "</pasted_content>"
+
+/// A message in parts, as written. A tag that isn't whole, or is never closed, is words.
+pub fn split(text: str) -> Vec<Part> from { text } {
+    let out: Vec<Part> = []
+    let base: u64 = 0
+    let from: u64 = 0
+    while find_opt(text[base + from..], OPEN) is .Some(rel) {
+        let p = base + from + rel
+        if pasted(text[p..]) is .Some((start, stop, end)) {
+            out.push(.Words(text[base..p]))
+            out.push(.Pasted(text[p + start..p + stop]))
+            base = p + end
+            from = 0
+        } else {
+            from = p - base + OPEN.len()
+        }
+    }
+    out.push(.Words(text[base..]))
+    out.retain { part => !(part is .Words("")) }
+    out
+}
+
+/// A message without the tags.
+pub fn untagged(text: str) -> str {
+    let out: str = ""
+    for p in split(text) {
+        match p {
+            .Words(t) => out.push(t),
+            .Pasted(t) => out.push(t),
+        }
+    }
+    out
+}
+
+priv fn find_opt(s: view str, tag: str) -> Option<u64> {
+    let at = s.find(tag) ?? { return .None }
+    .Some(at)
+}
+
+/// The paste that text starts with (at its opening tag): what's in it, and where its
+/// closing tag ends. With an ID, the closing tag that has it too is the one.
+priv fn pasted(text: view str) -> Option<(u64, u64, u64)> {
+    let body_at = find_opt(text, ">")? + 1
+    let id: view str = bp.rs.trim(text[OPEN.len()..body_at - 1])
+    if !(id.is_empty() || (id.starts_with("id=\"") && id.ends_with("\""))) {
+        return .None
+    }
+    let body: view str = text[body_at..]
+    let own = "</pasted_content $id>"
+    let (at, len) = match find_in(body, own) {
+        .Some(found) => found,
+        .None => find_in(body, PLAIN)?,
+    }
+    .Some((body_at, body_at + at, body_at + at + len))
+}
+
+priv fn find_in(body: view str, tag: str) -> Option<(u64, u64)> {
+    let at = find_opt(body, tag)?
+    .Some((at, tag.len()))
+}

@@ -1,0 +1,19 @@
+#!/bin/sh
+set -eu
+here=$(cd "$(dirname "$0")" && pwd)
+blood=$here/../bin/bullpen-blood
+out=$here/../target/blood
+"$blood" --which >/dev/null
+mkdir -p "$out"
+cd "$here"
+"$blood" pkg fetch --offline >/dev/null 2>&1 || "$blood" pkg fetch >&2
+for p in ${*:-bullpen bullpen-board bullpen-web}; do
+    case $p in
+        bullpen) entry=cmd.main opt=3 ;;
+        bullpen-board) entry=board.main opt=3 ;;
+        bullpen-web) entry=web.main opt=2 ;;
+        *) echo "blood/build: no program $p" >&2; exit 2 ;;
+    esac
+    "$blood" build "$entry" --opt=$opt -o "$out/.$p.$$" >&2 || { rm -f "$out/.$p.$$"; exit 1; }
+    mv "$out/.$p.$$" "$out/$p"
+done

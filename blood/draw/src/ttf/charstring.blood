@@ -1,0 +1,613 @@
+/// CFF Type 2 charstrings: ttf-parser's charstring.rs and its argument stack.
+namespace draw.ttf.charstring
+
+struct Stack {
+    data: [f32; 48]
+    len: u64
+}
+
+priv fn Stack.new() -> Stack {
+    Stack { data: [0.0; 48], len: 0 }
+}
+
+priv fn Stack.push(mut s: Stack, n: f32) -> bool {
+    if s.len == 48 { return false }
+    s.data[s.len] = n
+    s.len += 1
+    true
+}
+
+priv fn Stack.at(s: Stack, i: u64) -> f32 { s.data[i] }
+
+priv fn Stack.pop(mut s: Stack) -> f32 {
+    if s.len == 0 { return 0.0 }
+    s.len -= 1
+    s.data[s.len]
+}
+
+priv fn Stack.reverse(mut s: Stack) {
+    for i in 0..s.len / 2 {
+        let j = s.len - 1 - i
+        let t = s.data[i]
+        s.data[i] = s.data[j]
+        s.data[j] = t
+    }
+}
+
+priv fn Stack.clear(mut s: Stack) { s.len = 0 }
+
+priv fn calc_subroutine_bias(len: u32) -> u16 {
+    if len < 1240 { 107 } else if len < 33900 { 1131 } else { 32768 }
+}
+
+priv fn conv_subroutine_index(index: f32, bias: u16) -> Option<u32> {
+    let raw = draw.ttf.f32_to_i32(index)?
+    let sum = raw.to_i64() + bias.to_i64()
+    if sum < 0 || sum > 2147483647 { .None } else { .Some(sum.to_u32()) }
+}
+
+struct Parser {
+    stack: Stack
+    x: f32
+    y: f32
+    has_move_to: bool
+    is_first_move_to: bool
+    bbox: draw.ttf.RectF
+}
+
+priv fn Parser.new() -> Parser {
+    Parser {
+        stack: Stack.new(),
+        x: 0.0,
+        y: 0.0,
+        has_move_to: false,
+        is_first_move_to: true,
+        bbox: draw.ttf.RectF.new(),
+    }
+}
+
+priv fn Parser.emit_move_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>, x: f32, y: f32) {
+    p.bbox.extend_by(x, y)
+    cmds.push(.Move(draw.hint.p(x, y)))
+}
+
+priv fn Parser.emit_line_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>, x: f32, y: f32) {
+    p.bbox.extend_by(x, y)
+    cmds.push(.Line(draw.hint.p(x, y)))
+}
+
+priv fn Parser.emit_curve_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>,
+    x1: f32, y1: f32, x2: f32, y2: f32, x: f32, y: f32,
+) {
+    p.bbox.extend_by(x1, y1)
+    p.bbox.extend_by(x2, y2)
+    p.bbox.extend_by(x, y)
+    cmds.push(.Cubic(draw.hint.p(x1, y1), draw.hint.p(x2, y2), draw.hint.p(x, y)))
+}
+
+priv fn Parser.parse_move_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>, offset: u64,
+) -> Option<()> {
+    if p.stack.len != offset + 2 { return .None }
+    if p.is_first_move_to { p.is_first_move_to = false } else { cmds.push(.Close) }
+    p.has_move_to = true
+    p.x += p.stack.at(offset)
+    p.y += p.stack.at(offset + 1)
+    p.emit_move_to(mut cmds, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_horizontal_move_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>, offset: u64,
+) -> Option<()> {
+    if p.stack.len != offset + 1 { return .None }
+    if p.is_first_move_to { p.is_first_move_to = false } else { cmds.push(.Close) }
+    p.has_move_to = true
+    p.x += p.stack.at(offset)
+    p.emit_move_to(mut cmds, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_vertical_move_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>, offset: u64,
+) -> Option<()> {
+    if p.stack.len != offset + 1 { return .None }
+    if p.is_first_move_to { p.is_first_move_to = false } else { cmds.push(.Close) }
+    p.has_move_to = true
+    p.y += p.stack.at(offset)
+    p.emit_move_to(mut cmds, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_line_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to { return .None }
+    if p.stack.len % 2 == 1 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len {
+        p.x += p.stack.at(i)
+        p.y += p.stack.at(i + 1)
+        p.emit_line_to(mut cmds, p.x, p.y)
+        i += 2
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_horizontal_line_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<()> {
+    if !p.has_move_to || p.stack.len == 0 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len {
+        p.x += p.stack.at(i)
+        i += 1
+        p.emit_line_to(mut cmds, p.x, p.y)
+        if i == p.stack.len { break }
+        p.y += p.stack.at(i)
+        i += 1
+        p.emit_line_to(mut cmds, p.x, p.y)
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_vertical_line_to(
+    mut p: Parser, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<()> {
+    if !p.has_move_to || p.stack.len == 0 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len {
+        p.y += p.stack.at(i)
+        i += 1
+        p.emit_line_to(mut cmds, p.x, p.y)
+        if i == p.stack.len { break }
+        p.x += p.stack.at(i)
+        i += 1
+        p.emit_line_to(mut cmds, p.x, p.y)
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_curve_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to { return .None }
+    if p.stack.len % 6 != 0 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len {
+        let x1 = p.x + p.stack.at(i)
+        let y1 = p.y + p.stack.at(i + 1)
+        let x2 = x1 + p.stack.at(i + 2)
+        let y2 = y1 + p.stack.at(i + 3)
+        p.x = x2 + p.stack.at(i + 4)
+        p.y = y2 + p.stack.at(i + 5)
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        i += 6
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_curve_line(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len < 8 { return .None }
+    if (p.stack.len - 2) % 6 != 0 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len - 2 {
+        let x1 = p.x + p.stack.at(i)
+        let y1 = p.y + p.stack.at(i + 1)
+        let x2 = x1 + p.stack.at(i + 2)
+        let y2 = y1 + p.stack.at(i + 3)
+        p.x = x2 + p.stack.at(i + 4)
+        p.y = y2 + p.stack.at(i + 5)
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        i += 6
+    }
+    p.x += p.stack.at(i)
+    p.y += p.stack.at(i + 1)
+    p.emit_line_to(mut cmds, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_line_curve(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len < 8 { return .None }
+    if (p.stack.len - 6) % 2 != 0 { return .None }
+    let i: u64 = 0
+    while i < p.stack.len - 6 {
+        p.x += p.stack.at(i)
+        p.y += p.stack.at(i + 1)
+        p.emit_line_to(mut cmds, p.x, p.y)
+        i += 2
+    }
+    let x1 = p.x + p.stack.at(i)
+    let y1 = p.y + p.stack.at(i + 1)
+    let x2 = x1 + p.stack.at(i + 2)
+    let y2 = y1 + p.stack.at(i + 3)
+    p.x = x2 + p.stack.at(i + 4)
+    p.y = y2 + p.stack.at(i + 5)
+    p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_hh_curve_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to { return .None }
+    let i: u64 = 0
+    if p.stack.len % 2 == 1 {
+        p.y += p.stack.at(0)
+        i += 1
+    }
+    if (p.stack.len - i) % 4 != 0 { return .None }
+    while i < p.stack.len {
+        let x1 = p.x + p.stack.at(i)
+        let y1 = p.y
+        let x2 = x1 + p.stack.at(i + 1)
+        let y2 = y1 + p.stack.at(i + 2)
+        p.x = x2 + p.stack.at(i + 3)
+        p.y = y2
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        i += 4
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_vv_curve_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to { return .None }
+    let i: u64 = 0
+    if p.stack.len % 2 == 1 {
+        p.x += p.stack.at(0)
+        i += 1
+    }
+    if (p.stack.len - i) % 4 != 0 { return .None }
+    while i < p.stack.len {
+        let x1 = p.x
+        let y1 = p.y + p.stack.at(i)
+        let x2 = x1 + p.stack.at(i + 1)
+        let y2 = y1 + p.stack.at(i + 2)
+        p.x = x2
+        p.y = y2 + p.stack.at(i + 3)
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        i += 4
+    }
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_hv_curve_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len < 4 { return .None }
+    p.stack.reverse()
+    while p.stack.len > 0 {
+        if p.stack.len < 4 { return .None }
+        let x1 = p.x + p.stack.pop()
+        let y1 = p.y
+        let x2 = x1 + p.stack.pop()
+        let y2 = y1 + p.stack.pop()
+        p.y = y2 + p.stack.pop()
+        p.x = x2
+        if p.stack.len == 1 { p.x += p.stack.pop() }
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        if p.stack.len == 0 { break }
+        if p.stack.len < 4 { return .None }
+        let bx1 = p.x
+        let by1 = p.y + p.stack.pop()
+        let bx2 = bx1 + p.stack.pop()
+        let by2 = by1 + p.stack.pop()
+        p.x = bx2 + p.stack.pop()
+        p.y = by2
+        if p.stack.len == 1 { p.y += p.stack.pop() }
+        p.emit_curve_to(mut cmds, bx1, by1, bx2, by2, p.x, p.y)
+    }
+    .Some(())
+}
+
+priv fn Parser.parse_vh_curve_to(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len < 4 { return .None }
+    p.stack.reverse()
+    while p.stack.len > 0 {
+        if p.stack.len < 4 { return .None }
+        let x1 = p.x
+        let y1 = p.y + p.stack.pop()
+        let x2 = x1 + p.stack.pop()
+        let y2 = y1 + p.stack.pop()
+        p.x = x2 + p.stack.pop()
+        p.y = y2
+        if p.stack.len == 1 { p.y += p.stack.pop() }
+        p.emit_curve_to(mut cmds, x1, y1, x2, y2, p.x, p.y)
+        if p.stack.len == 0 { break }
+        if p.stack.len < 4 { return .None }
+        let bx1 = p.x + p.stack.pop()
+        let by1 = p.y
+        let bx2 = bx1 + p.stack.pop()
+        let by2 = by1 + p.stack.pop()
+        p.y = by2 + p.stack.pop()
+        p.x = bx2
+        if p.stack.len == 1 { p.x += p.stack.pop() }
+        p.emit_curve_to(mut cmds, bx1, by1, bx2, by2, p.x, p.y)
+    }
+    .Some(())
+}
+
+priv fn Parser.parse_flex(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len != 13 { return .None }
+    let dx1 = p.x + p.stack.at(0)
+    let dy1 = p.y + p.stack.at(1)
+    let dx2 = dx1 + p.stack.at(2)
+    let dy2 = dy1 + p.stack.at(3)
+    let dx3 = dx2 + p.stack.at(4)
+    let dy3 = dy2 + p.stack.at(5)
+    let dx4 = dx3 + p.stack.at(6)
+    let dy4 = dy3 + p.stack.at(7)
+    let dx5 = dx4 + p.stack.at(8)
+    let dy5 = dy4 + p.stack.at(9)
+    p.x = dx5 + p.stack.at(10)
+    p.y = dy5 + p.stack.at(11)
+    p.emit_curve_to(mut cmds, dx1, dy1, dx2, dy2, dx3, dy3)
+    p.emit_curve_to(mut cmds, dx4, dy4, dx5, dy5, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_flex1(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len != 11 { return .None }
+    let dx1 = p.x + p.stack.at(0)
+    let dy1 = p.y + p.stack.at(1)
+    let dx2 = dx1 + p.stack.at(2)
+    let dy2 = dy1 + p.stack.at(3)
+    let dx3 = dx2 + p.stack.at(4)
+    let dy3 = dy2 + p.stack.at(5)
+    let dx4 = dx3 + p.stack.at(6)
+    let dy4 = dy3 + p.stack.at(7)
+    let dx5 = dx4 + p.stack.at(8)
+    let dy5 = dy4 + p.stack.at(9)
+    if (dx5 - p.x).abs() > (dy5 - p.y).abs() {
+        p.x = dx5 + p.stack.at(10)
+    } else {
+        p.y = dy5 + p.stack.at(10)
+    }
+    p.emit_curve_to(mut cmds, dx1, dy1, dx2, dy2, dx3, dy3)
+    p.emit_curve_to(mut cmds, dx4, dy4, dx5, dy5, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_hflex(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len != 7 { return .None }
+    let dx1 = p.x + p.stack.at(0)
+    let dy1 = p.y
+    let dx2 = dx1 + p.stack.at(1)
+    let dy2 = dy1 + p.stack.at(2)
+    let dx3 = dx2 + p.stack.at(3)
+    let dy3 = dy2
+    let dx4 = dx3 + p.stack.at(4)
+    let dy4 = dy2
+    let dx5 = dx4 + p.stack.at(5)
+    let dy5 = p.y
+    p.x = dx5 + p.stack.at(6)
+    p.emit_curve_to(mut cmds, dx1, dy1, dx2, dy2, dx3, dy3)
+    p.emit_curve_to(mut cmds, dx4, dy4, dx5, dy5, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.parse_hflex1(mut p: Parser, mut cmds: Vec<draw.hint.Cmd>) -> Option<()> {
+    if !p.has_move_to || p.stack.len != 9 { return .None }
+    let dx1 = p.x + p.stack.at(0)
+    let dy1 = p.y + p.stack.at(1)
+    let dx2 = dx1 + p.stack.at(2)
+    let dy2 = dy1 + p.stack.at(3)
+    let dx3 = dx2 + p.stack.at(4)
+    let dy3 = dy2
+    let dx4 = dx3 + p.stack.at(5)
+    let dy4 = dy2
+    let dx5 = dx4 + p.stack.at(6)
+    let dy5 = dy4 + p.stack.at(7)
+    p.x = dx5 + p.stack.at(8)
+    p.emit_curve_to(mut cmds, dx1, dy1, dx2, dy2, dx3, dy3)
+    p.emit_curve_to(mut cmds, dx4, dy4, dx5, dy5, p.x, p.y)
+    p.stack.clear()
+    .Some(())
+}
+
+priv fn Parser.push_int(mut p: Parser, n: f32) -> Option<()> {
+    if p.stack.push(n) { .Some(()) } else { .None }
+}
+
+struct Ctx {
+    metadata: draw.ttf.cff.Table
+    has_width: bool
+    stems_len: u32
+    has_endchar: bool
+    has_seac: bool
+    glyph_id: u16
+    local_subrs: Option<draw.ttf.cff.Index>
+}
+
+pub fn outline(
+    c: [u8], t: draw.ttf.cff.Table, glyph: u16, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<draw.ttf.Box> {
+    let (off, len) = t.char_string(c, glyph)?
+    let cs: [u8] = c[off..off + len]
+    let initial = t.initial_local_subrs()
+    let ctx = Ctx {
+        metadata: t,
+        has_width: false,
+        stems_len: 0,
+        has_endchar: false,
+        has_seac: false,
+        glyph_id: glyph,
+        local_subrs: initial,
+    }
+    let p = Parser.new()
+    parse_cs(c, cs, 0, mut ctx, mut p, mut cmds)?
+    if !ctx.has_endchar { return .None }
+    if p.bbox.is_default() { return .None }
+    p.bbox.to_box()
+}
+
+priv fn parse_cs(
+    c: [u8], cs: [u8], depth: u8, mut ctx: Ctx, mut p: Parser, mut cmds: Vec<draw.hint.Cmd>,
+) -> Option<()> {
+    let s = draw.ttf.Stream.new(0)
+    while !s.at_end(cs) {
+        let op = s.read_u8(cs)?
+        if op == 0 || op == 2 || op == 9 || op == 13 || op == 15 || op == 16 || op == 17 {
+            return .None
+        } else if op == 1 || op == 3 || op == 18 || op == 23 {
+            let len = p.stack.len
+            if p.stack.len % 2 == 1 && !ctx.has_width {
+                ctx.has_width = true
+                len -= 1
+            }
+            ctx.stems_len = ctx.stems_len.wrapping_add((len >> 1).to_u32())
+            p.stack.clear()
+        } else if op == 4 {
+            let i: u64 = 0
+            if p.stack.len == 2 {
+                i += 1
+                if !ctx.has_width { ctx.has_width = true }
+            }
+            p.parse_vertical_move_to(mut cmds, i)?
+        } else if op == 5 {
+            p.parse_line_to(mut cmds)?
+        } else if op == 6 {
+            p.parse_horizontal_line_to(mut cmds)?
+        } else if op == 7 {
+            p.parse_vertical_line_to(mut cmds)?
+        } else if op == 8 {
+            p.parse_curve_to(mut cmds)?
+        } else if op == 10 {
+            if p.stack.len == 0 { return .None }
+            if depth == 10 { return .None }
+            if ctx.local_subrs is .None {
+                if !ctx.metadata.has_sid() {
+                    ctx.local_subrs = ctx.metadata.cid_local_subrs(c, ctx.glyph_id)
+                }
+            }
+            if ctx.local_subrs is .Some(local_subrs) {
+                let bias = calc_subroutine_bias(local_subrs.len())
+                let index = conv_subroutine_index(p.stack.pop(), bias)?
+                let (soff, slen) = local_subrs.get(c, index)?
+                let sub: [u8] = c[soff..soff + slen]
+                parse_cs(c, sub, depth + 1, mut ctx, mut p, mut cmds)?
+            } else {
+                return .None
+            }
+            if ctx.has_endchar && !ctx.has_seac {
+                if !s.at_end(cs) { return .None }
+                break
+            }
+        } else if op == 11 {
+            break
+        } else if op == 12 {
+            let op2 = s.read_u8(cs)?
+            if op2 == 34 { p.parse_hflex(mut cmds)? }
+            else if op2 == 35 { p.parse_flex(mut cmds)? }
+            else if op2 == 36 { p.parse_hflex1(mut cmds)? }
+            else if op2 == 37 { p.parse_flex1(mut cmds)? }
+            else { return .None }
+        } else if op == 14 {
+            if p.stack.len == 4 || (!ctx.has_width && p.stack.len == 5) {
+                let accent_code = p.stack.pop()
+                let accent = ctx.metadata.seac_gid(c, accent_code)?
+                let base_code = p.stack.pop()
+                let base = ctx.metadata.seac_gid(c, base_code)?
+                let dy = p.stack.pop()
+                let dx = p.stack.pop()
+                if !ctx.has_width && p.stack.len > 0 {
+                    ctx.has_width = true
+                    let _ = p.stack.pop()
+                }
+                ctx.has_seac = true
+                if depth == 10 { return .None }
+                let (boff, blen) = ctx.metadata.char_string(c, base)?
+                let base_cs: [u8] = c[boff..boff + blen]
+                parse_cs(c, base_cs, depth + 1, mut ctx, mut p, mut cmds)?
+                p.x = dx
+                p.y = dy
+                let (aoff, alen) = ctx.metadata.char_string(c, accent)?
+                let accent_cs: [u8] = c[aoff..aoff + alen]
+                parse_cs(c, accent_cs, depth + 1, mut ctx, mut p, mut cmds)?
+            } else if p.stack.len == 1 && !ctx.has_width {
+                ctx.has_width = true
+                let _ = p.stack.pop()
+            }
+            if !p.is_first_move_to {
+                p.is_first_move_to = true
+                cmds.push(.Close)
+            }
+            if !s.at_end(cs) { return .None }
+            ctx.has_endchar = true
+            break
+        } else if op == 19 || op == 20 {
+            let len = p.stack.len
+            p.stack.clear()
+            if len % 2 == 1 {
+                len -= 1
+                if !ctx.has_width { ctx.has_width = true }
+            }
+            ctx.stems_len = ctx.stems_len.wrapping_add((len >> 1).to_u32())
+            s.skip((ctx.stems_len.wrapping_add(7) >> 3).to_u64())
+        } else if op == 21 {
+            let i: u64 = 0
+            if p.stack.len == 3 {
+                i += 1
+                if !ctx.has_width { ctx.has_width = true }
+            }
+            p.parse_move_to(mut cmds, i)?
+        } else if op == 22 {
+            let i: u64 = 0
+            if p.stack.len == 2 {
+                i += 1
+                if !ctx.has_width { ctx.has_width = true }
+            }
+            p.parse_horizontal_move_to(mut cmds, i)?
+        } else if op == 24 {
+            p.parse_curve_line(mut cmds)?
+        } else if op == 25 {
+            p.parse_line_curve(mut cmds)?
+        } else if op == 26 {
+            p.parse_vv_curve_to(mut cmds)?
+        } else if op == 27 {
+            p.parse_hh_curve_to(mut cmds)?
+        } else if op == 28 {
+            let n = s.read_i16(cs)?
+            p.push_int(n.to_f32())?
+        } else if op == 29 {
+            if p.stack.len == 0 { return .None }
+            if depth == 10 { return .None }
+            let gsubrs = ctx.metadata.global_subrs()
+            let bias = calc_subroutine_bias(gsubrs.len())
+            let index = conv_subroutine_index(p.stack.pop(), bias)?
+            let (soff, slen) = gsubrs.get(c, index)?
+            let sub: [u8] = c[soff..soff + slen]
+            parse_cs(c, sub, depth + 1, mut ctx, mut p, mut cmds)?
+            if ctx.has_endchar && !ctx.has_seac {
+                if !s.at_end(cs) { return .None }
+                break
+            }
+        } else if op == 30 {
+            p.parse_vh_curve_to(mut cmds)?
+        } else if op == 31 {
+            p.parse_hv_curve_to(mut cmds)?
+        } else if op >= 32 && op <= 246 {
+            let n = op.to_i16() - 139
+            p.push_int(n.to_f32())?
+        } else if op >= 247 && op <= 250 {
+            let b1 = s.read_u8(cs)?.to_i16()
+            let n = (op.to_i16() - 247) * 256 + b1 + 108
+            p.push_int(n.to_f32())?
+        } else if op >= 251 && op <= 254 {
+            let b1 = s.read_u8(cs)?.to_i16()
+            let n = -(op.to_i16() - 251) * 256 - b1 - 108
+            p.push_int(n.to_f32())?
+        } else if op == 255 {
+            let n = s.read_i32(cs)?
+            p.push_int(n.to_f32() / 65536.0)?
+        }
+    }
+    .Some(())
+}

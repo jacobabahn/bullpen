@@ -1,0 +1,142 @@
+/// The markers bullpen puts at the start of the messages it sends a T3 thread, and reading
+/// them back out of a prompt (docs/prd/acp.md): `[bullpen attach BP-902 /path/to/repo]`
+/// binds a new thread to an agent of that repo (T3 runs a thread in its project's folder,
+/// which may hold the repo rather than be it), `[bullpen BP-902] coordinator: <first
+/// line>` mirrors the agent's turn, `[bullpen catch-up BP-902: 3 turns since 14:02]` shows
+/// the turns T3 missed, `[bullpen review BP-902: round 2]` shows a task's review, and
+/// `[bullpen ready BP-902: ask 2]` asks what to do with a ready task, its second
+/// readiness (ready.blood), `[bullpen ask chief: A3]` asks the person the chief's ask A3
+/// (chief.blood): the chief is an agent too, `chief`; and `[bullpen handoff c1: claude to agy]`
+/// shows a coordinator handed to another agent (handoff.blood). A prompt with none is what the
+/// person typed in T3 (`words`). T3 wraps a thread's first prompt in its own instructions,
+/// with the message itself in
+/// `<user_request>`, and one sent with its tools after a line saying so (`[T3 Code: …]`);
+/// a later one typed in the thread comes as it is.
+namespace cmd.acp.marker
+
+@derive(Eq)
+pub enum Marker {
+    Attach(str)
+    Mirror(str)
+    CatchUp(str)
+    Review(str)
+    Ready(str, u64)
+    Ask(str)
+    Handoff(str)
+    Typed
+}
+
+const OPEN: str = "[bullpen "
+const NEAR_START: u64 = 400
+
+pub fn read(prompt: str) -> Marker {
+    let words = bp.rs.words(inside(prompt))
+    if words.is_empty() { return .Typed }
+    let id = named(words, 1)
+    match words[0] {
+        "attach" => if id.is_empty() { .Typed } else { .Attach(id) },
+        "catch-up" => if id.is_empty() { .Typed } else { .CatchUp(id) },
+        "review" => if id.is_empty() { .Typed } else { .Review(id) },
+        "handoff" => if id.is_empty() { .Typed } else { .Handoff(id) },
+        "ready" => {
+            if id.is_empty() || words.len() < 4 || words[2] != "ask" { return .Typed }
+            if number(words[3]) is .Some(n) { .Ready(id, n) } else { .Typed }
+        },
+        "ask" => {
+            if id != cmd.acp.chief.ID || words.len() < 3 || !cmd.acp.chief.is_ask(words[2]) { return .Typed }
+            .Ask(words[2].to_owned())
+        },
+        _ => {
+            let me = named(words, 0)
+            if words.len() != 1 || me.is_empty() { .Typed } else { .Mirror(me) }
+        },
+    }
+}
+
+/// The agent word i names, without the colons after it; "" when it names none.
+priv fn named(words: [view str], i: u64) -> str {
+    if i >= words.len() { return "" }
+    let w: view str = words[i]
+    let end = w.len()
+    while end > 0 && w.byte(end - 1) == ':' { end -= 1 }
+    let id: view str = w[..end]
+    if is_agent(id) { id.to_owned() } else { "" }
+}
+
+/// `str::parse::<u64>`: digits, a "+" before them allowed.
+priv fn number(w: str) -> Option<u64> {
+    let digits: view str = if w.starts_with("+") { w[1..] } else { w }
+    if !all_digits(digits) { return .None }
+    (try std.num.parse_u64(digits)).ok()
+}
+
+pub fn attach_root(prompt: str) -> Option<str> {
+    let .Attach(id) = read(prompt) else { return .None }
+    let rest: view str = bp.rs.trim_start(inside(prompt))
+    if !rest.starts_with("attach") { return .None }
+    let after: view str = bp.rs.trim_start(rest["attach".len()..])
+    if !after.starts_with(id) { return .None }
+    let root: view str = bp.rs.trim(after[id.len()..])
+    if root.is_empty() { .None } else { .Some(root.to_owned()) }
+}
+
+/// What the marker near the prompt's start says; "" when it has none.
+priv fn inside(prompt: str) -> view str from { prompt } {
+    let text: view str = request(prompt)
+    let at = text.find(OPEN) ?? { return "" }
+    if at >= NEAR_START { return "" }
+    let rest: view str = text[at + OPEN.len()..]
+    let end = rest.find("]") ?? { return "" }
+    rest[..end]
+}
+
+priv fn request(prompt: str) -> view str from { prompt } {
+    let start = prompt.find("<user_request>") ?? { return prompt }
+    let rest: view str = prompt[start + "<user_request>".len()..]
+    let end = rest.find("</user_request>") ?? rest.len()
+    rest[..end]
+}
+
+pub fn words(prompt: str) -> str {
+    let text: view str = bp.rs.trim(request(prompt))
+    if !text.starts_with("[T3 Code:") { return text.to_owned() }
+    let at = text.find("]") ?? { return "" }
+    bp.rs.trim(text[at + 1..]).to_owned()
+}
+
+priv fn all_digits(w: str) -> bool {
+    for i in 0..w.len() {
+        if !std.text.is_ascii_digit(w.byte(i)) { return false }
+    }
+    !w.is_empty()
+}
+
+priv fn is_agent(w: str) -> bool {
+    if w == cmd.acp.chief.ID || w.starts_with("c") && all_digits(w[1..]) { return true }
+    let dash = w.find("-") ?? { return false }
+    for i in 0..dash {
+        if !std.text.is_ascii_upper(w.byte(i)) { return false }
+    }
+    dash > 0 && all_digits(w[dash + 1..])
+}
+
+pub fn attach(id: str, root: str) -> str { "[bullpen attach $id $root]" }
+
+pub fn mirror(id: str, who: str, first: str) -> str {
+    let line: view str = bp.rs.trim(first)
+    if line.is_empty() { "[bullpen $id] $who" } else { "[bullpen $id] $who: $line" }
+}
+
+pub fn catch_up(id: str, turns: u64, since: str) -> str {
+    let s = if turns == 1 { "" } else { "s" }
+    if since.is_empty() { return "[bullpen catch-up $id: $turns turn$s]" }
+    "[bullpen catch-up $id: $turns turn$s since $since]"
+}
+
+pub fn review(id: str, round: i64) -> str { "[bullpen review $id: round $round]" }
+
+pub fn handoff(id: str, agents: Vec<str>) -> str { "[bullpen handoff $id: ${std.text.join(agents, " to ")}]" }
+
+pub fn ready(id: str, n: u64) -> str { "[bullpen ready $id: ask $n]" }
+
+pub fn ask(id: str, ask: str) -> str { "[bullpen ask $id: $ask]" }

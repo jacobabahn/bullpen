@@ -1,0 +1,46 @@
+namespace board.model
+
+priv fn agents_now(s: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    match bp.timeutil.parse(s) {
+        .Some(t) => t,
+        .None => {
+            assert false
+            bp.timeutil.Stamp { ns: 0, offset: 0 }
+        }
+    }
+}
+
+test "a working task gets its workers sub agents and the rest get none" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let projects = "${env.dir}/projects"
+        let roles: Vec<str> = ["Read the code", "Write the docs"]
+        board.model.testing.transcript(projects, roles, board.model.testing.AT)?
+        let keeper = bp.chat.keeper.Keeper.new(projects, "$projects/brain")
+        let tasks: Vec<Task> = [
+            board.model.testing.working("BP-1"),
+            board.model.testing.working("BP-2").with(board.model.testing.json(r#"{"status": "review"}"#)),
+            board.model.testing.task("BP-3", "working"),
+        ]
+        let stamp = agents_now(board.model.testing.AT)
+        let now = std.time.Timestamp { ns: stamp.ns }
+        fill_agents(mut keeper, "/state/r", mut tasks, now)
+        let got: Vec<str> = []
+        for a in tasks[0].agents { got.push("${a.role}") }
+        assert got == ["Read the code", "Write the docs"]
+        assert tasks[1].agents.is_empty() && tasks[2].agents.is_empty()
+    }
+}
+
+test "a sub agents words are the badge what it does and how long it has run" {
+    provide { bp.Testing } {
+        assert agents_badge(2) == "↳2"
+        assert agent_doing("Editing model.rs") == "editing model.rs"
+        assert agent_doing("") == ""
+        let now = agents_now("2026-12-08T01:04:21Z")
+        assert agent_age(board.model.testing.AT, now) == "18m"
+        assert agent_age("2026-12-08T01:04:00Z", now) == "now"
+        assert agent_age("", now) == ""
+    }
+}

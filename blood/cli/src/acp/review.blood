@@ -1,0 +1,187 @@
+/// A task's review in its worker's T3 thread (docs/prd/acp.md, decision 7): until T3 makes
+/// subagent threads for any ACP agent, each review round is one tool call, "Review",
+/// `in_progress` while the reviewer works, with the reviewer's latest message as its
+/// content, then `completed` (approved) or `failed` (changes asked for, or the round ended
+/// with no verdict: its reviewer closed, the task closed, a new round begun), with the
+/// verdict and the findings. The mirror sends `[bullpen review ID: round N]` once a round
+/// (`key`: its round, commit and conversation), and that run follows the round from the
+/// task's record and the reviewer's transcript until it ends. Stopping the run in T3
+/// interrupts the reviewer in Rex, as Escape in its pane would.
+namespace cmd.acp.review
+
+pub fn key(r: [bp.json.Field]) -> str {
+    if bp.json.yes(r, "round") {
+        let round = bp.json.cloned(r, "round")
+        "${bp.json.compact(round)}:${bp.json.s(r, "commit")}:${bp.json.s(r, "chat")}"
+    } else {
+        ""
+    }
+}
+
+pub fn round(r: [bp.json.Field]) -> i64 {
+    if bp.json.at(r, "round") is .Some(.Int(n)) { n } else { 0 }
+}
+
+pub fn going(t: [bp.json.Field]) -> bool {
+    let r = bp.json.obj(t, "review")
+    !key(r).is_empty() && !bp.json.yes(r, "verdict") && bp.json.yes(r, "block")
+        && !bp.task.is_closed(bp.json.s(t, "status"))
+}
+
+priv enum End {
+    Verdict(bool, str)
+    Without(str)
+}
+
+priv fn ended(t: [bp.json.Field], key_was: str) -> Option<End> needs { bp.Sys } {
+    let r = bp.json.obj(t, "review")
+    if key(r) != key_was { return .Some(.Without("a new round began")) }
+    let verdict = bp.json.s(r, "verdict")
+    if verdict == "approved" { return .Some(.Verdict(true, findings(r))) }
+    if verdict == "changes" { return .Some(.Verdict(false, findings(r))) }
+    if bp.task.is_closed(bp.json.s(t, "status")) {
+        return .Some(.Without("the task closed"))
+    }
+    if !bp.json.yes(r, "block") { .Some(.Without("its reviewer closed")) } else { .None }
+}
+
+priv fn findings(r: [bp.json.Field]) -> str needs { bp.Sys } {
+    let file = bp.json.s(r, "findings").to_owned()
+    let text: str = match (try bp.files.read(file)) {
+        .Ok(.Some(v)) => v,
+        .Ok(.None) => "",
+        .Err(_) => "",
+    }
+    bp.rs.trim(text).to_owned()
+}
+
+priv fn transcript(homes: cmd.acp.agent.Homes, repo: bp.repo.Repo, t: [bp.json.Field])
+    -> Option<str> needs { bp.Sys } {
+    let id = bp.json.s(t, "id")
+    let whose: bp.chat.Agent = .Reviewer(id.to_owned())
+    let cwd = bp.json.s(t, "worktree")
+    let chat = bp.chat.recorded(t, true)
+    let kind = bp.task.AgentKind.of(bp.json.obj(t, "review"))
+    let since: Option<std.time.Timestamp> = .None
+    homes.find(kind, chat, cwd, whose, repo.dir, since)
+}
+
+priv fn latest(r: cmd.acp.turns.Reader) -> Option<view str> from { r } {
+    let ti = r.turns.len()
+    while ti > 0 {
+        ti -= 1
+        let items = r.turns[ti].items
+        let ii = items.len()
+        while ii > 0 {
+            ii -= 1
+            match items[ii].kind {
+                .Said { text } => return .Some(text),
+                _ => {},
+            }
+        }
+    }
+    .None
+}
+
+priv fn text(t: str) -> bp.json.Value {
+    .List([.Dict([
+        bp.json.of("type", bp.json.text("content")),
+        bp.json.of("content", .Dict([
+            bp.json.of("type", bp.json.text("text")),
+            bp.json.of("text", bp.json.text(t)),
+        ])),
+    ])])
+}
+
+pub fn show(mut run: cmd.acp.stream.Run, id: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    let a = run.agent(id) ?? { return .EndTurn }
+    if cmd.acp.map.by_session(run.repo, run.session) is .None { cmd.acp.map.bind(run.repo, id, run.session) }
+    let t = match (try run.repo.task(a.id)) {
+        .Ok(t) => t,
+        .Err(_) => return .EndTurn,
+    }
+    let was = key(bp.json.obj(t, "review"))
+    if was.is_empty() {
+        run.note("no-review", "_It has no review to show._")
+        return .EndTurn
+    }
+    let slug = was.replace(":", "-")
+    let call = "review-$id-$slug"
+    let n = round(bp.json.obj(t, "review"))
+    run.send(.Dict([
+        bp.json.of("sessionUpdate", bp.json.text("tool_call")),
+        bp.json.of("toolCallId", bp.json.text(call)),
+        bp.json.of("title", bp.json.text("Review")),
+        bp.json.of("kind", bp.json.text("think")),
+        bp.json.of("status", bp.json.text("in_progress")),
+        bp.json.of("rawInput", .Dict([
+            bp.json.of("task", bp.json.text(id)),
+            bp.json.of("round", .Int(n)),
+        ])),
+    ]))
+    follow(mut run, call, was, mut t)
+}
+
+priv fn follow(mut run: cmd.acp.stream.Run, call: str, was: str, mut t: Vec<bp.json.Field>) -> cmd.acp.stream.Stop
+    needs { cmd.acp.link.Served } {
+    let reader: Option<cmd.acp.turns.Reader> = .None
+    let shown = ""
+    loop {
+        if reader is .None {
+            if transcript(run.homes, run.repo, t) is .Some(p) {
+                reader = .Some(cmd.acp.turns.Reader.new(p, 0))
+            }
+        }
+        match move reader {
+            .Some(r) => {
+                let _ = try r.read()
+                if latest(r) is .Some(said) && said != shown {
+                    shown = said.to_owned()
+                    run.send(.Dict([
+                        bp.json.of("sessionUpdate", bp.json.text("tool_call_update")),
+                        bp.json.of("toolCallId", bp.json.text(call)),
+                        bp.json.of("content", text(shown)),
+                    ]))
+                }
+                reader = .Some(r)
+            },
+            .None => { reader = .None },
+        }
+        if ended(t, was) is .Some(end) {
+            finish(run, call, end)
+            return run.ended()
+        }
+        if run.cancelled() {
+            if !run.stopped() { return .Cancelled }
+            let p = cmd.agents.agent(t, "reviewer")
+            let reviewer: Option<cmd.host.Agent> = if p.id.is_empty() { .None } else { .Some(p) }
+            if cmd.acp.stream.interrupt(mut run, reviewer) {
+                finish(run, call, .Without("stopped from T3: its reviewer was interrupted in Rex"))
+            }
+            return .Cancelled
+        }
+        std.time.sleep(run.pace.poll)
+        match (try run.repo.task(bp.json.s(t, "id"))) {
+            .Ok(now) => t = now,
+            .Err(_) => return run.ended(),
+        }
+    }
+}
+
+priv fn finish(run: cmd.acp.stream.Run, call: str, end: End) needs { cmd.acp.link.Served } {
+    let (status, said): (str, str) = match end {
+        .Verdict(true, findings) => ("completed", verdict("**Approved.**", findings)),
+        .Verdict(false, findings) => ("failed", verdict("**Changes asked for.**", findings)),
+        .Without(why) => ("failed", "_Ended without a verdict: ${why}._"),
+    }
+    run.send(.Dict([
+        bp.json.of("sessionUpdate", bp.json.text("tool_call_update")),
+        bp.json.of("toolCallId", bp.json.text(call)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("content", text(said)),
+    ]))
+}
+
+priv fn verdict(head: str, findings: str) -> str {
+    if findings.is_empty() { "$head" } else { "${head}\n\n${findings}" }
+}

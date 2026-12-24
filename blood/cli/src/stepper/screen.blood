@@ -1,0 +1,536 @@
+/// What the stepper shows and does with each key (stepper.py's Stepper), apart from
+/// the terminal and the task: a header, the step's title, files, note, the person's
+/// comments on it and its hunks; after the last step, a summary of the comments.
+namespace cmd.stepper.screen
+
+const STEP_NEXT: [str; 4] = ["n", "l", "\x1b[C", "\x1bOC"] // n, l, →
+const STEP_BACK: [str; 4] = ["p", "h", "\x1b[D", "\x1bOD"] // p, h, ←
+const LINE_DOWN: [str; 4] = ["j", "\x1b[B", "\x1bOB", "\x0e"] // j, ↓, ctrl+n
+const LINE_UP: [str; 4] = ["k", "\x1b[A", "\x1bOA", "\x10"] // k, ↑, ctrl+p
+const PAGE_DOWN: [str; 5] = [" ", "f", "\x1b[6~", "\x04", "\x06"] // space, f, page down, ctrl+d, ctrl+f
+const PAGE_UP: [str; 4] = ["b", "\x1b[5~", "\x15", "\x02"] // b, page up, ctrl+u, ctrl+b
+/// The keys at the foot, longest first: the first that fits is shown.
+const STEP_KEYS: [str; 4] = [
+    "n next · p back · j k scroll · c comment · t tell · v diff · ⏎ open · a accept · esc close",
+    "n next · p back · c comment · t tell · v diff · ⏎ open · a accept · esc close",
+    "n next · p back · c comment · t tell · esc close",
+    "n p · c comment · t tell · esc close",
+]
+const COMMENT_KEYS: [str; 3] = [
+    "⏎ saves · ctrl+j new line · esc cancels · mention a line to point at it",
+    "⏎ saves · ctrl+j new line · esc cancels",
+    "⏎ save · ctrl+j line · esc cancel",
+]
+const TELL_KEYS: [str; 1] = ["⏎ sends it now · esc cancels"]
+const END_KEYS: [str; 3] = [
+    "s send them back · a accept · p back · t tell · v diff · ⏎ open · esc close",
+    "s send · a accept · p back · t tell · esc close",
+    "s send · a accept · p back · esc close",
+]
+pub const BOLD: str = "\x1b[1m"
+pub const DIM: str = "\x1b[2m"
+pub const OFF: str = "\x1b[0m"
+
+/// What a key asks of the stepper's caller, which the stepper can't do itself.
+@derive(Eq)
+pub enum Act {
+    Close
+    Send
+    Accept
+    /// close, then open the task's pane (the board's ⏎)
+    Open
+    /// close, then open its diff (the board's v)
+    Diff
+    /// a comment to save on the step shown
+    Comment(str)
+    /// a line to send the worker now
+    Tell(str)
+}
+
+@derive(Copy, Eq)
+pub enum Mode {
+    Read
+    Comment
+    Tell
+}
+
+/// Where a step's patch comes from: the tour's diff, or (the tests) each step's own text.
+pub enum Patches {
+    Of(Vec<cmd.tours.DiffFile>)
+    Given(Vec<str>)
+}
+
+pub fn plural(n: u64, word: str) -> str { "$n $word${if n != 1 { "s" } else { "" }}" }
+
+/// A step's lines of hunks as drawn at a width.
+priv struct Drawn {
+    step: u64
+    width: i64
+    lines: Vec<str>
+}
+
+/// The stepper on one tour. at is the step shown (from 0); at == the number of steps
+/// is the summary at the end.
+pub struct Stepper {
+    pub tid: str
+    pub title: str
+    pub steps: Vec<Vec<bp.json.Field>>
+    pub commit: bp.json.Value
+    pub comments: Vec<Vec<bp.json.Field>>
+    pub patches: Patches
+    /// the program hunks are shown through, when it's installed
+    pub delta: Option<str>
+    pub at: u64
+    pub top: i64 = 0
+    pub mode: Mode = .Read
+    pub edit: cmd.line_edit.LineEdit = cmd.line_edit.LineEdit {}
+    pub msg: str = ""
+    sure: bool = false
+    cache: Vec<Drawn> = []
+}
+
+/// The objects of a list at key (what isn't one is empty).
+pub fn objs(o: [bp.json.Field], key: str) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    if bp.json.list(o, key) is .Some(list) {
+        for v in list { out.push(if v is .Dict(f) { f.clone() } else { [] }) }
+    }
+    out
+}
+
+pub fn Stepper.new(
+    tid: str,
+    title: str,
+    tour: [bp.json.Field],
+    move comments: Vec<Vec<bp.json.Field>>,
+    at: i64,
+    move patches: Patches,
+    move delta: Option<str>,
+) -> Stepper {
+    let steps = objs(tour, "steps")
+    let at = std.num.min(std.num.max(at, 0i64), steps.len().to_i64()).to_u64()
+    Stepper { tid: "$tid", title: "$title", steps, commit: bp.json.cloned(tour, "commit"), comments, patches, delta, at }
+}
+
+pub fn Stepper.at_end(st: Stepper) -> bool { st.at == st.steps.len() }
+
+/// Step i's hunks from git, as a patch.
+pub fn Stepper.patch(st: Stepper, i: u64) -> str {
+    match st.patches {
+        .Of(files) => cmd.tours.step_diff(files, st.steps[i]),
+        .Given(texts) => texts[i].clone(),
+    }
+}
+
+/// Forget the hunks drawn: the patches changed.
+pub fn Stepper.set_patches(mut st: Stepper, move patches: Patches) {
+    st.patches = patches
+    st.cache = []
+}
+
+pub fn Stepper.go(mut st: Stepper, i: i64) {
+    let i = std.num.min(std.num.max(i, 0i64), st.steps.len().to_i64()).to_u64()
+    if i != st.at {
+        st.at = i
+        st.top = 0
+    }
+}
+
+priv fn one_of(keys: [str], k: str) -> bool {
+    for x in keys { if x == k { return true } }
+    false
+}
+
+/// Apply one key (rows: the body's height, for paging). Returns what the stepper
+/// can't do itself, or None.
+pub fn Stepper.key(mut st: Stepper, k: str, rows: i64) -> Option<Act> needs { bp.Sys } {
+    if st.mode != .Read { return st.comment_key(k) }
+    let sure = st.sure
+    st.sure = false
+    st.msg = ""
+    match k {
+        "\x1b" | "q" | "\x03" | "\x07" => return .Some(.Close),
+        "\r" | "\n" => return .Some(.Open),
+        "v" => return .Some(.Diff),
+        "t" => {
+            st.mode = .Tell
+            st.edit = cmd.line_edit.LineEdit {}
+            return .None
+        },
+        "a" => return st.accept_key(sure),
+        _ => {},
+    }
+    if st.at_end() {
+        if k == "s" {
+            if !st.comments.is_empty() { return .Some(.Send) }
+            st.msg = "No comments to send: p goes back to the steps."
+            return .None
+        }
+    } else if k == "c" {
+        st.mode = .Comment
+        st.edit = cmd.line_edit.LineEdit.new("", true)
+        return .None
+    }
+    let page = std.num.max(rows - 2, 1i64)
+    if one_of(STEP_NEXT, k) {
+        st.go(st.at.to_i64() + 1)
+    } else if one_of(STEP_BACK, k) {
+        st.go(st.at.to_i64() - 1)
+    } else if one_of(LINE_DOWN, k) {
+        st.top += 1
+    } else if one_of(LINE_UP, k) {
+        st.top = std.num.max(st.top - 1, 0i64)
+    } else if one_of(PAGE_DOWN, k) {
+        st.top += page
+    } else if one_of(PAGE_UP, k) {
+        st.top = std.num.max(st.top - page, 0i64)
+    } else if k == "g" {
+        st.top = 0
+    } else if k == "G" {
+        st.top = 1000000000 // clamped when drawn
+    }
+    .None
+}
+
+/// a: at the end, accept (a second a when comments aren't sent); before the end, a
+/// second a accepts all the same.
+priv fn Stepper.accept_key(mut st: Stepper, sure: bool) -> Option<Act> {
+    let unsent = if st.comments.is_empty() { "" } else { "${plural(st.comments.len(), "comment")} not sent: " }
+    if sure || (st.at_end() && unsent.is_empty()) { return .Some(.Accept) }
+    st.sure = true
+    st.msg = if st.at_end() {
+        "${unsent}a again accepts anyway, s sends them back instead."
+    } else {
+        "${unsent}a again accepts ${st.tid} before the end."
+    }
+    .None
+}
+
+/// A key while a comment (lines), or a line to tell the worker, is typed.
+priv fn Stepper.comment_key(mut st: Stepper, k: str) -> Option<Act> {
+    if st.edit.key(k) { return .None }
+    if k == "\r" || k == "\n" {
+        let mode = st.mode
+        let text = st.typed_text()
+        st.mode = .Read
+        if text.is_empty() { return .None }
+        return .Some(if mode == .Tell { .Tell(text) } else { .Comment(text) })
+    }
+    if k == "\x1b" || k == "\x03" || k == "\x07" {
+        st.msg = if st.mode == .Comment { "Comment not saved." } else { "Not sent." }
+        st.mode = .Read
+    }
+    .None
+}
+
+/// What's typed, to save or send: a tell on one line, a comment's lines without
+/// the spaces at their ends or blank lines around them.
+pub fn Stepper.typed_text(st: Stepper) -> str {
+    let text = st.edit.text()
+    if st.mode == .Tell { return bp.text.squash(text) }
+    let lines: Vec<str> = []
+    for l in text.split("\n") { lines.push(bp.text.rstrip(l).to_owned()) }
+    let all = std.text.join(lines, "\n")
+    "${std.text.trim_bytes(all, { b => b == '\n' })}"
+}
+
+/// The texts of the comments on step i, in this tour.
+pub fn Stepper.on_step(st: Stepper, i: u64) -> Vec<str> {
+    let out: Vec<str> = []
+    for c in st.comments {
+        if bp.json.at(c, "step") is .Some(.Int(n)) && n == i.to_i64() + 1 && bp.json.cloned(c, "commit") == st.commit {
+            out.push(bp.json.s(c, "text").to_owned())
+        }
+    }
+    out
+}
+
+/// The value at key as Python's str() says it: "None" when there is none.
+pub fn field(o: [bp.json.Field], key: str) -> str {
+    if bp.json.at(o, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+}
+
+/// The lines under the header: the step's title, files, note, comments and hunks;
+/// or, at the end, the comments to send.
+pub fn Stepper.body(mut st: Stepper, width: i64) -> Vec<str> needs { bp.Sys } {
+    let w = std.num.max(width - 2, 10i64)
+    if st.at_end() { return st.end_body(w) }
+    let out: Vec<str> = []
+    {
+        let step = st.steps[st.at]
+        out.push("$BOLD${field(step, "title")}$OFF")
+        out.push("$DIM${cmd.tours.step_files(step)}$OFF")
+        out.push("")
+        if bp.json.yes(step, "note") {
+            out.append_move(wrap_text(field(step, "note"), w, ""))
+            out.push("")
+        }
+    }
+    for text in st.on_step(st.at) {
+        for line in wrap_text(text, w - 2, "▍ ") { out.push("\x1b[33m$line$OFF") }
+        out.push("")
+    }
+    let at = st.drawn(width)
+    for l in st.cache[at].lines { out.push(l.clone()) }
+    out
+}
+
+/// Where in the cache the hunks of the step shown are, at this width.
+priv fn Stepper.drawn(mut st: Stepper, width: i64) -> u64 needs { bp.Sys } {
+    for i in 0..st.cache.len() {
+        if st.cache[i].step == st.at && st.cache[i].width == width { return i }
+    }
+    let lines = diff_lines(st.patch(st.at), width, st.delta)
+    st.cache.push(Drawn { step: st.at, width, lines })
+    st.cache.len() - 1
+}
+
+priv fn Stepper.end_body(st: Stepper, w: i64) -> Vec<str> {
+    let out: Vec<str> = ["${BOLD}End of the tour$OFF", ""]
+    if st.comments.is_empty() {
+        out.push("No comments. a accepts the task, esc closes, p goes back.")
+        return out
+    }
+    out.push("Your ${plural(st.comments.len(), "comment")}, not sent yet:")
+    for n in 0..st.comments.len() {
+        let c = st.comments[n]
+        out.push("")
+        out.push("${bp.text.rjust("${n + 1}", 2)}. ${BOLD}step ${field(c, "step")}, ${field(c, "title")}$OFF")
+        out.append_move(wrap_text(bp.json.s(c, "text"), w - 4, "    "))
+    }
+    out.push("")
+    out.push("s sends them back to the worker, who fixes them and runs ready again.")
+    out
+}
+
+pub fn Stepper.prompt(st: Stepper) -> str {
+    if st.mode == .Comment { "Comment on step ${st.at + 1}: " } else { "Tell ${st.tid}: " }
+}
+
+/// The box something is typed in: its rows, and the cursor's row and column in them from 0.
+pub struct Box {
+    pub rows: Vec<str>
+    pub row: i64
+    pub col: i64
+}
+
+/// A tell is one line after its prompt; a comment is its prompt, then
+/// its lines, up to half the body's rows.
+pub fn Stepper.typed_box(mut st: Stepper, width: i64, height: i64) -> Box {
+    let prompt = st.prompt()
+    let plen = bp.text.len(prompt).to_i64()
+    if st.mode == .Tell {
+        let (shown, col) = st.edit.view(width - plen - 3)
+        return Box { rows: [" $BOLD$prompt$OFF$shown"], row: 0, col: 1 + plen + col.to_i64() }
+    }
+    // (height - 5) // 2, at least 1
+    let most: i64 = if height < 7 { 1 } else { (height - 5) / 2 }
+    let (lines, at) = st.edit.rows(width - 2, most)
+    let rows: Vec<str> = [" $BOLD${bp.text.rstrip(prompt)}$OFF"]
+    for l in lines { rows.push(" $l") }
+    Box { rows, row: at.0.to_i64() + 1, col: 1 + at.1.to_i64() }
+}
+
+/// (row, column) of the cursor, from 1, while something is typed.
+pub fn Stepper.cursor(mut st: Stepper, width: i64, height: i64) -> (i64, i64) {
+    let b = st.typed_box(width, height)
+    (height - b.rows.len().to_i64() + b.row, b.col + 1)
+}
+
+pub fn Stepper.typing_keys(st: Stepper, width: i64) -> str {
+    if st.mode == .Comment { fitting(COMMENT_KEYS, width) } else { fitting(TELL_KEYS, width) }
+}
+
+/// The stepper's lines: a header, the body from st.top, a message line and the keys.
+pub fn Stepper.screen(mut st: Stepper, width: i64, height: i64) -> Vec<str> needs { bp.Sys } {
+    let place = if st.at_end() { "end" } else { "step ${st.at + 1} of ${st.steps.len()}" }
+    if !st.comments.is_empty() { place.push(" · ${plural(st.comments.len(), "comment")}") }
+    let head = "${st.tid}  ${st.title}"
+    let room = std.num.max(width - bp.text.len(place).to_i64() - 4, 0i64)
+    if bp.text.len(head).to_i64() > room { head = "${py_head(head, room - 1)}…" }
+    let gap = std.num.max(width - 2 - bp.text.len(head).to_i64() - bp.text.len(place).to_i64(), 1i64).to_u64()
+    let out: Vec<str> = [clip_line("$BOLD $head${std.text.repeat(" ", gap)}$place$OFF", width - 1), ""]
+    let typing: Vec<str> = if st.mode != .Read { st.typed_box(width, height).rows } else { [""] }
+    let rows = std.num.max(height - 3 - typing.len().to_i64(), 1i64)
+    let body = st.body(width)
+    st.top = std.num.min(st.top, std.num.max(body.len().to_i64() - rows, 0i64))
+    for i in 0..rows.to_u64() {
+        let at = st.top.to_u64() + i
+        out.push(if at < body.len() { clip_line(" ${body[at]}$OFF", width - 1) } else { "" })
+    }
+    let more = body.len().to_i64() - st.top - rows
+    if st.mode != .Read {
+        out.append_move(typing)
+        out.push(" $DIM${st.typing_keys(width)}$OFF")
+    } else {
+        let down = if more > 0 { "↓ $more more" } else { "" }
+        out.push(if st.msg.is_empty() { " $DIM$down$OFF" } else { " $BOLD${st.msg}$OFF" })
+        let keys = if st.at_end() { fitting(END_KEYS, width) } else { fitting(STEP_KEYS, width) }
+        out.push(" $DIM$keys$OFF")
+    }
+    let lines: Vec<str> = Vec.with_capacity(out.len())
+    for l in out { lines.push("${clip_line(l, width - 1)}$OFF") }
+    lines
+}
+
+/// The longest of keys that fits width (with a column each side), else the shortest.
+priv fn fitting(keys: [str], width: i64) -> str {
+    for k in keys { if bp.text.len(k).to_i64() <= width - 2 { return k.clone() } }
+    keys[keys.len() - 1].clone()
+}
+
+/// The place in text after its first n characters.
+priv fn chars_end(text: str, n: u64) -> u64 {
+    let i: u64 = 0
+    for _ in 0..n {
+        if i >= text.len() { break }
+        i += std.text.decode_char(text, i).len
+    }
+    i
+}
+
+/// Python's text[:n], n maybe negative (from the end).
+priv fn py_head(text: str, n: i64) -> str {
+    let n = if n < 0 { std.num.max(bp.text.len(text).to_i64() + n, 0i64) } else { n }
+    "${text[..chars_end(text, n.to_u64())]}"
+}
+
+/// Text wrapped to width, its own lines and blank lines kept: a list item's lines
+/// after the first line up under its text.
+pub fn wrap_text(text: str, width: i64, indent: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for line in text.split("\n") {
+        let lead = "$indent${std.text.repeat(" ", lead_len(line))}"
+        let lines = bp.text.textwrap_indent(line, std.num.max(width, 10i64), indent, lead)
+        if lines.is_empty() { out.push("") } else { out.append_move(lines) }
+    }
+    out
+}
+
+/// The length of `\s*([-*] |\d+\. )?` at the start of line, in characters.
+priv fn lead_len(line: str) -> u64 {
+    let n: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let d = std.text.decode_char(line, i)
+        if !bp.text.is_space(d.c) { break }
+        n += 1
+        i += d.len
+    }
+    let rest = line[i..]
+    if rest.starts_with("- ") || rest.starts_with("* ") { return n + 2 }
+    let digits: u64 = 0
+    while digits < rest.len() && rest.byte(digits) >= '0' && rest.byte(digits) <= '9' { digits += 1 }
+    if digits > 0 && rest[digits..].starts_with(". ") { n + digits + 2 } else { n }
+}
+
+/// The length (bytes) of a terminal escape sequence at place i of text: CSI, OSC
+/// (ended by BEL or ESC \), or ESC and one character. 0 when there is none there.
+priv fn escape_len(text: str, i: u64) -> u64 {
+    let b: [u8] = text
+    if b[i] != 0x1b || i + 1 >= b.len() { return 0 }
+    let j = i + 2
+    if b[i + 1] == '[' {
+        while j < b.len() && b[j] >= 0x30 && b[j] <= 0x3f { j += 1 }
+        while j < b.len() && b[j] >= 0x20 && b[j] <= 0x2f { j += 1 }
+        if j < b.len() && b[j] >= 0x40 && b[j] <= 0x7e { return j + 1 - i }
+    } else if b[i + 1] == ']' {
+        while j < b.len() && b[j] != 0x07 && b[j] != 0x1b { j += 1 }
+        if j < b.len() && b[j] == 0x07 { return j + 1 - i }
+        if j + 1 < b.len() && b[j + 1] == '\\' { return j + 2 - i }
+    }
+    // ESC and any one character (Python's `.`, which isn't a line break)
+    if b[i + 1] == '\n' { 0 } else { 1 + std.text.decode_char(text, i + 1).len }
+}
+
+/// A line cut to width columns on screen, its colour codes kept (they take none).
+pub fn clip_line(line: str, width: i64) -> str {
+    let used: i64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let n = escape_len(line, i)
+        if n > 0 {
+            i += n
+            continue
+        }
+        let d = std.text.decode_char(line, i)
+        let w = bp.text.char_width(d.c).to_i64()
+        if used + w > width { break }
+        used += w
+        i += d.len
+    }
+    "${line[..i]}"
+}
+
+/// str.expandtabs(4): each tab to the next multiple of 4 columns (code points).
+priv fn expand_tabs(line: str) -> str {
+    if !line.contains("\t") { return "$line" }
+    let out: str = ""
+    let col: u64 = 0
+    let i: u64 = 0
+    while i < line.len() {
+        let n = std.text.decode_char(line, i).len
+        let c = line.byte(i)
+        if c == '\t' {
+            out.push(std.text.repeat(" ", 4 - col % 4))
+            col += 4 - col % 4
+        } else {
+            out.push(line[i..i + n])
+            col = if c == '\n' || c == '\r' { 0 } else { col + 1 }
+        }
+        i += n
+    }
+    out
+}
+
+const HEADS: [str; 8] = [
+    "diff --git", "index ", "--- ", "+++ ", "new file", "deleted file", "rename ", "similarity",
+]
+
+priv fn is_head(line: str) -> bool {
+    for h in HEADS { if line.starts_with(h) { return true } }
+    false
+}
+
+/// text without the line breaks at its end.
+priv fn unended(text: str) -> view str from { text } {
+    let n = text.len()
+    while n > 0 && text.byte(n - 1) == '\n' { n -= 1 }
+    text[..n]
+}
+
+/// A patch's lines coloured as git would, for a terminal without delta.
+pub fn colour_diff(diff: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let text = "${unended(diff)}"
+    for l in text.split("\n") {
+        let line = expand_tabs(l)
+        out.push(if is_head(line) {
+            "$BOLD$line$OFF"
+        } else if line.starts_with("@@") {
+            "\x1b[36m$line$OFF"
+        } else if line.starts_with("+") {
+            "\x1b[32m$line$OFF"
+        } else if line.starts_with("-") {
+            "\x1b[31m$line$OFF"
+        } else {
+            line
+        })
+    }
+    out
+}
+
+/// A step's patch as the lines shown: through delta when installed, else coloured.
+pub fn diff_lines(diff: str, width: i64, delta: Option<str>) -> Vec<str> needs { bp.Sys } {
+    if bp.text.strip(diff).is_empty() { return ["$DIM(no code in this step)$OFF"] }
+    if delta is .Some(program) {
+        let ran = (try bp.proc.run_input([program.clone(), "--paging=never", "--width=$width"], diff, false)).ok()
+        if ran is .Some(p) && p.ok() && !bp.text.strip(p.stdout).is_empty() {
+            let out: Vec<str> = []
+            let text = "${unended(p.stdout)}"
+            for l in text.split("\n") { out.push("$l") }
+            return out
+        }
+    }
+    colour_diff(diff)
+}

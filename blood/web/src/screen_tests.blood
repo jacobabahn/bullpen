@@ -1,0 +1,237 @@
+/// Tests of the page's screen and its stylesheet.
+namespace web.screen
+
+priv fn one(text: str) -> str {
+    let all = lines([text.clone()])
+    all[0].clone()
+}
+
+test "plain text is bare and escaped" {
+    assert one("just words") == "just words"
+    assert one("a & b < c > d \"e\" 'f'") == "a &amp; b &lt; c &gt; d &quot;e&quot; &#39;f&#39;"
+    assert one("") == ""
+}
+
+test "the sixteen colours are classes" {
+    assert one("\x1b[31mred\x1b[0m plain") == "<span class=\"c1\">red</span> plain"
+    assert one("\x1b[44mon blue\x1b[49m") == "<span class=\"g4\">on blue</span>"
+    assert one("\x1b[92mbright\x1b[39m \x1b[107mback") ==
+        "<span class=\"c10\">bright</span> <span class=\"g15\">back</span>"
+    assert one("\x1b[30;47mboth") == "<span class=\"c0 g7\">both</span>"
+}
+
+test "attributes and their resets" {
+    let attrs: str = "<span class=\"bold\">b</span> <span class=\"dim\">d</span> "
+    attrs.push("<span class=\"ital\">i</span> <span class=\"ul\">u</span> <span class=\"strike\">s</span>")
+    assert one("\x1b[1mb\x1b[22m \x1b[2md\x1b[22m \x1b[3mi\x1b[23m \x1b[4mu\x1b[24m \x1b[9ms\x1b[29m") == attrs
+    assert one("\x1b[1;2;3;4mall\x1b[mnone") == "<span class=\"bold dim ital ul\">all</span>none"
+    assert one("\x1b[4:3mcurly\x1b[4:0mnot") == "<span class=\"ul\">curly</span>not"
+    assert one("\x1b[1;31mx\x1b[0;32my") == "<span class=\"c1 bold\">x</span><span class=\"c2\">y</span>"
+}
+
+test "reverse swaps text and background" {
+    assert one("\x1b[7mrev\x1b[27m") == "<span class=\"cbg gfg\">rev</span>"
+    assert one("\x1b[31;44;7mrev") == "<span class=\"c4 g1\">rev</span>"
+    assert one("\x1b[33;7mrev") == "<span class=\"cbg g3\">rev</span>"
+    assert one("\x1b[40;7mrev") == "<span class=\"c0 gfg\">rev</span>"
+}
+
+test "the 256 colours are classes" {
+    assert one("\x1b[38;5;196mred") == "<span class=\"c196\">red</span>"
+    assert one("\x1b[48;5;236mbar") == "<span class=\"g236\">bar</span>"
+    assert one("\x1b[38:5:9mbright") == "<span class=\"c9\">bright</span>"
+    assert one("\x1b[38;5;256mtoo far") == "too far"
+    assert one("\x1b[38;5;21;1mthen bold") == "<span class=\"c21 bold\">then bold</span>"
+}
+
+test "a true colour is the nearest fixed one" {
+    assert one("\x1b[38;2;255;0;0mred") == "<span class=\"c196\">red</span>"
+    assert one("\x1b[38:2::255:0:0mred") == "<span class=\"c196\">red</span>"
+    assert one("\x1b[38:2:255:0:0mred") == "<span class=\"c196\">red</span>"
+    assert one("\x1b[48;2;55;55;55mgrey;1") == "<span class=\"g237\">grey;1</span>"
+    // Claude Code's orange, and its own index once more
+    let .Some(orange) = true_colour(215, 119, 87) else { assert false; return }
+    assert rgb(orange) == [215, 135, 95]
+    assert true_colour(256, 0, 0) == .None
+    assert one("\x1b[38;2;300;0;0mno") == "no"
+    // always one of the 240, even for pure black and white
+    assert (true_colour(0, 0, 0), true_colour(255, 255, 255)) == (.Some(16), .Some(231))
+    // an underline's colour is read past and left out
+    assert one("\x1b[58;2;1;2;3;1mx") == "<span class=\"bold\">x</span>"
+}
+
+test "a style carries on to the next line" {
+    let out = lines(["\x1b[32mstarts", "goes on\x1b[0m", "plain"])
+    assert out.len() == 3
+    assert out[0] == "<span class=\"c2\">starts</span>"
+    assert out[1] == "<span class=\"c2\">goes on</span>"
+    assert out[2] == "plain"
+}
+
+test "what a pane prints stays text" {
+    assert one("<script>alert(1)</script>") == "&lt;script&gt;alert(1)&lt;/script&gt;"
+    assert one("\x1b[31m\"><img src=x onerror=alert(1)>") ==
+        "<span class=\"c1\">&quot;&gt;&lt;img src=x onerror=alert(1)&gt;</span>"
+    // the parameters can't reach the class: anything but digits, ; and : isn't SGR
+    assert one("\x1b[3\"onclick=\"x\"mhi") == "nclick=&quot;x&quot;mhi"
+    assert one("\x1b[?25lhidden cursor") == "hidden cursor"
+}
+
+test "other sequences and controls are dropped" {
+    assert one("a\x1b[2Kb\x1b[10;20Hc") == "abc"
+    // a link: its text stays, its address goes
+    assert one("\x1b]8;;https://example.com\x07here\x1b]8;;\x1b\\ done") == "here done"
+    assert one("\x1b(Bx\x1b7y\x1b=z") == "xyz"
+    assert one("bell\x07 back\x08 nul\x00 c1\u{9b}31m") == "bell back nul c131m"
+    assert one("tab\there") == "tab\there"
+    assert one("\x1bé") == "é"
+}
+
+test "a cut off sequence takes the rest of the line" {
+    assert one("ok\x1b[38;5;19") == "ok"
+    assert one("ok\x1b[31") == "ok"
+    assert one("ok\x1b") == "ok"
+    assert one("ok\x1b]8;;https://never.closed") == "ok"
+    assert one("ok\x1b(") == "ok"
+    // and the next line is read as it is
+    let out = lines(["\x1b[1mbold\x1b[3", "next"])
+    assert out.len() == 2
+    assert out[0] == "<span class=\"bold\">bold</span>"
+    assert out[1] == "<span class=\"bold\">next</span>"
+}
+
+test "a sequence cut by a stray byte is dropped" {
+    assert one("a\x1b[3\u{e9}b") == "a\u{e9}b"
+}
+
+test "sgr numbers parse as Rust u32 does" {
+    assert parse32("+31") == .Some(31)
+    assert parse32("-31") == .None
+    assert parse32("4294967296") == .None
+    assert parse32("999999999999999999999999") == .None
+    assert parse32("") == .None
+    assert one("\x1b[4294967296mred") == "red"
+    assert one("\x1b[999999999999999999999999mred") == "red"
+}
+
+/// xterm's 16, written out as xterm has them.
+priv const XTERM: [str; 16] = [
+    "#000000", "#cd0000", "#00cd00", "#cdcd00", "#0000ee", "#cd00cd", "#00cdcd", "#e5e5e5",
+    "#7f7f7f", "#ff0000", "#00ff00", "#ffff00", "#5c5cff", "#ff00ff", "#00ffff", "#ffffff",
+]
+
+priv const XTERM_LEVEL: [u8; 6] = [0, 95, 135, 175, 215, 255]
+priv const HEX_DIGITS: str = "0123456789abcdef"
+
+priv fn test_hex(c: [u8; 3]) -> str {
+    let out: str = "#"
+    for b in c {
+        out.push(std.text.from_scalar(HEX_DIGITS.byte((b / 16).to_u64()).to_u32()))
+        out.push(std.text.from_scalar(HEX_DIGITS.byte((b % 16).to_u64()).to_u32()))
+    }
+    out
+}
+
+priv fn xterm(n: u64) -> str {
+    if n <= 15 { return XTERM[n].clone() }
+    let i = n - 16
+    let c: [u8; 3] = if n <= 231 {
+        [XTERM_LEVEL[i / 36], XTERM_LEVEL[(i / 6) % 6], XTERM_LEVEL[i % 6]]
+    } else {
+        let v = (8 + 10 * (n - 232)).to_u8()
+        [v, v, v]
+    }
+    test_hex(c)
+}
+
+/// The colours a line's first run is drawn in, text and background, as the stylesheet
+/// has them (the panel's own where it sets none).
+priv fn drawn(line: str) -> (str, str) fails { std.NotFound } {
+    let sheet = css()
+    let text = test_hex(PANEL_FG)
+    let back = test_hex(PANEL_BG)
+    let html = one(line)
+    let quoted = html.split("\"")
+    let inside = if quoted.len() > 1 { quoted[1].clone() } else { "" }
+    for class in inside.split(" ") {
+        if class.is_empty() { continue }
+        let first = class.byte(0)
+        if first == 'c' {
+            text = value_of(sheet, class)?
+        } else if first == 'g' {
+            back = value_of(sheet, class)?
+        }
+    }
+    (text, back)
+}
+
+priv fn value_of(sheet: str, class: str) -> str fails { std.NotFound } {
+    let needle = " .${class}{"
+    let from = sheet.find(needle)? + class.len() + 3
+    let end = sheet.find_from("}", from)?
+    let colon = sheet.find_from(":", from)?
+    if colon >= end { fail std.NotFound {} }
+    let stop = sheet.find_from(":", colon + 1) ?? end
+    sheet[colon + 1..if stop < end { stop } else { end }].clone()
+}
+
+test "every pair of the 16 is xterm's own" {
+    for f in 0..16u64 {
+        for b in 0..16u64 {
+            let fg = if f < 8 { 30 + f } else { 90 + f - 8 }
+            let bg = if b < 8 { 40 + b } else { 100 + b - 8 }
+            let sgr = "\x1b[${fg};${bg}mx"
+            assert drawn(sgr)? == (xterm(f), xterm(b))
+            // reversed, the pair swaps
+            let rev = "\x1b[${fg};${bg};7mx"
+            assert drawn(rev)? == (xterm(b), xterm(f))
+        }
+    }
+}
+
+test "reversed with the panel's own" {
+    assert drawn("\x1b[7mx")? == (test_hex(PANEL_BG), test_hex(PANEL_FG))
+    for n in 0..16u64 {
+        let fg = if n < 8 { 30 + n } else { 90 + n - 8 }
+        let bg = if n < 8 { 40 + n } else { 100 + n - 8 }
+        assert drawn("\x1b[${fg};7mx")? == (test_hex(PANEL_BG), xterm(n))
+        assert drawn("\x1b[${bg};7mx")? == (xterm(n), test_hex(PANEL_FG))
+    }
+    assert drawn("x")? == (test_hex(PANEL_FG), test_hex(PANEL_BG))
+}
+
+test "the 16 with the 240 and the 240 are xterm's own" {
+    assert drawn("\x1b[97;48;5;236mx")? == (xterm(15), "#303030")
+    assert drawn("\x1b[97;48;5;24mx")? == (xterm(15), "#005f87")
+    assert drawn("\x1b[38;5;16;48;5;46mx")? == ("#000000", "#00ff00")
+    assert drawn("\x1b[38;5;196;44mx")? == ("#ff0000", xterm(4))
+    for n in 0..=255u64 {
+        assert drawn("\x1b[38;5;${n};48;5;${n}mx")? == (xterm(n), xterm(n))
+        assert hex(rgb(n.to_u8())) == xterm(n)
+    }
+    // a true colour background is the nearest fixed one, under white as xterm's white
+    let .Some(near) = true_colour(48, 50, 49) else { assert false; return }
+    assert drawn("\x1b[97;48;2;48;50;49mx")? == (xterm(15), xterm(near.to_u64()))
+}
+
+test "the stylesheet is one palette for both looks" {
+    let sheet = css()
+    assert sheet.contains(".term{background:#141615}.screen{color:#e5e5e5}")
+    assert !sheet.contains("prefers-color-scheme") && !sheet.contains("data-theme") && !sheet.contains("var(")
+    assert sheet.len() < 20u64 * 1024u64
+}
+
+test "a dim run keeps the panel's text and any colour of its own" {
+    let sheet = css()
+    // over app.css's own .dim, and under each colour (the same specificity: the later wins)
+    let dim = sheet.find(".screen .dim{opacity:.75;color:inherit}")?
+    for n in 0..256u64 {
+        assert sheet.find(".screen .c${n}{")? > dim
+    }
+    assert sheet.find(".screen .cbg{")? > dim
+}
+
+
+test "a sequence that ends within a character takes the whole of it" {
+    assert lines(["a\u{1b} éb", "\u{1b}(😀c", "\u{1b} é"]) == ["ab", "c", ""]
+}

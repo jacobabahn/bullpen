@@ -1,0 +1,135 @@
+/// The backlog as the board shows it (docs/backlog.md): the items still on the list,
+/// in order, as one line under Queued (Later) or, expanded with `L`, a row each, and
+/// the keys and words each item gets (its mark and line). The list itself is
+/// bullpen-core's: `load_later` reads it with `backlog::read`.
+namespace board.model
+
+/// An item on the list: one that asks for a yes, or one that's kept.
+@derive(Eq, Show)
+pub struct Item {
+    pub id: str = ""
+    pub title: str = ""
+    /// "asks" or "kept"
+    pub state: str = ""
+    /// Who added it: "person", a coordinator's ID, a task's.
+    pub by: str = ""
+    /// It has a brief: `s` starts it without the coordinator.
+    pub brief: bool = false
+    /// Why the coordinator passed over it this time.
+    pub skipped: str = ""
+}
+
+pub fn Item.from_obj(o: [bp.json.Field]) -> Item {
+    Item {
+        id: "${bp.json.s(o, "id")}",
+        title: "${bp.json.s(o, "title")}",
+        state: "${bp.json.s(o, "state")}",
+        by: "${bp.json.s(o, "by")}",
+        brief: bp.json.yes(o, "brief"),
+        skipped: "${bp.json.s(o, "skipped")}",
+    }
+}
+
+/// Does it wait on the person: a worker's idea that asks for a yes?
+pub fn Item.asks(i: Item) -> bool { i.state == "asks" }
+
+/// Is this ID an item's (`L7`), not a task's?
+pub fn is_item(id: str) -> bool { bp.backlog.is_item_id(id) }
+
+/// The repo's open items, in list order. A file caught half-written reads as empty
+/// until next time.
+pub fn load_later(dir: str) -> Vec<Item> needs { bp.Sys } {
+    let file = std.path.join(dir, "backlog.json")
+    let b: bp.backlog.Backlog = try { bp.backlog.read(file)? } catch {
+        _ => bp.backlog.Backlog { next: 1, items: [] },
+    }
+    let open = b.open()
+    let out: Vec<Item> = []
+    for i in 0..open.len() { out.push(Item.from_obj(open[i])) }
+    out
+}
+
+/// The Later line, collapsed: "Later · 6 · next: Tidy the watcher", or what waits on
+/// you there, "Later · 6 · 2 to decide (L8, L9)". The bool: something does (amber).
+pub fn later_line(items: [Item]) -> (str, bool) {
+    let n = items.len()
+    let asks_n: u64 = 0
+    let names: str = ""
+    for i in 0..n {
+        if items[i].asks() {
+            if asks_n > 0 { names.push(", ") }
+            names.push(items[i].id)
+            asks_n += 1
+        }
+    }
+    if asks_n > 0 {
+        return ("Later · $n · $asks_n to decide ($names)", true)
+    }
+    if n == 0 { return ("", false) }
+    ("Later · $n · next: ${items[0].title}", false)
+}
+
+/// The mark an item gets: `?` for one that asks (amber), `◇` for a kept one (dim).
+pub fn item_mark(i: Item) -> str {
+    if i.asks() { "?" } else { "◇" }
+}
+
+/// The line under the selected item: what's to know, and what its keys do.
+pub fn item_detail(i: Item) -> str {
+    let out: str = ""
+    let first = true
+    if i.asks() {
+        let from: str = if i.by.is_empty() { "" } else { " (from ${i.by})" }
+        out.push("Asks for a yes$from: y keeps it, n drops it.")
+        first = false
+    }
+    if !i.skipped.is_empty() {
+        if !first { out.push(" ") }
+        let trimmed = backlog_trim_dots(i.skipped)
+        out.push("Skipped: $trimmed.")
+        first = false
+    }
+    if !first { out.push(" ") }
+    if i.brief {
+        out.push("Has a brief: s starts it.")
+    } else {
+        out.push("No brief: s asks the coordinator for one.")
+    }
+    out
+}
+
+/// The keys for the selected item, for the footer.
+pub fn item_keys(i: Item) -> Vec<(str, str)> {
+    let keys: Vec<(str, str)> = []
+    if i.asks() {
+        keys.push(("y", "keep"))
+        keys.push(("n", "drop"))
+        keys.push(("s", "start"))
+    } else {
+        keys.push(("s", "start"))
+        keys.push(("n", "drop"))
+    }
+    keys.push(("J K", "move"))
+    keys
+}
+
+/// The y/n question `n` asks before an item is dropped: `Drop L7 "Tidy the errors"?`.
+pub fn item_confirm(i: Item) -> str {
+    "Drop ${i.id} \"${i.title}\"?"
+}
+
+/// What the board says to the coordinator for an item with no brief: write one, then
+/// start it. Typed into its pane as the person would (`bullpen say`).
+pub fn brief_request(i: Item) -> str {
+    let out: str = "Please write a brief for ${i.id} from the backlog (\"${i.title}\") and start it: "
+    out.push("`bullpen later ${i.id} --start --brief-file FILE`.")
+    out
+}
+
+priv fn backlog_trim_dots(s: str) -> str {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    let out: str = ""
+    out.push(s[..end])
+    out
+}

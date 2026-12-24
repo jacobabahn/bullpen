@@ -1,0 +1,14 @@
+namespace cmd.start.launch
+
+test "py_format fills named fields as str.format does" {
+    let f: [Fill] = [Fill { name: "id", value: "BP-3" }, Fill { name: "bin", value: "/b" }]
+    assert py_format("{id} at {bin} {{id}} }} {other}", f) == "BP-3 at /b {id} } {other}"
+    assert py_format("no fields", f) == "no fields"
+    assert py_format("ends {", f) == "ends {"
+}
+
+test "tell says Coordinator only from a coordinator's pane" {
+    assert told("Rebase onto main.", true) == "Coordinator: Rebase onto main."
+    assert told("Rebase onto main.", false) == "Rebase onto main."
+    assert told("Coordinator: once.", true) == "Coordinator: once."
+}

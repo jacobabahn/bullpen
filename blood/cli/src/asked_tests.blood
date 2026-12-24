@@ -1,0 +1,66 @@
+namespace cmd.asked
+
+priv fn git_in(root: str, args: [str]) needs { bp.Testing } fails { bp.Fail } {
+    let argv: Vec<str> = ["-c", "user.name=t", "-c", "user.email=t@t"]
+    for a in args { argv.push(a.clone()) }
+    let _ = bp.proc.git(root, argv, true)?
+}
+
+/// A repository with one commit on main and no remote.
+priv fn a_repo(dir: str) -> bp.repo.Repo needs { bp.Testing } fails { bp.Fail } {
+    let root = std.path.join(dir, "proj")
+    bp.files.make_dirs(root)?
+    git_in(root, ["init", "-q", "-b", "main"])?
+    git_in(root, ["commit", "-q", "--allow-empty", "-m", "first"])?
+    bp.repo.Repo.new(root)?
+}
+
+priv fn answers(mut asked: Asked, repo: bp.repo.Repo) -> (bool, str, str) needs { bp.Testing } fails { bp.Fail } {
+    (asked.has_origin(repo)?, asked.base(repo)?, asked.base_ref(repo)?)
+}
+
+test "an answer is kept by the command and no longer" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let repo = a_repo(home.dir)?
+        let first = Asked.new()
+        assert(answers(mut first, repo)? == (false, "main", "main"))
+        git_in(repo.root, ["remote", "add", "origin", "/nowhere"])?
+        git_in(repo.root, ["update-ref", "refs/remotes/origin/trunk", "HEAD"])?
+        git_in(repo.root, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/trunk"])?
+        assert(answers(mut first, repo)? == (false, "main", "main"))
+        let next = Asked.new()
+        assert(answers(mut next, repo)? == (true, "trunk", "origin/trunk"))
+    }
+}
+
+test "what git failed at is asked again" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let repo = a_repo(home.dir)?
+        git_in(repo.root, ["remote", "add", "origin", "/nowhere"])?
+        git_in(repo.root, ["update-ref", "refs/remotes/origin/main", "HEAD"])?
+        let config = std.path.join(repo.root, ".git/config")
+        let good = bp.files.read(config)? ?? ""
+        bp.files.write(config, "$good[broken\n")?
+        let asked = Asked.new()
+        assert(!asked.has_origin(repo)?) // as Repo.has_origin: it can't tell
+        assert((try asked.base(repo)) is .Err(_))
+        assert((try asked.base_ref(repo)) is .Err(_))
+        bp.files.write(config, good)?
+        assert(answers(mut asked, repo)? == (true, "main", "origin/main"))
+    }
+}
+
+test "the base set is the base" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let repo = a_repo(home.dir)?
+        repo.set("base", .Str("dev"))
+        let asked = Asked.new()
+        assert(answers(mut asked, repo)? == (false, "dev", "dev"))
+    }
+}

@@ -1,0 +1,131 @@
+/// The keys a task's line names ("Its agent exited. r resumes it."): finding them in a
+/// detail's text, and drawing the line with each in a small cap, as the key row's.
+namespace board.image.render
+
+/// The room each side of a key a detail's text names, inside its cap, of the type's size.
+priv const KEY_SIDE: f32 = 0.28
+
+/// The keys a detail's text names ("Its agent exited. r resumes it."), as which of its
+/// letters they are, spaces not counted (so they're found on its wrapped lines): a
+/// lowercase letter alone, first or after a full stop, in the form the board's own
+/// phrases have (core's words.blood: "r resumes it", "p shows its screen", "t tells it
+/// to continue"): the letter, a verb of four letters or more ending in s, then "it"
+/// or "its". A detail is often an agent's own words, where a letter alone ("a token
+/// is needed") is no key. The first `lead` columns are the task's age.
+pub fn key_letters(text: str, lead: u64) -> Vec<u64> {
+    let (age, rest) = board.model.split_at_width(text, lead)
+    let n = letters(age)
+    let words = bp.rs.words(rest)
+    let out: Vec<u64> = []
+    for i in 0..words.len() {
+        let w = words[i]
+        if w.len() == 1 && is_lower(w) && i + 2 < words.len() && (i == 0 || words[i - 1].ends_with(".")) {
+            let (verb, it) = (words[i + 1], words[i + 2])
+            let end = it.len()
+            while end > 0 && ends_clause(it[..end]) { end -= 1 }
+            if verb.len() >= 4 && verb.ends_with("s") && is_lower(verb) && (it[..end] == "it" || it[..end] == "its") {
+                out.push(n)
+            }
+        }
+        n += letters(w)
+    }
+    out
+}
+
+priv fn ends_clause(s: str) -> bool { s.ends_with(".") || s.ends_with(",") || s.ends_with(";") || s.ends_with(":") }
+
+priv fn is_lower(s: str) -> bool {
+    for c: u32 in s.chars() { if c < 'a' || c > 'z' { return false } }
+    true
+}
+
+/// How many characters text has, spaces not counted.
+pub fn letters(s: str) -> u64 {
+    let n: u64 = 0
+    for c in s.chars() { if !std.text.is_whitespace(c) { n += 1 } }
+    n
+}
+
+/// A detail's line from x, on the line whose top is y: its text in `color`, the
+/// keys it names (`keys`: which of the text's letters, `seen` of them drawn on the
+/// lines before) semibold in the foreground, each in a small cap. Returns where it ends.
+pub fn Draw.said(mut d: Draw, line: str, x: f32, y: f32, color: [u8; 4], keys: [u64], mut seen: u64) -> f32 {
+    let x = x
+    let from: u64 = 0
+    let key = false
+    let i: u64 = 0
+    while i < line.len() {
+        let c = std.text.decode_char(line, i)
+        let letter = !std.text.is_whitespace(c.c)
+        let is_key = false
+        if letter { for k in keys { if k == seen { is_key = true } } }
+        if is_key != key && i > from {
+            x = d.run(line[from..i], key, x, y, color)
+            from = i
+        }
+        key = is_key
+        if letter { seen += 1 }
+        i += c.len
+    }
+    if from < line.len() { x = d.run(line[from..], key, x, y, color) }
+    x
+}
+
+/// A run of a detail's line: a key, or the text between keys. Returns where it ends.
+priv fn Draw.run(mut d: Draw, run: str, key: bool, x: f32, y: f32, color: [u8; 4]) -> f32 {
+    if !key { return d.text(run, .Regular, x, y, std.f32.MAX, color) }
+    // in a small cap, as the key row's (lay left room for its sides),
+    // centred on the key's ink, which stays on the line's baseline
+    let (w, px) = (d.width(run, .Bold), d.px)
+    let (side, ch) = (KEY_SIDE * px, (1.36 * px).round())
+    let (up, down) = d.fonts.ink(run, .Bold, px)
+    let top = (d.baseline(y) - (up - down) / 2.0 - ch / 2.0).round()
+    d.rounded_fill(x, top, w + 2.0 * side, ch, 0.25 * px, d.theme.cap())
+    d.rounded_edge(x, top, w + 2.0 * side, ch, 0.25 * px, 1.0, d.theme.cap_edge())
+    d.text(run, .Bold, x + side, y, std.f32.MAX, d.theme.text()) + side
+}
+
+/// A stat line's line from x ("14 files, +612 −148 · Not toured yet"), on the line
+/// whose top is y: in `color`, but the lines added in green and those taken out in
+/// red, a little dimmed, so its figures read as facts. Returns where it ends.
+pub fn Draw.stat(mut d: Draw, line: str, x: f32, y: f32, color: [u8; 4]) -> f32 {
+    let (green, red) = (figure_tone(d.theme, d.theme.green), figure_tone(d.theme, d.theme.red))
+    let x = x
+    let first = true
+    for word in line.split(" ") {
+        let tone = if figures(word, "+") {
+            green
+        } else if figures(word, "−") || figures(word, "-") {
+            red
+        } else {
+            color
+        }
+        x = d.text(if first { "$word" } else { " $word" }, .Regular, x, y, std.f32.MAX, tone)
+        first = false
+    }
+    x
+}
+
+/// A stat line's coloured figures' tone: a dark theme's lifted halfway to the foreground.
+priv fn figure_tone(t: draw.theme.Theme, c: draw.theme.Rgb) -> [u8; 4] {
+    if !(draw.theme.luminance(t.bg) < draw.theme.luminance(t.fg)) { return draw.theme.faint(c, FIGURES) }
+    let b = draw.theme.bright(c)
+    draw.theme.solid(draw.theme.Rgb { r: half(b.r, t.fg.r), g: half(b.g, t.fg.g), b: half(b.b, t.fg.b) })
+}
+
+priv fn half(a: u8, b: u8) -> u8 { ((a.to_u16() + b.to_u16()) / 2).to_u8() }
+
+/// Is a word figures after `sign` ("+612,")?
+priv fn figures(word: str, sign: str) -> bool {
+    if !word.starts_with(sign) || word.len() == sign.len() { return false }
+    let end = word.len()
+    while end > sign.len() && word[..end].ends_with(",") { end -= 1 }
+    for c: u32 in word[sign.len()..end].chars() { if !is_figure(c) { return false } }
+    true
+}
+
+/// How strong a stat line's coloured figures are.
+priv const FIGURES: f32 = 0.85
+
+/// A figure, plain or tabular (font.blood's `tabular`).
+priv fn is_figure(c: u32) -> bool { c >= '0' && c <= '9' || c >= 0xE000 && c <= 0xE009 }

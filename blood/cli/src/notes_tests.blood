@@ -1,0 +1,61 @@
+namespace cmd.notes
+
+priv fn file_text() -> str {
+    let s: str = "## Findings\n\nChecked the parser and ran its tests.\n\n## Notes\n\n"
+    s.push("- `docs/x.md` still says y.\n- A follow-up: z deserves a task.\n")
+    s
+}
+
+test "notes are the notes part" {
+    let notes = notes_of(file_text()) ?? ""
+    assert notes == "- `docs/x.md` still says y.\n- A follow-up: z deserves a task."
+    assert count(notes) == 2
+}
+
+test "no notes part or none is no notes" {
+    assert notes_of("## Findings\n\nAll good.") is .None
+    assert notes_of("Approved: checked a and b.") is .None
+    assert notes_of("## Findings\n\nok\n\n## Notes\n\nNone.\n") is .None
+    assert notes_of("## Notes\n\n## Findings\n\nok") is .None
+}
+
+test "notes end at the next heading" {
+    let text = "## Notes\n\nOne thing.\n\nAnother thing.\n\n## Findings\n\nThe bug."
+    let notes = notes_of(text) ?? ""
+    assert notes == "One thing.\n\nAnother thing."
+    assert count(notes) == 2
+}
+
+test "numbered items count and nested ones dont" {
+    assert count("1. a\n   - detail\n2) b") == 2
+}
+
+test "without notes keeps only the findings" {
+    assert without_notes(file_text()) == "## Findings\n\nChecked the parser and ran its tests."
+    let after = "## Notes\n\n- x\n\n## Findings\n\nThe bug."
+    assert without_notes(after) == "## Findings\n\nThe bug."
+    assert without_notes("Just findings.") == "Just findings."
+}
+
+test "with notes reads the last findings file" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let f = "${env.dir}/BP-1.review-1.findings.md"
+        std.sys.write_text(f, file_text())?
+        let t: Vec<bp.json.Field> = [bp.json.Field {
+            key: "review",
+            value: .Dict([bp.json.Field { key: "findings", value: .Str(f.clone()) }]),
+        }]
+        assert with_notes(t) == " with 2 notes"
+        std.sys.write_text(f, "## Findings\n\nok\n\n## Notes\n\n- one\n")?
+        assert with_notes(t) == " with 1 note"
+        std.sys.write_text(f, "## Findings\n\nok\n")?
+        assert with_notes(t) == ""
+        let none: Vec<bp.json.Field> = [bp.json.Field {
+            key: "review",
+            value: .Dict([bp.json.Field { key: "findings", value: .Null }]),
+        }]
+        assert with_notes(none) == ""
+    }
+}

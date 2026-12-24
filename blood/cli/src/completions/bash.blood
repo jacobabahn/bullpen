@@ -1,0 +1,97 @@
+/// bash's completion script: sourced (or put in bash-completion's completions folder as
+/// `bullpen`), it registers `_bullpen` with complete.
+namespace cmd.completions.bash
+
+const HEAD: str = r#"_bullpen_ids() {
+  local repo=() i
+  for (( i = 2; i < COMP_CWORD; i++ )); do
+    case ${COMP_WORDS[i]} in
+      --repo)
+        if [[ ${COMP_WORDS[i+1]} == = ]]; then
+          repo=(--repo "${COMP_WORDS[i+2]/#\~/$HOME}")
+        else
+          repo=(--repo "${COMP_WORDS[i+1]/#\~/$HOME}")
+        fi ;;
+    esac
+  done
+  bullpen _complete ids "${repo[@]}" 2>/dev/null | cut -f1
+}
+
+_bullpen() {
+  local cur=${COMP_WORDS[COMP_CWORD]} prev=${COMP_WORDS[COMP_CWORD-1]}
+  if [[ $cur == = ]]; then
+    cur=""
+  elif [[ $prev == = ]]; then
+    prev=${COMP_WORDS[COMP_CWORD-2]}
+  fi
+  if (( COMP_CWORD == 1 )); then
+"#;
+
+const TAIL: str = r#"  esac
+  if [[ $prev == --repo ]]; then
+    COMPREPLY=($(compgen -W "$(bullpen _complete repos 2>/dev/null)" -- "$cur"))
+  elif [[ " $files " == *" $prev "* ]]; then
+    COMPREPLY=($(compgen -f -- "$cur"))
+  elif [[ " $texts " == *" $prev "* ]]; then
+    COMPREPLY=()
+  elif [[ $cur == -* ]]; then
+    COMPREPLY=($(compgen -W "$opts" -- "$cur"))
+  else
+    (( ids )) && words="$words $(_bullpen_ids)"
+    COMPREPLY=($(compgen -W "$words" -- "$cur"))
+  fi
+}
+
+complete -F _bullpen bullpen
+"#;
+
+pub fn script(cmds: [cmd.completions.Cmd]) -> str {
+    let names: Vec<str> = []
+    for c in cmds { names.push(c.name.clone()) }
+    let out: str = HEAD.clone()
+    out.push("    COMPREPLY=($(compgen -W \"")
+    out.push(std.text.join(names, " "))
+    out.push(r#"" -- "$cur"))
+    return
+  fi
+"#)
+    out.push(r#"  local opts="" files="" texts="" words="" ids=0
+  case "${COMP_WORDS[1]} $prev" in
+"#)
+    for c in cmds {
+        for o in c.opts {
+            if o.takes is .Choices(choices) {
+                let all = std.text.join(choices, " ")
+                out.push("    \"${c.name} ${o.name}\") ")
+                out.push("COMPREPLY=($(compgen -W \"$all\" -- \"$$cur\")); return ;;\n")
+            }
+        }
+    }
+    out.push(r#"  esac
+  case ${COMP_WORDS[1]} in
+"#)
+    for c in cmds {
+        let opts: Vec<str> = []
+        for o in c.opts { opts.push(o.name.clone()) }
+        let files = options(c, true)
+        let texts = options(c, false)
+        let opts_line = std.text.join(opts, " ")
+        let files_line = std.text.join(files, " ")
+        let texts_line = std.text.join(texts, " ")
+        let words_line = std.text.join(c.words(), " ")
+        let ids: u8 = if c.takes_ids() { 1 } else { 0 }
+        out.push("    ${c.name}) opts=\"$opts_line\"; files=\"$files_line\"; texts=\"$texts_line\"; ")
+        out.push("words=\"$words_line\"; ids=$ids ;;\n")
+    }
+    out.push(TAIL.clone())
+    out
+}
+
+priv fn options(c: cmd.completions.Cmd, files: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for o in c.opts {
+        let take = if files { o.takes is .Files } else { o.takes is .Text(_) }
+        if take { out.push(o.name.clone()) }
+    }
+    out
+}

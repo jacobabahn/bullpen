@@ -1,0 +1,606 @@
+/// Getting around: `go`, `hide` and `adopt`, and putting a repo's panes
+/// where they belong (relink.rs). `repo_or_here` is the repo a `--repo` names (`say`'s
+/// too).
+namespace cmd.go
+
+priv fn go_next_help() -> str {
+    let help = "the next task that needs you, or ask of the chief's (mission control answers it); "
+    help.push("once none does, the board on one ready to accept")
+    help
+}
+
+priv fn go_repo_help() -> str {
+    let help = "the repository the task is in (default: the pane's, else this folder's; this folder's too when "
+    help.push("the pane coordinates several)")
+    help
+}
+
+const GO: [cmd.args.Arg; 10] = [
+    cmd.args.pos("id", .Maybe, "the task (default: the coordinator)"),
+    cmd.args.flag("--next", go_next_help()),
+    cmd.args.flag("--all-repos", "with --next: in any repository bullpen knows, not just this one"),
+    cmd.args.flag("--board", "the task board (with an ID: the task's board, with that task selected)"),
+    cmd.args.flag("--review", "the task's reviewer, not its worker"),
+    cmd.args.value("--from", "FROM_BLOCK", "the pane you're in (default: this one)"),
+    cmd.args.value("--session", "SESSION", "the session you're in (key bindings pass it)"),
+    cmd.args.value("--repo", "REPO", go_repo_help()),
+    cmd.args.flag("--json", "print the target instead of focusing it"),
+    cmd.args.flag("--switch", "and have the Rex app show the pane's session (mission control's ⏎)"),
+]
+
+const HIDE: [cmd.args.Arg; 2] = [
+    cmd.args.value("--from", "FROM_BLOCK", "the pane to put away (default: this one)"),
+    cmd.args.value("--session", "SESSION", "the session you're in (key bindings pass it)"),
+]
+
+const ADOPT: [cmd.args.Arg; 1] = [cmd.args.pos("ID", .Many, "the tasks")]
+
+/// `go`'s arguments, which a `go --next` that finds nothing changes as it goes on.
+priv struct Go {
+    id: str
+    next: bool
+    all_repos: bool
+    board: bool
+    review: bool
+    from_block: str
+    session: str
+    repo: str
+    json: bool
+    switch: bool
+}
+
+priv fn from_block(a: cmd.args.Args) -> str needs { bp.Sys } {
+    if a.opt("--from") is .Some(v) { return "$v" }
+    if bp.Env.var("REX_BLOCK") is .Some(v) { return "$v" }
+    ""
+}
+
+priv fn go_target(
+    repo: bp.repo.Repo,
+    g: Go,
+) -> (bp.repo.Repo, str, str, str) needs { bp.Sys } fails { bp.Fail } {
+    if !g.next {
+        let (session, block, name) = pane_target(repo, g)?
+        return (repo.clone(), session, block, name)
+    }
+    let stop = next_stop(repo, g)?
+    match move stop {
+        .Task(r, t) => {
+            let (session, block) = needing(t)
+            let id = bp.json.s(t, "id")
+            let name = if r.dir == repo.dir { "$id" } else { "${r.name()} $id" }
+            (r, session, block, name)
+        },
+        .Ask(a) => fail bp.said("the chief's ask ${bp.json.s(a, "id")} is next: mission control answers it"),
+    }
+}
+
+priv enum Stop {
+    Task(bp.repo.Repo, Vec<bp.json.Field>)
+    Ask(Vec<bp.json.Field>)
+}
+
+priv fn Stop.since(s: Stop) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    match s {
+        .Task(_, t) => bp.timeutil.parse(since(t)),
+        .Ask(a) => bp.timeutil.parse(bp.json.s(a, "made")),
+    }
+}
+
+/// The one that has waited longest first.
+priv fn by_time(mut stops: Vec<Stop>) needs { bp.Sys } { stops.sort_by_key { stop => stop.since() } }
+
+priv fn next_stop(repo: bp.repo.Repo, g: Go) -> Stop needs { bp.Sys } fails { bp.Fail } {
+    let c = pane_coordinator(repo, g.from_block)?
+    let stops: Vec<Stop> = []
+    let tasks = repo.tasks()?
+    for t in move tasks {
+        if bp.json.s(t, "status") == "needs" && !needing(t).1.is_empty()
+            && cmd.coordinators.on_board(repo, bp.json.lent(c), t)? {
+            stops.push(.Task(repo.clone(), t))
+        }
+    }
+    if g.all_repos {
+        // and every other repository's, whoever's board they're on
+        let repos = bp.repo.known_repos()?
+        for r in move repos {
+            if r.dir == repo.dir { continue }
+            let tasks = r.tasks()?
+            for t in move tasks {
+                if bp.json.s(t, "status") == "needs" && !needing(t).1.is_empty() {
+                    stops.push(.Task(r.clone(), t))
+                }
+            }
+        }
+    }
+    let here = repo.root.clone()
+    let asks = cmd.chief.asks.all()
+    for a in move asks {
+        if bp.json.get(a, "answer") is .None && (g.all_repos || bp.json.s(a, "folder") == here) {
+            stops.push(.Ask(a))
+        }
+    }
+    by_time(mut stops)
+    let asked = false
+    let kept: Vec<Stop> = []
+    for stop in move stops {
+        match move stop {
+            .Task(r, t) => kept.push(.Task(r, t)),
+            .Ask(a) => {
+                if !asked {
+                    asked = true
+                    kept.push(.Ask(a))
+                }
+            },
+        }
+    }
+    if kept.is_empty() {
+        let any = if g.all_repos { " in any repository" } else { "" }
+        fail bp.said("nothing needs you$any")
+    }
+    let mission = cmd.mission.pane() ?? ""
+    let found = kept.len()
+    for k in 0..kept.len() {
+        let hit = match kept[k] {
+            .Task(_, t) => needing(t).1 == g.from_block,
+            .Ask(_) => !mission.is_empty() && mission == g.from_block,
+        }
+        if hit {
+            found = k
+            break
+        }
+    }
+    let i = if found < kept.len() { (found + 1) % kept.len() } else { 0 }
+    let .Some(chosen) = kept.try_remove(i) else { fail bp.said("nothing needs you") }
+    chosen
+}
+
+priv fn to_ask(a: [bp.json.Field], g: Go) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(a, "id")
+    if g.json {
+        let block = cmd.mission.pane()
+        let said: bp.json.Value = .Dict([
+            bp.json.of("ask", bp.json.text(id)),
+            bp.json.of("block", bp.json.opt(block)),
+            bp.json.of("name", bp.json.text("the chief's ask $id")),
+        ])
+        bp.println(bp.json.dumps_line(said))
+        return 0
+    }
+    let _ = cmd.mission.bring_up(.Some(id.to_owned()))?
+    0
+}
+
+/// When the task entered its status (else was last saved), to order by.
+priv fn since(t: [bp.json.Field]) -> str {
+    let a = bp.json.s(t, "since")
+    if !a.is_empty() { return "$a" }
+    let b = bp.json.s(t, "updated")
+    if !b.is_empty() { return "$b" }
+    ""
+}
+
+/// (session, block) of the pane of a task that needs you: its reviewer's when the
+/// reviewer is what stopped (and still has a pane), else its worker's.
+priv fn needing(t: [bp.json.Field]) -> (str, str) {
+    if bp.task.on_reviewer(t) && !cmd.agents.pane(t, "reviewer").1.is_empty() {
+        return cmd.agents.pane(t, "reviewer")
+    }
+    cmd.agents.pane(t, "worker")
+}
+
+priv fn replace_once(s: str, from: str, to: str) -> str {
+    let at = s.find(from) ?? s.len()
+    if at >= s.len() { return "$s" }
+    "${s[..at]}$to${s[at + from.len()..]}"
+}
+
+/// `go --next` once nothing needs you: (repo, task) of the task ready to accept, else
+/// finished, that has waited longest, on a board (the pane's coordinator's, in this
+/// repository), or None.
+priv fn next_to_accept(
+    repo: bp.repo.Repo,
+    g: Go,
+) -> Option<(bp.repo.Repo, Vec<bp.json.Field>)> needs { bp.Sys } fails { bp.Fail } {
+    let c = pane_coordinator(repo, g.from_block)?
+    let found: Vec<(bp.repo.Repo, Vec<bp.json.Field>)> = []
+    let tasks = repo.tasks()?
+    for t in move tasks {
+        if bp.task.awaits_accept(bp.json.s(t, "status"))
+            && cmd.coordinators.on_board(repo, bp.json.lent(c), t)? {
+            found.push((repo.clone(), t))
+        }
+    }
+    if g.all_repos {
+        let repos = bp.repo.known_repos()?
+        for r in move repos {
+            if r.dir != repo.dir {
+                let tasks = r.tasks()?
+                for t in move tasks {
+                    if bp.task.awaits_accept(bp.json.s(t, "status")) { found.push((r.clone(), t)) }
+                }
+            }
+        }
+    }
+    let boarded: Vec<(bp.repo.Repo, Vec<bp.json.Field>)> = []
+    for pair in move found {
+        let (r, t) = pair
+        if (try task_board(r, t)) is .Ok(_) { boarded.push((r, t)) }
+    }
+    boarded.sort_by_key { pair => (bp.json.s(pair.1, "status") != "ready", since(pair.1)) }
+    if boarded.is_empty() { return .None }
+    let .Some(first) = boarded.try_remove(0) else { return .None }
+    .Some(first)
+}
+
+/// (session, block, name) of a task's pane, its reviewer's, the coordinator's or the board's.
+priv fn pane_target(repo: bp.repo.Repo, g: Go) -> (str, str, str) needs { bp.Sys } fails { bp.Fail } {
+    if !g.id.is_empty() && g.board {
+        let (_, b) = task_board(repo, repo.task(g.id)?)?
+        return (cmd.host.text(b, "session"), cmd.host.text(b, "block"), "board")
+    }
+    if !g.id.is_empty() && g.review {
+        let t = repo.task(g.id)?
+        let (session, block) = cmd.agents.pane(t, "reviewer")
+        let id = bp.json.s(t, "id")
+        if block.is_empty() { fail bp.said("$id has no reviewer running") }
+        return (session, block, "${id}'s reviewer")
+    }
+    if !g.id.is_empty() {
+        let t = repo.task(g.id)?
+        let (session, block) = cmd.agents.pane(t, "worker")
+        let id = bp.json.s(t, "id")
+        if block.is_empty() {
+            let hint: str = if bp.json.s(t, "status") == "stopped" {
+                "`bullpen resume $id` starts it again"
+            } else {
+                replace_once(replace_once(bp.task.is_status(t), "$id is ", "it's "), "$id ", "it ")
+            }
+            fail bp.said("$id has no pane: $hint")
+        }
+        return (session, block, "$id")
+    }
+    let .Some(c) = coordinator_for(repo, g.from_block)? else {
+        fail bp.said("no coordinator: run `bullpen up`")
+    }
+    if g.board {
+        let .Some(b) = any_board(repo, c) else { fail bp.said("no board: run `bullpen up`") }
+        return (cmd.host.text(b, "session"), cmd.host.text(b, "block"), "board")
+    }
+    (cmd.host.text(c, "session"), cmd.host.text(c, "block"), "coordinator")
+}
+
+/// Coordinator c's board, else the first coordinator's that has one.
+priv fn any_board(repo: bp.repo.Repo, c: [bp.json.Field]) -> Option<Vec<bp.json.Field>> {
+    if bp.json.yes(c, "board") {
+        let o = bp.json.obj(c, "board")
+        if o.is_empty() { return .None }
+        return .Some(o.to_vec())
+    }
+    for o in cmd.coordinators.coordinators(repo) {
+        if bp.json.yes(o, "board") {
+            let b = bp.json.obj(o, "board")
+            if b.is_empty() { return .None }
+            return .Some(b.to_vec())
+        }
+    }
+    .None
+}
+
+/// (coordinator, board) of a board that shows the task: its owner's, else any other
+/// that shows it (one showing other coordinators' tasks too).
+priv fn task_board(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+) -> (Vec<bp.json.Field>, Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    let own = cmd.coordinators.home_of(repo, t)?
+    let boards: Vec<Vec<bp.json.Field>> = []
+    boards.push(own.clone())
+    for c in cmd.coordinators.coordinators(repo) { boards.push(c.to_vec()) }
+    boards.retain { c => bp.json.yes(c, "board") }
+    if boards.is_empty() { fail bp.said("no board: run `bullpen up`") }
+    let shows: Vec<Vec<bp.json.Field>> = []
+    for c in move boards {
+        if cmd.coordinators.on_board(repo, .Some(c.view_of()), t)? { shows.push(c) }
+    }
+    // a board that's running first: one that was quit would only fail
+    let pick: Option<u64> = .None
+    for i in 0..shows.len() {
+        let b = bp.json.obj(shows[i], "board")
+        if cmd.rex.alive(bp.json.s(b, "session"), bp.json.s(b, "block"))? {
+            pick = .Some(i)
+            break
+        }
+    }
+    let idx: Option<u64> = if pick is .Some(i) { .Some(i) } else if !shows.is_empty() { .Some(0) } else { .None }
+    let .Some(idx) = idx else {
+        let said = "no board shows ${bp.json.s(t, "id")}: it is ${cmd.host.text(own, "id")}'s, which has no board "
+        said.push("(o on a board shows it)")
+        fail bp.said(said)
+    }
+    let c = shows[idx].clone()
+    let b = bp.json.obj(c, "board").to_vec()
+    (c, b)
+}
+
+/// Ask the board the task is on to select it. The board reads select/<its coordinator>
+/// when the state directory changes, selects the task and removes the file; it ignores
+/// one older than 30 seconds (no board read it then).
+priv fn select_on_board(repo: bp.repo.Repo, tid: str) needs { bp.Sys } fails { bp.Fail } {
+    let t = repo.task(tid)?
+    let (c, _) = task_board(repo, t)?
+    let id = cmd.host.text(c, "id")
+    let cid = if !id.is_empty() { id } else { "board" }
+    let path = std.path.join(std.path.join(repo.dir, "select"), bp.paths.safe(cid))
+    let _ = bp.files.make_dirs(std.path.join(repo.dir, "select"))?
+    let t2 = repo.task(tid)?
+    let _ = bp.files.write(path, "${bp.json.s(t2, "id")}\n")?
+}
+
+/// The coordinator a pane goes with (pane_coordinator), else the primary one.
+priv fn coordinator_for(
+    repo: bp.repo.Repo,
+    block: str,
+) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let pc = pane_coordinator(repo, block)?
+    match move pc {
+        .Some(c) => return .Some(c),
+        .None => {},
+    }
+    if cmd.coordinators.primary(repo) is .Some(c) { return .Some(c.to_vec()) }
+    .None
+}
+
+/// The coordinator a pane goes with: itself, the one beside its board, or the one
+/// owning its task; None for any other pane.
+priv fn pane_coordinator(
+    repo: bp.repo.Repo,
+    block: str,
+) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    if cmd.coordinators.coordinator_at(repo, block, true) is .Some(c) { return .Some(c.to_vec()) }
+    if block.is_empty() { return .None }
+    let path = std.path.join(
+        std.path.join(bp.paths.state(), "blocks"),
+        "${bp.paths.safe(block)}.json",
+    )
+    let entry: Vec<bp.json.Field> = bp.json.read_obj(path)? ?? []
+    let role = bp.json.s(entry, "role")
+    if bp.json.s(entry, "repo") == repo.root_str() && role != "coordinator" && role != "board" {
+        let words = bp.rs.words(role)
+        let tid: view str = if words.is_empty() { "" } else { words[0] }
+        let found: Option<Vec<bp.json.Field>> = try {
+            let t = repo.task(tid)?
+            if cmd.coordinators.owner(repo, t) is .Some(o) { .Some(o.to_vec()) } else { .None }
+        } catch {
+            _ => .None
+        }
+        return found
+    }
+    .None
+}
+
+/// The session to relink in: --session, else the one this runs in, else stored.
+priv fn relink_session(g: Go, stored: str) -> str needs { bp.Sys } {
+    let here = bp.rex.session_here()
+    if !g.session.is_empty() { return "${g.session}" }
+    if !here.is_empty() { return here }
+    if !stored.is_empty() { return "$stored" }
+    ""
+}
+
+/// `go`: focus a task's pane (or the coordinator's, or the board's).
+pub fn cmd_go(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("go", argv, GO)?
+    let g = Go {
+        id: "${a.arg("id") ?? ""}",
+        next: a.flag("--next"),
+        all_repos: a.flag("--all-repos"),
+        board: a.flag("--board"),
+        review: a.flag("--review"),
+        from_block: from_block(a),
+        session: "${a.opt("--session") ?? ""}",
+        repo: "${a.opt("--repo") ?? ""}",
+        json: a.flag("--json"),
+        switch: a.flag("--switch"),
+    }
+    if g.all_repos && !g.next { fail bp.said("--all-repos goes with --next") }
+    let home: bp.repo.Repo = match a.opt("--from") {
+        .Some(from) if g.repo.is_empty() => bp.repo.find_repo_from_afar(from)?,
+        _ => repo_or_here(g.repo, g.from_block)?,
+    }
+    if g.board && g.id.is_empty() { home = board_for_go(home, g)? }
+    if g.next {
+        let ask: Option<Vec<bp.json.Field>> = try {
+            let stop = next_stop(home, g)?
+            match move stop {
+                .Ask(a) => .Some(a),
+                .Task(_, _) => .None,
+            }
+        } catch {
+            _ => .None
+        }
+        match move ask {
+            .Some(a) => return to_ask(a, g)?,
+            .None => {},
+        }
+    }
+    let target = try go_target(home, g)
+    let (repo, session, block, name) = match move target {
+        .Ok(t) => t,
+        .Err(.Said { msg }) => {
+            if !(g.next && msg.starts_with("nothing needs you")) { fail bp.said(msg) }
+            let boards = cmd.coordinators.coordinators(home).any({ c => bp.json.yes(c, "board") })
+            if boards {
+                // a board that was quit starts again, as `go --board` does
+                home = board_for_go(home, g)?
+            }
+            let next = next_to_accept(home, g)?
+            match move next {
+                .Some((r, t)) => {
+                    // nothing needs you, but something is yours to accept or close: the board, on it
+                    let id = bp.json.s(t, "id")
+                    let shown_name = if r.dir == home.dir { "$id" } else { "${r.name()} $id" }
+                    cmd.lines.eprintln("bullpen: $msg; $shown_name is ${bp.json.s(t, "status")}, on the board")
+                    g.next = false
+                    g.board = true
+                    g.id = "$id"
+                    home = r
+                },
+                .None => {
+                    if boards {
+                        // A key that does nothing looks broken: show the board, where that's plain.
+                        cmd.lines.eprintln("bullpen: $msg; showing the board")
+                        g.next = false
+                        g.board = true
+                    } else {
+                        fail bp.said(msg)
+                    }
+                },
+            }
+            go_target(home, g)?
+        },
+        .Err(e) => fail e,
+    }
+    if !cmd.rex.alive(session, block)? {
+        cmd.go.relink.relink(mut repo, relink_session(g, session))?
+        home = bp.repo.Repo.new(home.root)?
+        let (r2, s2, b2, n2) = go_target(home, g)?
+        repo = r2
+        session = s2
+        block = b2
+        name = n2
+        if !cmd.rex.alive(session, block)? { fail bp.said("${name}'s pane is gone") }
+    }
+    if g.json {
+        let out: bp.json.Value = .Dict([
+            bp.json.of("session", if session.is_empty() { .Null } else { bp.json.text(session) }),
+            bp.json.of("block", bp.json.text(block)),
+            bp.json.of("name", bp.json.text(name)),
+        ])
+        bp.println(bp.json.dumps_line(out))
+    } else {
+        if g.board && !g.id.is_empty() { select_on_board(repo, g.id)? }
+        cmd.panes.show(repo, session, block)?
+        if g.switch { switch_to(session, block, name)? }
+    }
+    0
+}
+
+/// `go --switch`: the pane is shown and focused in its own session; have the app show
+/// that session, on the pane's window. The pane itself doesn't move.
+priv fn switch_to(session: str, block: str, name: str) needs { bp.Sys } fails { bp.Fail } {
+    let view = cmd.rex.rex_view(session)?
+    let found = cmd.rex.find_pane(bp.json.lent(view), block, "")
+    let window: Option<str> = if found is .Some(w) {
+        if w.window is .Some(win) { .Some("$win") } else { .None }
+    } else {
+        .None
+    }
+    match cmd.rex.rex_select(session, window)? {
+        .None => (),
+        .Some(why) => fail bp.said("${name}'s pane is up in its own session, but Rex didn't show it: $why"),
+    }
+}
+
+/// `go --board`: when the board it would show isn't running, start the pane's
+/// coordinator's (as `up` would), rather than refuse. The repo, read again if a Rex
+/// restart had to be caught up with.
+priv fn board_for_go(move repo: bp.repo.Repo, g: Go) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    let c = coordinator_for(repo, g.from_block)?
+    if c.is_some() && !cmd.coordinators.alive(bp.json.lent(c))? {
+        let stored: str = if c is .Some(o) { cmd.host.text(o, "session") } else { "" }
+        cmd.go.relink.relink(mut repo, relink_session(g, stored))?
+        repo = bp.repo.Repo.new(repo.root)?
+        c = coordinator_for(repo, g.from_block)?
+    }
+    let .Some(c) = c else { return repo }
+    if !cmd.coordinators.alive(.Some(c.view_of()))? {
+        return repo // go_target says why
+    }
+    let up = match any_board(repo, c) {
+        .Some(b) => cmd.rex.alive(bp.json.s(b, "session"), bp.json.s(b, "block"))?,
+        .None => false,
+    }
+    if !up {
+        let _ = cmd.board.ensure_board(mut repo, cmd.host.text(c, "session"), cmd.host.text(c, "id"), false)?
+    }
+    repo
+}
+
+/// The repository a `--repo` names: a path, else a known repository's folder name; with
+/// none, the one pane block or this folder belongs to.
+pub fn repo_or_here(path: str, block: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    if path.is_empty() { return bp.repo.find_repo(.Some("$block"))? }
+    if !bp.files.exists(path) {
+        if bp.repo.known_named(path)? is .Some(repo) { return repo }
+    }
+    let repo = bp.repo.Repo.new(cmd.board.realpath(path))?
+    if !bp.files.exists(std.path.join(repo.dir, "config.json")) {
+        fail bp.said("bullpen has no tasks for $path: `bullpen repos` lists the repositories it knows")
+    }
+    repo
+}
+
+/// `hide`: put the worker or reviewer pane you're in away (back into its capsule, or into
+/// the background) and go back to the board. Exits 3 if its placement has no away (a tab
+/// of its own), or it isn't one of bullpen's panes, so a key binding can let the key through.
+pub fn cmd_hide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("hide", argv, HIDE)?
+    let from = from_block(a)
+    let found = bp.repo.lookup_block(.Some("$from"))?
+    let .Some((repo, role)) = found else { return 3 }
+    if role == "coordinator" || role == "board" { return 3 }
+    let words = bp.rs.words(role)
+    let tid: view str = if words.is_empty() { "" } else { words[0] }
+    let t = repo.task(tid)?
+    let who = if role.ends_with(" review") { "reviewer" } else { "worker" }
+    let session: str = if a.opt("--session") is .Some(s) && !s.is_empty() {
+        "$s"
+    } else {
+        let (sess, _) = cmd.agents.pane(t, who)
+        sess
+    }
+    if !cmd.panes.hide(repo, session, from)? { return 3 }
+    let c = cmd.coordinators.home_of(repo, t)?
+    let ps: Vec<Vec<bp.json.Field>> = []
+    ps.push(bp.json.obj(c, "board").to_vec())
+    ps.push(c.clone())
+    for p in ps {
+        if cmd.rex.alive(bp.json.s(p, "session"), bp.json.s(p, "block"))? {
+            let block_text = cmd.host.text(p, "block")
+            cmd.rex.rex_focus(bp.json.s(p, "session"), block_text)?
+            break
+        }
+    }
+    0
+}
+
+/// `adopt`: make the coordinator in this pane the task's own: its news comes here.
+pub fn cmd_adopt(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("adopt", argv, ADOPT)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let c: Vec<bp.json.Field> = if cmd.coordinators.calling_coordinator(repo) is .Some(found) {
+        found.to_vec()
+    } else {
+        fail bp.said("run `adopt` from a coordinator's own pane (`bullpen up --here` makes one)")
+    }
+    let cid = bp.json.cloned(c, "id")
+    for tid in a.args("ID") {
+        let t = repo.task(tid)?
+        let id = bp.json.s(t, "id").to_owned()
+        let was = bp.json.cloned(t, "coordinator")
+        if was == cid {
+            bp.println("$id is yours already")
+            continue
+        }
+        bp.json.set(mut t, "coordinator", cid.clone())
+        cmd.saves.save(repo, mut t)?
+        let was_text: str = if bp.json.truthy(was) { bp.json.py_str(was) } else { "nobody" }
+        bp.println("$id is yours now (was ${was_text}'s): its news comes here")
+    }
+    let session = cmd.coordinators.session_for(repo, .None)?
+    if !session.is_empty() {
+        cmd.panes.gather(repo, session)? // its panes move to this coordinator's tab
+    }
+    0
+}

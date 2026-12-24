@@ -1,0 +1,176 @@
+namespace draw.hint
+
+/// The code font's em when its advance is a cell `cw` wide (the tour's `Sizes::code`).
+priv fn code_px(cw: f32) -> f32 { cw / 0.6 }
+
+/// Text drawn white from (x, 40) on a clear image 400 wide; its alpha.
+priv fn drawn(mut f: draw.font.Fonts, text: str, weight: draw.font.Weight, px: f32, x: f32) -> Vec<u8> {
+    let pm = draw.skia.Pixmap.new(400, 80) ?? bp.never("a pixmap")
+    let _ = f.draw(mut pm, text, weight, px, x, 40.0, [255, 255, 255, 255])
+    [pm.data[i * 4 + 3] for i in 0u64..400 * 80]
+}
+
+priv fn row_of(a: [u8], y: u64) -> [u8] from { a } { a[y * 400..(y + 1) * 400] }
+
+/// The alphas of a row's ink, in runs.
+priv fn runs(row: [u8]) -> Vec<Vec<u8>> {
+    let out: Vec<Vec<u8>> = []
+    let on = false
+    for a in row {
+        if a != 0 {
+            if !on { out.push([]) }
+            let n = out.len()
+            out[n - 1].push(a)
+        }
+        on = a != 0
+    }
+    out
+}
+
+priv fn solid(run: [u8]) -> bool {
+    for a in run {
+        if a != 255 { return false }
+    }
+    true
+}
+
+test "the code font's m has each stem solid at the tour's cell" {
+    // unhinted, at a 19×37 cell its middle stem was 192/255/192 and its outer ones 255/255/128
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.mono()
+        let px = code_px(19.0)
+        let a = drawn(mut f, "m", .Regular, px, 0.0)
+        let stems = runs(row_of(a, (40.0 - 0.55 * px / 2.0).to_u64()))
+        assert stems.len() == 3
+        for s in stems { assert s.len() >= 2 && solid(s) }
+    }
+}
+
+test "stems are solid wherever the pen falls" {
+    provide { bp.Sys } {
+        for k in 0u64..3 {
+            let f = if k < 2 { draw.font.Fonts.builtin() } else { draw.font.Fonts.mono() }
+            let sizes: [f32; 3] = [13.6, 27.2, code_px(16.0)]
+            let px = sizes[k]
+            for x in [10.0f32, 10.25, 10.5, 10.75] {
+                let a = drawn(mut f, "lIl", .Regular, px, x)
+                for s in runs(row_of(a, (40.0 - 0.3 * px).to_u64())) { assert solid(s) }
+            }
+        }
+    }
+}
+
+test "a letter stands on the baseline and reaches the x-height on whole rows" {
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.mono()
+        // an x-height of 17.4 pixels: it's 17 rows
+        let a = drawn(mut f, "z", .Regular, code_px(19.0), 0.0)
+        for y in [39u64, 40 - 17] {
+            let n: u64 = 0
+            for v in row_of(a, y) { if v == 255 { n += 1 } }
+            assert n > 6
+        }
+        for y in [40u64, 40 - 18] {
+            for v in row_of(a, y) { assert v == 0 }
+        }
+    }
+}
+
+/// The furthest the grid moves a point of a printable ASCII glyph.
+priv fn furthest(face: draw.ttf.Face, px: f32) -> f32 {
+    let upem = face.units_per_em().to_f32()
+    let scale = px / upem
+    let most: f32 = 0.0
+    for c in 0x21u32..0x7f {
+        let o = Outline.of(face, face.glyph_index(c) ?? 0) ?? bp.never("an outline")
+        for dx in [0.0f32, 0.25, 0.5, 0.75] {
+            let g = o.fitted(scale, upem, dx, blues(face))
+            for ps in o.contours() {
+                for q in ps {
+                    most = most.max((g.x.at(q.x) - (q.x * scale + dx)).abs())
+                    most = most.max((g.y.at(q.y) - q.y * scale).abs())
+                }
+            }
+        }
+    }
+    most
+}
+
+test "no point of a letter moves a pixel and a half" {
+    // an overshoot pulled onto its row and a bar rounded up move the counter under it
+    // by both: the code font's h at a 19×37 cell, 1.33 pixels
+    provide { bp.Sys } {
+        for f in [draw.fonts.File.Mono, draw.fonts.File.Regular, draw.fonts.File.Semibold] {
+            let face = draw.ttf.Face.parse(draw.fonts.bytes(f), 0)?
+            let sizes: [f32; 3] = if f == .Mono { [code_px(8.0), code_px(16.0), code_px(19.0)] } else {
+                [13.6, 27.2, 29.6]
+            }
+            for px in sizes { assert furthest(face, px) < 1.5 }
+        }
+    }
+}
+
+priv fn one(w: f32) -> f32 {
+    let none: [f32; 0] = []
+    let m = Map.fit([Stem { lo: 10.0, hi: 10.0 + w, len: 100.0 }], 1.0, 0.0, none, 1.0)
+    m.at(10.0 + w) - m.at(10.0)
+}
+
+test "a stem is as wide as it rounds to, up from four tenths" {
+    assert one(2.3) == 2.0
+    assert one(2.45) == 3.0
+    assert one(2.6) == 3.0
+    assert one(0.3) == 1.0
+}
+
+test "a bar on a blue keeps that edge on its row" {
+    // a bar from 0 to 2.6 on the baseline, one from 15.2 to 17.4 under an x-height of 17.4
+    let bars: Vec<Stem> = [Stem { lo: 0.0, hi: 2.6, len: 50.0 }, Stem { lo: 15.2, hi: 17.4, len: 50.0 }]
+    let m = Map.fit(move bars, 1.0, 0.0, [0.0, 17.4, 23.1], 1.0)
+    assert m.at(0.0) == 0.0 && m.at(2.6) == 3.0
+    assert m.at(15.2).round() == 15.0 && m.at(17.4) == 17.0
+    // the capitals' height, no stem on it
+    assert m.at(23.1) == 23.0
+}
+
+test "between fitted points is straight, and beyond them moves with the nearest" {
+    let m = Map { scale: 1.0, off: 0.0, fixed: [Fix { u: 1.0, px: 1.5 }, Fix { u: 3.0, px: 2.5 }] }
+    assert m.at(2.0) == 2.0
+    assert m.at(0.0) == 0.5 && m.at(5.0) == 4.5
+    assert Map { scale: 2.0, off: 0.5, fixed: [] }.at(3.0) == 6.5
+}
+
+test "a stem that would cross one fitted before it is left as it falls" {
+    let m = Map { scale: 1.0, off: 0.0, fixed: [Fix { u: 10.0, px: 10.0 }, Fix { u: 12.0, px: 12.0 }] }
+    m.add(Fix { u: 12.5, px: 11.0 }, Fix { u: 14.0, px: 13.0 }, 2)
+    assert m.fixed.len() == 2
+    m.add(Fix { u: 13.0, px: 13.0 }, Fix { u: 15.0, px: 15.0 }, 2)
+    assert m.fixed.len() == 4
+    m.add(Fix { u: 5.0, px: 5.0 }, Fix { u: 5.0, px: 5.0 }, 1)
+    assert m.fixed[0].u == 5.0 && m.fixed[1].u == 10.0 && m.fixed.len() == 5
+}
+
+test "the code font's bold has its stems solid too" {
+    // drawn heavier (it has no bold of its own) before it's fitted, not stroked after:
+    // a stroke put every edge back on a half pixel (128/255/255/128)
+    provide { bp.Sys } {
+        let f = draw.font.Fonts.mono()
+        for cw in [19.0f32, 16.0] {
+            let px = code_px(cw)
+            let a = drawn(mut f, "m lIl", .Bold, px, 0.0)
+            let stems = runs(row_of(a, (40.0 - 0.55 * px / 2.0).to_u64()))
+            assert stems.len() == 6
+            for s in stems { assert s.len() >= 3 && solid(s) }
+        }
+    }
+}
+
+test "heavier moves each edge out by half" {
+    // a clockwise square (TrueType's way round), 100 across, made 20 heavier
+    let cmds: Vec<Cmd> = [
+        .Move(p(0.0, 0.0)), .Line(p(0.0, 100.0)), .Line(p(100.0, 100.0)), .Line(p(100.0, 0.0)), .Close
+    ]
+    let ps = Outline { cmds }.heavier(20.0).points()
+    assert ps.len() == 1
+    assert ps[0] == [p(-10.0, -10.0), p(-10.0, 110.0), p(110.0, 110.0), p(110.0, -10.0)]
+}

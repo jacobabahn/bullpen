@@ -1,0 +1,26 @@
+namespace cmd.accept
+
+test "a step that failed is said on one line" {
+    // BP-100: the merge is done, so every step after it runs whatever another did
+    let e = bp.said("cannot import\n  name 'placed'")
+    let want = "BP-1 was accepted, but the merge's follow-up failed: cannot import name 'placed'"
+    assert step_failed("BP-1", "the merge's follow-up", e) == want
+    let none = "BP-1 was accepted, but the keys-changed news failed: Fail"
+    assert step_failed("BP-1", "the keys-changed news", bp.said("")) == none
+}
+
+priv fn can(t: [bp.json.Field]) -> bool { (try acceptable(t)) is .Ok(_) }
+
+test "what can be accepted" {
+    assert can([bp.json.of("status", .Str("ready"))])
+    assert can([bp.json.of("status", .Str("finished"))])
+    assert !can([bp.json.of("status", .Str("working"))])
+    assert !can([bp.json.of("status", .Str("done"))])
+    // merged on GitHub: whatever its status
+    let gh: Vec<bp.json.Field> = [bp.json.of("state", .Str("merged"))]
+    assert can([bp.json.of("status", .Str("working")), bp.json.of("gh", .Dict(gh))])
+    // a branch to be kept: finished, as any other
+    assert can([bp.json.of("status", .Str("finished")), bp.json.of("keep_branch", .Bool(true))])
+    assert !can([bp.json.of("status", .Str("working")), bp.json.of("keep_branch", .Bool(true))])
+    assert !can([bp.json.of("status", .Str("done")), bp.json.of("keep_branch", .Bool(true))])
+}

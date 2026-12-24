@@ -1,0 +1,214 @@
+/// doctor's checks of the setup and teardown hooks a new task would get.
+namespace cmd.doctor.hooks
+
+/// The program a #! line runs: its first word, or for env, the first word after
+/// env's options (-S splits its string) and NAME=value settings.
+pub fn shebang_program(argv: [str]) -> Option<str> {
+    if argv.is_empty() { return .None }
+    let first = argv[0]
+    let is_env = match std.path.file_name_view(first) {
+        .Some(n) => n == "env",
+        .None => false,
+    }
+    if !is_env {
+        return .Some(first.clone())
+    }
+    let skip = false
+    for i in 1..argv.len() {
+        let w = argv[i]
+        if skip {
+            skip = false
+        } else if w == "-u" || w == "-C" || w == "--unset" || w == "--chdir" {
+            skip = true // their argument follows
+        } else if w.starts_with("-S") && w.char_count() > 2 {
+            return .Some(w[2..].clone()) // -Sbash
+        } else if !w.starts_with("-") && !w.contains("=") {
+            return .Some(w.clone())
+        }
+    }
+    .None
+}
+
+/// shlex.split (POSIX, no comments): the words, or None where it raises ValueError
+/// (an unclosed quote, or a backslash at the end).
+pub fn shlex_split(text: str) -> Option<Vec<str>> {
+    let words: Vec<str> = []
+    let cur: str = ""
+    let in_word = false
+    let i: u64 = 0
+    let n = text.len()
+    while i < n {
+        let d = std.text.decode_char(text, i)
+        let c = d.c
+        if c == ' ' || c == '\t' || c == '\r' || c == '\n' {
+            if in_word {
+                words.push(cur.clone())
+                cur = ""
+                in_word = false
+            }
+            i += d.len
+            continue
+        }
+        if c == '\\' {
+            i += d.len
+            if i >= n { return .None }
+            let e = std.text.decode_char(text, i)
+            cur.push(text[i..i + e.len])
+            in_word = true
+            i += e.len
+            continue
+        }
+        if c == '\'' {
+            in_word = true
+            i += d.len
+            loop {
+                if i >= n { return .None }
+                let e = std.text.decode_char(text, i)
+                if e.c == '\'' {
+                    i += e.len
+                    break
+                }
+                cur.push(text[i..i + e.len])
+                i += e.len
+            }
+            continue
+        }
+        if c == '"' {
+            in_word = true
+            i += d.len
+            loop {
+                if i >= n { return .None }
+                let e = std.text.decode_char(text, i)
+                if e.c == '"' {
+                    i += e.len
+                    break
+                }
+                if e.c == '\\' {
+                    i += e.len
+                    if i >= n { return .None }
+                    let f = std.text.decode_char(text, i)
+                    if f.c != '"' && f.c != '\\' {
+                        cur.push("\\")
+                    }
+                    cur.push(text[i..i + f.len])
+                    i += f.len
+                    continue
+                }
+                cur.push(text[i..i + e.len])
+                i += e.len
+            }
+            continue
+        }
+        cur.push(text[i..i + d.len])
+        in_word = true
+        i += d.len
+    }
+    if in_word { words.push(cur) }
+    .Some(words)
+}
+
+/// Is word something sh can run here: a program on PATH, a path, or a builtin?
+priv fn shell_word_found(word: str, cwd: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.proc.run_in(["sh", "-c", "command -v \"$1\" >/dev/null", "sh", word.clone()], cwd, false)?.ok()
+}
+
+/// The setup (or teardown) a new task would get: config.json's command, else
+/// .bullpen/<name>.sh as committed on the base. It must parse and find what it runs.
+pub fn check_hook(
+    repo: Option<bp.repo.Repo>,
+    mut asked: cmd.asked.Asked,
+    name: str,
+    why_not: Option<str>,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let .Some(repo) = repo else {
+        let why: str = match why_not {
+            .Some(w) => w.clone(),
+            .None => "not in a git repository",
+        }
+        return ("skip", "can't tell: $why")
+    }
+    let path = ".bullpen/${name}.sh"
+    if bp.json.yes(repo.cfg, name) {
+        let cmd: str = if bp.json.at(repo.cfg, name) is .Some(v) {
+            bp.json.py_str(v.clone())
+        } else {
+            ""
+        }
+        let source = "config.json's $name"
+        if !bp.proc.run(["sh", "-n", "-c", cmd.clone()], false)?.ok() {
+            return (
+                "fail",
+                "$source isn't valid sh: fix it with `bullpen config --$name \"<cmd>\"`",
+            )
+        }
+        let word: str = match shlex_split(cmd) {
+            .Some(ws) => if ws.is_empty() { "" } else { ws[0].clone() },
+            .None => "",
+        }
+        if !word.is_empty() && !word.contains("=") && !shell_word_found(word, repo.root)? {
+            return (
+                "fail",
+                "$source runs $word, which isn't on PATH: install it, or fix the command",
+            )
+        }
+        return ("ok", "$source: $cmd")
+    }
+    let r = asked.base_ref(repo)?
+    let p = bp.proc.git(repo.root, ["show", "${r}:$path"], false)?
+    if !p.ok() || bp.text.strip(p.stdout).is_empty() {
+        if bp.files.exists(std.path.join(repo.root, path)) {
+            return (
+                "fail",
+                "$path isn't committed on $r, so it won't run: commit it (and push it)",
+            )
+        }
+        return ("skip", "none ($path or `bullpen config --$name`)")
+    }
+    let text = p.stdout.clone()
+    let lines = bp.text.splitlines(text)
+    let first: view str = if lines.is_empty() { "" } else { lines[0] }
+    let bang = first.starts_with("#!")
+    let shell: str = if bang {
+        let argv: Vec<str> = []
+        for w in bp.text.split(first[2..]) { argv.push(w.to_owned()) }
+        if argv.is_empty() {
+            return (
+                "fail",
+                "$path on $r has an empty #! line: name its interpreter, or remove the line",
+            )
+        }
+        let prog: str = match shebang_program(argv) {
+            .Some(prog) => prog,
+            .None => return (
+                "fail",
+                "$path on $r has a #! line that names no program: fix it",
+            ),
+        }
+        let here = if prog.contains("/") {
+            cmd.doctor.builds.executable(prog)
+        } else {
+            bp.proc.which(prog).is_some()
+        }
+        if !here {
+            return (
+                "fail",
+                "$path on $r runs under $prog, which isn't here: install it, or fix its #! line",
+            )
+        }
+        match std.path.file_name_view(prog) {
+            .Some(n) => n.to_owned(),
+            .None => "",
+        }
+    } else {
+        "sh"
+    }
+    let checks = shell == "sh" || shell == "bash" || shell == "dash" || shell == "zsh"
+    if checks && !bp.proc.run_input([shell.clone(), "-n"], text, false)?.ok() {
+        return (
+            "fail",
+            "$path on $r isn't valid $shell: `$shell -n $path` says where",
+        )
+    }
+    let tail = if bang { "" } else { ", run under sh" }
+    ("ok", "$path on $r$tail")
+}

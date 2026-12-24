@@ -1,0 +1,339 @@
+namespace web.transcripts
+
+priv fn typed(uuid: str, text: str) -> str {
+    let r = bp.json.compact_obj([
+        bp.json.of("type", .Str("user")),
+        bp.json.of("uuid", bp.json.text(uuid)),
+        bp.json.of("timestamp", .Str("2026-11-27T10:00:00Z")),
+        bp.json.of("message", .Dict([
+            bp.json.of("role", .Str("user")),
+            bp.json.of("content", bp.json.text(text)),
+        ])),
+    ])
+    "$r\n"
+}
+
+priv fn append_file(path: str, text: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.append(path, text)?
+}
+
+priv fn read_to(v: [bp.json.Field]) -> Position {
+    let cursor = bp.json.as_u64(bp.json.cloned(v, "cursor")) ?? { assert false; 0 }
+    let t = bp.json.cloned(v, "transcript")
+    let transcript = if t is .Str(s) { s } else { assert false; "" }
+    Position { cursor, transcript, source: .None }
+}
+
+priv fn offset_pos(cursor: u64) -> Position {
+    Position { cursor, transcript: "", source: .None }
+}
+
+priv fn texts(v: [bp.json.Field]) -> Vec<str> {
+    let out: Vec<str> = []
+    if bp.json.list(v, "items") is .Some(items) {
+        for i in items {
+            out.push(bp.json.str_at(i, "text").to_owned())
+        }
+    }
+    out
+}
+
+priv fn since_of(path: str, page: Position) -> Missed needs { web.Web } {
+    let (sub, missed) = join(path, .Recorded, "", .Some(page.clone()), 0)
+    Store.leave(sub)
+    missed
+}
+
+priv fn field_of(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn nth_of(v: bp.json.Value, n: u64) -> bp.json.Value {
+    if bp.json.as_list(v) is .Some(xs) && n < xs.len() {
+        return xs[n].clone()
+    }
+    assert false
+    .Null
+}
+
+priv fn set_field(move v: bp.json.Value, key: str, move x: bp.json.Value) -> bp.json.Value {
+    match v {
+        .Dict(o) => {
+            bp.json.set(mut o, key, x)
+            .Dict(o)
+        },
+        other => other,
+    }
+}
+
+priv fn without_field(move v: bp.json.Value, key: str) -> bp.json.Value {
+    match v {
+        .Dict(o) => {
+            let _ = bp.json.remove(mut o, key)
+            .Dict(o)
+        },
+        other => other,
+    }
+}
+
+test "a read sends what it made and the first sends nothing" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let path = "$dir/s.jsonl"
+        append_file(path, typed("u1", "one"))?
+        let (sub, _) = join(path, .Recorded, "", .None, 1)
+        assert Store.heard(sub) is .None
+        let pg = page(path, .Recorded, "", false, .None) ?? { assert false; return }
+        assert texts(pg) == ["one"]
+        let pos = read_to(pg)
+        append_file(path, "${typed("u2", "two")}${typed("u3", "three")}")?
+        append_file(path, "{\"type\": \"user\", \"half")?
+        read_on(path, .Recorded, "")
+        let v = match Store.heard(sub) {
+            .Some(.Items(v)) => v,
+            _ => { assert false; return },
+        }
+        assert texts(v) == ["two", "three"]
+        assert Store.heard(sub) is .None
+        match since_of(path, pos) {
+            .Items(m) => assert texts(m) == ["two", "three"],
+            _ => assert false,
+        }
+        assert since_of(path, read_to(v)) is .Nothing
+        let cursor = bp.json.as_u64(bp.json.cloned(v, "cursor")) ?? { assert false; 0 }
+        let len = bp.files.size(path) ?? 0
+        assert cursor < len
+    }
+}
+
+test "joining with a cursor has what was missed once" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let path = "$dir/s.jsonl"
+        append_file(path, typed("u1", "one"))?
+        let pg = page(path, .Recorded, "", true, .None) ?? { assert false; return }
+        let pos = read_to(pg)
+        append_file(path, typed("u2", "two"))?
+        let (sub, missed) = join(path, .Recorded, "", .Some(pos), 2)
+        match missed {
+            .Items(m) => assert texts(m) == ["two"],
+            _ => assert false,
+        }
+        assert Store.heard(sub) is .None
+        append_file(path, typed("u3", "three"))?
+        read_on(path, .Recorded, "")
+        let v = match Store.heard(sub) {
+            .Some(.Items(v)) => v,
+            _ => { assert false; return },
+        }
+        assert texts(v) == ["three"]
+    }
+}
+
+test "a cursor from before the server read the file has the chat whole" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let path = "$dir/s.jsonl"
+        append_file(path, typed("u1", "one"))?
+        let cursor = bp.files.size(path) ?? { assert false; 0 }
+        append_file(path, typed("u2", "two"))?
+        read_on(path, .Recorded, "")
+        assert since_of(path, offset_pos(cursor)) == .Whole
+        assert since_of(path, offset_pos(cursor + 10000)) == .Whole
+        let now = bp.files.size(path) ?? { assert false; 0 }
+        assert since_of(path, offset_pos(now)) == .Nothing
+    }
+}
+
+test "a file written anew starts its chat again" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let path = "$dir/s.jsonl"
+        append_file(path, "${typed("u1", "one")}${typed("u2", "two")}")?
+        read_on(path, .Title, "")
+        let (sub, _) = join(path, .Title, "", .None, 1)
+        bp.files.write(path, typed("u9", "nine"))?
+        read_on(path, .Title, "")
+        match Store.heard(sub) {
+            .Some(.Anew) => (),
+            _ => assert false,
+        }
+        let pg = page(path, .Title, "", false, .None) ?? { assert false; return }
+        assert texts(pg) == ["nine"]
+    }
+}
+
+test "a transcript is watched while a stream watches it" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let path = "$dir/s.jsonl"
+        Store.watch(path)
+        Store.watch(path)
+        let watched = Store.watched()
+        assert watched.len() == 1 && watched[0] == path
+        Store.unwatch(path)
+        let watched = Store.watched()
+        assert watched.len() == 1 && watched[0] == path
+        Store.unwatch(path)
+        assert Store.watched().is_empty()
+    }
+}
+
+test "every watched transcript is read each second whatever is heard" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let a = "$dir/a.jsonl"
+        let b = "$dir/b.jsonl"
+        append_file(a, typed("u1", "one"))?
+        Store.watch(a)
+        let (sub, _) = join(a, .Recorded, "", .None, 1)
+        append_file(a, typed("u2", "two"))?
+        read_changed([b.clone()], false)
+        assert Store.heard(sub) is .None
+        read_changed([b], true)
+        let v = match Store.heard(sub) {
+            .Some(.Items(v)) => v,
+            _ => { assert false; return },
+        }
+        assert texts(v) == ["two"]
+    }
+}
+
+test "an offset in another transcript or in the file as it was has the chat whole" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let one = "$dir/1.jsonl"
+        let two = "$dir/2.jsonl"
+        append_file(one, typed("u1", "one"))?
+        append_file(two, typed("u2", "another conversation"))?
+        read_on(one, .Recorded, "")
+        read_on(two, .Recorded, "")
+        let pg = page(one, .Recorded, "", false, .None) ?? { assert false; return }
+        let was = read_to(pg)
+        assert since_of(one, was) == .Nothing
+        append_file(two, typed("u3", "which goes on"))?
+        read_on(two, .Recorded, "")
+        let pg_b = page(two, .Recorded, "", false, .None) ?? { assert false; return }
+        let there = Position {
+            cursor: read_to(pg_b).cursor,
+            transcript: was.transcript.clone(),
+            source: was.source,
+        }
+        assert since_of(two, there) == .Whole
+        bp.files.write(one, "")?
+        read_on(one, .Recorded, "")
+        append_file(one, typed("u4", std.text.repeat("anew ", 100)))?
+        read_on(one, .Recorded, "")
+        assert since_of(one, was) == .Whole
+    }
+}
+
+test "an opencode session is a chat its page has and a write to its database reads it on" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let db = "$dir/opencode/opencode.db"
+        let session = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+        let e = bp.chat.opencode_db.load_upto(db, session, 8)?
+        let path = "$db/$session"
+        read_on(path, .Recorded, "")
+        let pg = page(path, .Recorded, "", false, .None) ?? { assert false; return }
+        let items = bp.json.list(pg, "items") ?? []
+        let kinds: Vec<str> = []
+        for i in 0..items.len() {
+            kinds.push(bp.json.str_at(items[i], "kind").to_owned())
+        }
+        assert kinds == ["you", "tools", "said", "you", "question", "said"]
+        let question = items[4].clone()
+        let q0 = nth_of(field_of(question.clone(), "questions"), 0)
+        let option1 = nth_of(field_of(q0, "options"), 1)
+        assert option1 == .Dict([
+            bp.json.of("label", .Str("Blue")),
+            bp.json.of("description", .Str("Cool, calm color")),
+        ])
+        assert field_of(question, "answers") == .Dict([
+            bp.json.of("Which color do you prefer?", .Str("Blue")),
+        ])
+        let (sub, _) = join(path, .Recorded, "", .None, 2)
+        let message8 = nth_of(field_of(e, "messages"), 8)
+        bp.chat.opencode_db.message(db, session, 90, message8)?
+        read_on(path, .Recorded, "")
+        let v = match Store.heard(sub) {
+            .Some(.Items(v)) => v,
+            _ => { assert false; return },
+        }
+        assert texts(v) == ["Use the shell tool to run exactly: cat /home/user/notes.log | wc -l"]
+        let want_missed: Vec<bp.json.Field> = [
+            bp.json.of("items", bp.json.cloned(v, "items")),
+            bp.json.of("cursor", bp.json.cloned(v, "cursor")),
+            bp.json.of("transcript", bp.json.cloned(v, "transcript")),
+        ]
+        assert since_of(path, read_to(pg)) == .Items(want_missed)
+        assert written(path, "$dir/opencode/opencode.db-wal")
+        assert !written(path, "$dir/opencode/other.db-wal")
+        assert folder_of(path) == .Some("$dir/opencode")
+    }
+}
+
+test "a page at an opencode call's offset gets the call when its input comes" {
+    provide { web.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}"
+        let db = "$dir/opencode/opencode.db"
+        let session = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+        let e = bp.chat.opencode_db.load_upto(db, session, 1)?
+        let step = nth_of(field_of(e, "messages"), 1)
+        let time = without_field(field_of(step.clone(), "time"), "completed")
+        let step = set_field(step, "time", time)
+        let parts_val = field_of(step.clone(), "content")
+        let parts: Vec<bp.json.Value> = match bp.json.as_list(parts_val) {
+            .Some(xs) => xs.to_vec(),
+            .None => { assert false; return },
+        }
+        let step = set_field(step, "content", .List([]))
+        bp.chat.opencode_db.message(db, session, 20, step.clone())?
+        let id = bp.json.str_at(step, "id").to_owned()
+        let call = set_field(parts[1].clone(), "state", .Dict([
+            bp.json.of("status", .Str("running")),
+            bp.json.of("input", .Dict([])),
+        ]))
+        bp.chat.opencode_db.part(db, session, id, 0, parts[0].clone(), 0)?
+        bp.chat.opencode_db.part(db, session, id, 1, call.clone(), 0)?
+        let path = "$db/$session"
+        read_on(path, .Recorded, "")
+        let pg = page(path, .Recorded, "", false, .None) ?? { assert false; return }
+        let old_state = field_of(call.clone(), "state")
+        let old_input = field_of(field_of(parts[1].clone(), "state"), "input")
+        let state = set_field(old_state, "input", old_input)
+        let call = set_field(call, "state", state)
+        bp.chat.opencode_db.part(db, session, id, 1, call, 0)?
+        read_on(path, .Recorded, "")
+        let v = match since_of(path, read_to(pg)) {
+            .Items(v) => v,
+            _ => { assert false; return },
+        }
+        assert bp.json.cloned(v, "cursor") == bp.json.cloned(pg, "cursor")
+        let item0 = nth_of(bp.json.cloned(v, "items"), 0)
+        let call0 = nth_of(field_of(item0, "calls"), 0)
+        assert field_of(call0, "what") == .Str("touch made-by-oc.txt && sleep 8 && echo finished")
+    }
+}

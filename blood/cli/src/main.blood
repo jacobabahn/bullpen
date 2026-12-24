@@ -1,0 +1,68 @@
+/// bullpen's entry (`bin/bullpen` runs it): it runs the command argv names (commands.blood).
+namespace cmd
+
+/// Run the command argv names: its error is "bullpen: …", exit 1; what its saves set off runs
+/// after. A command the chief may not run is refused in its pane before it runs
+/// (chief/acts.blood); an act of the chief's is logged once it's done (chief/gate.blood), and the
+/// task's hand it took is let go (hands.blood).
+priv fn run(argv: Vec<str>) -> u8 needs { bp.Threads } {
+    let name = argv[0]
+    let rest = argv.slice(1, argv.len())
+    if cmd.chief.acts.is_act(name) { cmd.chief.gate.take_reason(mut rest) }
+    let result: Result<u8, bp.Fail> = .Ok(0)
+    match (try ran(name, rest)) {
+        .Ok(.Some(code)) => { result = .Ok(code) }
+        .Ok(.None) => {
+            cmd.lines.eprintln(cmd.help.unknown_command(name))
+            return 2
+        }
+        .Err(.Exit { code }) => return code, // it ends there, as Rust's process::exit
+        .Err(.Probed) => return 0,
+        .Err(e) => { result = .Err(e) }
+    }
+    cmd.chief.gate.finish(name, rest, result)
+    cmd.hands.release()
+    let code: u8 = match result {
+        .Ok(n) => n,
+        .Err(e) => {
+            cmd.lines.eprintln("bullpen: $e")
+            1
+        }
+    }
+    cmd.saves.run_later()
+    code
+}
+
+priv fn ran(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails { bp.Fail } {
+    cmd.chief.acts.check(name, argv)?
+    cmd.commands.run(name, argv)?
+}
+
+priv fn start(argv: Vec<str>) -> u8 needs { bp.Threads } {
+    // die quietly on a closed pipe, as a shell tool does, whatever this process was started with
+    bp.die_on_closed_pipe()
+    // bullpen's checkout, from this program's path while it still has one (`build` renames a new one over it)
+    let _ = bp.paths.home()
+    if argv.is_empty() || argv[0] == "-h" || argv[0] == "--help" {
+        bp.print(cmd.help.top_help(cmd.help.term_width()))
+        return if argv.is_empty() { 2 } else { 0 }
+    }
+    if cmd.commands.known(argv[0]) { return run(argv) }
+    // returns only when it can't run the call with a newer build
+    match (try cmd.build.catch_up(argv)) {
+        .Ok(newer) => {
+            let why = if newer { cmd.build.not_in_build(argv[0]) } else { cmd.help.unknown_command(argv[0]) }
+            cmd.lines.eprintln(why)
+            2
+        }
+        .Err(e) => {
+            cmd.lines.eprintln("bullpen: $e")
+            1
+        }
+    }
+}
+
+pub fn main() -> u8 {
+    let argv = provide { std.sys.SystemEnv } { std.os.args() }
+    provide { bp.Threads } { start(argv) }
+}

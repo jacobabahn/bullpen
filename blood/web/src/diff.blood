@@ -1,0 +1,112 @@
+/// A change as the page's drawers show it: `bullpen diff`'s text (its branch against
+/// the base, then what isn't committed yet) or a tour step's patch, into
+/// `{files: [{path, added, removed, uncommitted, untracked, binary, hunks: [{at, lines}]}],
+/// note, cut}`. A hunk's lines keep their first character (`+`, `-`, ` `, `\`); the page
+/// sets them as text. A very long change is cut, and says so.
+namespace web.diff
+
+/// At most this many lines of hunks in all; the rest is cut.
+pub const MOST: u64 = 6000
+
+priv const UNCOMMITTED: str = "Uncommitted (not in any commit yet):"
+
+priv struct Hunk {
+    at: str = ""
+    lines: Vec<str> = []
+}
+
+priv struct File {
+    path: str = ""
+    added: u64 = 0
+    removed: u64 = 0
+    uncommitted: bool = false
+    untracked: bool = false
+    binary: bool = false
+    hunks: Vec<Hunk> = []
+}
+
+priv fn File.json(f: File) -> bp.json.Value {
+    let hunks: Vec<bp.json.Value> = []
+    for i in 0..f.hunks.len() {
+        let lines: Vec<bp.json.Value> = []
+        for line in f.hunks[i].lines { lines.push(.Str(line.clone())) }
+        hunks.push(.Dict([
+            bp.json.of("at", .Str(f.hunks[i].at.clone())),
+            bp.json.of("lines", .List(lines)),
+        ]))
+    }
+    .Dict([
+        bp.json.of("path", .Str(f.path.clone())),
+        bp.json.of("added", .Int(f.added.to_i64())),
+        bp.json.of("removed", .Int(f.removed.to_i64())),
+        bp.json.of("uncommitted", .Bool(f.uncommitted)),
+        bp.json.of("untracked", .Bool(f.untracked)),
+        bp.json.of("binary", .Bool(f.binary)),
+        bp.json.of("hunks", .List(hunks)),
+    ])
+}
+
+/// The change in this text: each file with its hunks. `note` is a line that isn't part
+/// of any file ("BP-3 has no changes against main.").
+pub fn parse(text: str) -> bp.json.Value {
+    let files: Vec<File> = []
+    let notes: Vec<str> = []
+    let uncommitted = false
+    let kept: u64 = 0
+    let cut = false
+    for line in bp.rs.lines(text) {
+        let l = line
+        if l == UNCOMMITTED {
+            uncommitted = true
+        } else if l.starts_with("diff --git ") {
+            let rest = l[11..]
+            files.push(File { path: git_path(rest), uncommitted: uncommitted })
+        } else if l.starts_with("untracked: ") {
+            let f = l[11..]
+            files.push(File { path: f.clone(), uncommitted: true, untracked: true })
+        } else if files.len() > 0 && !files[files.len() - 1].untracked {
+            let last = files.len() - 1
+            if l.starts_with("@@") {
+                files[last].hunks.push(Hunk { at: l.to_owned() })
+            } else if files[last].hunks.len() > 0 {
+                let h = files[last].hunks.len() - 1
+                if l.is_empty() { continue }
+                let c = l.byte(0)
+                if c == '+' {
+                    files[last].added += 1
+                } else if c == '-' {
+                    files[last].removed += 1
+                } else if c != ' ' && c != '\\' {
+                    continue
+                }
+                if kept < MOST {
+                    files[last].hunks[h].lines.push(l.to_owned())
+                    kept += 1
+                } else {
+                    cut = true
+                }
+            } else if l.starts_with("+++ b/") {
+                files[last].path = l[6..].clone()
+            } else if l.starts_with("Binary files ") {
+                files[last].binary = true
+            }
+        } else if !bp.rs.trim(l).is_empty() {
+            notes.push(bp.rs.trim(l).to_owned())
+        }
+    }
+    let files_json: Vec<bp.json.Value> = []
+    for i in 0..files.len() { files_json.push(files[i].json()) }
+    .Dict([
+        bp.json.of("files", .List(files_json)),
+        bp.json.of("note", .Str(std.text.join(notes, " "))),
+        bp.json.of("cut", .Bool(cut)),
+    ])
+}
+
+priv fn git_path(rest: view str) -> str {
+    let i = rest.rfind(" b/") ?? rest.len()
+    if i < rest.len() { return rest[i + 3..].clone() }
+    let from: u64 = 0
+    while rest[from..].starts_with("a/") { from += 2 }
+    rest[from..].clone()
+}

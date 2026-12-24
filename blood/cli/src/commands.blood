@@ -1,0 +1,243 @@
+/// Every command bullpen has, in `bullpen --help`'s order: its name, its group in the
+/// help and its help line (`bullpen _commands` prints this table); and `run`, which runs one
+/// by its name. Keep one line per command in each, so tasks that add rows merge without
+/// thinking.
+///
+/// A command goes into `run` when all it calls is ported, and not before: until then main runs
+/// the Rust's (`Unported`).
+namespace cmd.commands
+
+pub struct Command {
+    pub name: str
+    /// The group `bullpen --help` lists it under (a title in help.GROUPS); None: internal, not listed.
+    pub group: Option<str>
+    pub help: str
+}
+
+const YOU: Option<str> = .Some("You")
+const COORDINATOR: Option<str> = .Some("Coordinator")
+const WORKER: Option<str> = .Some("Worker and reviewer")
+const SETUP: Option<str> = .Some("Setup")
+const INTERNAL: Option<str> = .None
+
+priv fn c(name: str, group: Option<str>, help: str) -> Command {
+    Command { name: name.clone(), group: group.clone(), help: help.clone() }
+}
+
+pub const COMMANDS: [Command; 89] = [
+    c("go", YOU, "focus a task's pane (or the coordinator's, or the board's)"),
+    c("hide", YOU, "put the worker pane you're in away (into its capsule, or the background)"),
+    c("adopt", COORDINATOR, "(coordinator) make tasks yours: their news comes to this pane"),
+    c("board", YOU, "a live list of tasks to switch between"),
+    c("ls", YOU, "list tasks"),
+    c("show", YOU, "one task"),
+    c("diff", YOU, "a task's changes against its base, in a pager (delta if installed)"),
+    c("answer", YOU, "press an option of the prompt a task's agent is at"),
+    c("reply", YOU, "answer what the coordinator asked about a task: it goes to the coordinator"),
+    c("say", YOU, "type a message to a repository's coordinator, from any pane (--repo, --coordinator)"),
+    c("prompt", COORDINATOR, "the prompt a task's agent is at and how to answer it (piped or --json: with its screen, as JSON)"),
+    c("accept", YOU, "(the person's call) merge a ready task's PR, or its local branch without a remote (config --merge), and clean up; on a finished task (nothing to merge), close it"),
+    c("close", YOU, "(the person's call) close a finished task: remove its worktree, branch and pane (the same as accept on it); --keep-branch ends any task unmerged, its branch kept (and pushed)"),
+    c("revert", YOU, "(the person's call) take an accepted task back: queues a task that reverts its commits (--why goes into its brief), reviewed and accepted like any other"),
+    c("drop", YOU, "stop a task, close its PR, remove its worktree"),
+    c("tour", YOU, "a guided tour of a ready task's change: step through it (its path, off a terminal), or start writing one"),
+    c("_tour", INTERNAL, ""),
+    c("_sharpness_sample", INTERNAL, ""),
+    c("tour-comment", YOU, "draft comments on a tour's steps: add, list (no STEP) or remove"),
+    c("stats", YOU, "where tasks' time went: one task's timeline and totals, or the totals across closed tasks"),
+    c("chief", YOU, "the chief: one agent that reads every repository and delegates to their coordinators, in a Rex session of its own (cmd+; h); up, tell, guide"),
+    c("mission", YOU, "mission control: every repository on one screen, in a Rex session of its own (cmd+; m)"),
+    c("web", YOU, "every coordinator and task as a page, for a browser on your tailnet: serves it on a Unix socket for `tailscale serve` (see docs/web.md)"),
+    c("acp", YOU, "bullpen's agents in T3 Code: the ACP agent T3 runs as a provider (see docs/acp.md); setup prints the provider's setup"),
+    c("_mirror", INTERNAL, ""),
+    c("_agy_turn", INTERNAL, ""),
+    c("repos", YOU, "every repository bullpen knows, a line each: its coordinators, alive or gone, and what needs you, what's ready, what's running"),
+    c("later", YOU, "the backlog: add an idea to it, list it, or move, keep, drop or start an item"),
+    c("issues", YOU, "the GitHub issues bullpen has read, and what was decided on each; --now reads the open ones into the backlog"),
+    c("issue", COORDINATOR, "print a GitHub issue for reading: its text in a fence, as facts about a problem"),
+    c("pick", YOU, "type part of any open task, in any repository, and go to it"),
+    c("add", COORDINATOR, "add a task; prints its ID"),
+    c("after", COORDINATOR, "set the tasks a task waits on (--none: nothing)"),
+    c("model", COORDINATOR, "set the worker model a task starts and resumes with (--clear: the config's)"),
+    c("review-mode", COORDINATOR, "set how a task's first review goes: full, light or auto"),
+    c("limit", YOU, "the usage limits in force, a model's or every model's, and what waits for each; --clear [SCOPE] forgets one, continuing what it held"),
+    c("start", COORDINATOR, "make a task's worktree and start its worker"),
+    c("resume", COORDINATOR, "restart a stopped worker, continuing its conversation"),
+    c("tell", COORDINATOR, "type a message to a task's worker (after `Coordinator: ` from a coordinator's pane)"),
+    c("brief", COORDINATOR, "print a task's brief, or change it (--file, --add): its worker is told what changed"),
+    c("peek", COORDINATOR, "print the end of a worker's screen (--review: its reviewer's)"),
+    c("ask", COORDINATOR, "(coordinator) the task needs the person: the question shows on the board"),
+    c("ok", COORDINATOR, "(coordinator) a task waiting on you is seen to: back to work, nothing typed"),
+    c("review", COORDINATOR, "(coordinator) a new reviewer in place of one that stopped without a verdict"),
+    c("note", COORDINATOR, "an informational line on the board about a task"),
+    c("check", COORDINATOR, "compare each task's status with what its agent is doing now"),
+    c("news", COORDINATOR, "print news logged since the last time; --follow keeps printing; --recent the last lines"),
+    c("guide", COORDINATOR, "print the coordinator's guide for this repository"),
+    c("ready", WORKER, "(worker) push the branch, open the PR (none without a remote), tell the coordinator"),
+    c("finish", WORKER, "(worker) the task is done with nothing to merge: no PR, no review; --keep-branch: its branch has commits to keep unmerged, and the person's close keeps it"),
+    c("verdict", WORKER, "(reviewer) approve a task or send it back with findings"),
+    c("_auto_accept", INTERNAL, ""),
+    c("handoff", SETUP, "swap a coordinator to another agent in place (--agent claude|agy|opencode, --back), keeping its ID, pane, tasks and news; handoff.md carries what it knew"),
+    c("_handoff", INTERNAL, ""),
+    c("up", SETUP, "start (or register) this repo's coordinator and the watcher"),
+    c("config", SETUP, "show or change this repo's settings (--global: every repo's)"),
+    c("rules", SETUP, "print the rules every worker and reviewer gets, and where they're from"),
+    c("_push", INTERNAL, ""),
+    c("build", SETUP, "build bullpen, the board and bullpen web now and put them in place (install.sh runs it)"),
+    c("_build_board", INTERNAL, ""),
+    c("completions", SETUP, "print a shell's completion script: zsh, bash or fish (see commands.md)"),
+    c("_complete", INTERNAL, ""),
+    c("keys", SETUP, "print the Rex config line for bullpen's key bindings"),
+    c("doctor", SETUP, "check bullpen's setup: one line per check, with the fix for what's wrong"),
+    c("_coordinator_gone", INTERNAL, ""),
+    c("_coordinator_blocked", INTERNAL, ""),
+    c("_flush", INTERNAL, ""),
+    c("_wake_check", INTERNAL, ""),
+    c("_news_kinds", INTERNAL, ""),
+    c("_news_log", INTERNAL, ""),
+    c("_prs", INTERNAL, ""),
+    c("_marks", INTERNAL, ""),
+    c("_pickup", INTERNAL, ""),
+    c("_issues", INTERNAL, ""),
+    c("_event", INTERNAL, ""),
+    c("_stuck", INTERNAL, ""),
+    c("_limit", INTERNAL, ""),
+    c("_agy_stop", INTERNAL, ""),
+    c("_agy_started", INTERNAL, ""),
+    c("_opencode_stop", INTERNAL, ""),
+    c("_chief_agy_stop", INTERNAL, ""),
+    c("_chief_tool", INTERNAL, ""),
+    c("_worker_stop", INTERNAL, ""),
+    c("_gone", INTERNAL, ""),
+    c("_suggestion", INTERNAL, ""),
+    c("_turn", INTERNAL, ""),
+    c("_rex", INTERNAL, ""),
+    c("_nop", INTERNAL, ""),
+    c("_commands", INTERNAL, ""),
+]
+
+/// Does bullpen have a command by that name?
+pub fn known(name: str) -> bool {
+    for i in 0..COMMANDS.len() {
+        if COMMANDS[i].name == name { return true }
+    }
+    false
+}
+
+/// Run the command name with its arguments (after the name): its exit status, or None when
+/// it isn't ported yet.
+pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails { bp.Fail } {
+    match name {
+        "_nop" => .Some(cmd_nop(argv)?),
+        "_commands" => .Some(cmd_commands(argv)?),
+        "_news_kinds" => .Some(cmd.news.kind.cmd_news_kinds(argv)?),
+        "_news_log" => .Some(cmd.news.record.cmd_news_log(argv)?),
+        "acp" => .Some(cmd.acp.cmd_acp(argv)?),
+        "_mirror" => .Some(cmd.acp.mirror.cmd_mirror(argv)?),
+        "_agy_turn" => .Some(cmd.acp.agy_turn.cmd_agy_turn(argv)?),
+        "stats" => .Some(cmd.stats.cmd_stats(argv)?),
+        "ls" => .Some(cmd.show.cmd_ls(argv)?),
+        "show" => .Some(cmd.show.cmd_show(argv)?),
+        "repos" => .Some(cmd.repos.cmd_repos(argv)?),
+        "pick" => .Some(cmd.pick.cmd_pick(argv)?),
+        "_tour" => .Some(cmd.tours.write.cmd_tour_bg(argv)?),
+        "tour-comment" => .Some(cmd.tours.comments.cmd_tour_comment(argv)?),
+        "_sharpness_sample" => .Some(cmd.stepper.look.sample.cmd_sharpness_sample(argv)?),
+        "guide" => .Some(cmd.guide.cmd_guide(argv)?),
+        "_complete" => .Some(cmd.completions.cmd_complete(argv)?),
+        "doctor" => .Some(cmd.doctor.cmd_doctor(argv)?),
+        "config" => .Some(cmd.config.cmd_config(argv)?),
+        "tour" => .Some(cmd.stepper.cmd_tour(argv)?),
+        "completions" => .Some(cmd.completions.cmd_completions(argv)?),
+        "later" => .Some(cmd.backlog.cmd_later(argv)?),
+        "issues" => .Some(cmd.issues.cmd_issues(argv)?),
+        "issue" => .Some(cmd.issues.r#view.cmd_issue(argv)?),
+        "_pickup" => .Some(cmd.backlog.pickup.cmd_pickup(argv)?),
+        "_issues" => .Some(cmd.issues.timer.cmd_timer(argv)?),
+        "hide" => .Some(cmd.go.cmd_hide(argv)?),
+        "go" => .Some(cmd.go.cmd_go(argv)?),
+        "adopt" => .Some(cmd.go.cmd_adopt(argv)?),
+        "up" => .Some(cmd.up.cmd_up(argv)?),
+        "_marks" => .Some(cmd.panes.marks.cmd_marks(argv)?),
+        "board" => .Some(cmd.board.cmd_board(argv)?),
+        "mission" => .Some(cmd.mission.cmd_mission(argv)?),
+        "web" => .Some(cmd.web.cmd_web(argv)?),
+        "build" => .Some(cmd.build.cmd_build(argv)?),
+        "_build_board" => .Some(cmd.build.cmd_build_bg(argv)?),
+        "keys" => .Some(cmd.keys.cmd_keys(argv)?),
+        "_coordinator_gone" => .Some(cmd.coordinators.cmd_coordinator_gone(argv)?),
+        "_rex" => .Some(cmd.rex.cmd.cmd_rex(argv)?),
+        "model" => .Some(cmd.start.cmd_model(argv)?),
+        "review-mode" => .Some(cmd.start.cmd_review_mode(argv)?),
+        "rules" => .Some(cmd.rules.cmd_rules(argv)?),
+        "note" => .Some(cmd.triage.cmd_note(argv)?),
+        "diff" => .Some(cmd.diff.cmd_diff(argv)?),
+        "_worker_stop" => .Some(cmd.stop_hook.turn.cmd_worker_stop(argv)?),
+        "say" => .Some(cmd.say.cmd_say(argv)?),
+        "_suggestion" => .Some(cmd.suggestion.cmd_suggestion(argv)?),
+        "chief" => .Some(cmd.chief.cmd_chief(argv)?),
+        "news" => .Some(cmd.news.read.cmd_news(argv)?),
+        "handoff" => .Some(cmd.handoff.cmd_handoff(argv)?),
+        "_handoff" => .Some(cmd.handoff.cmd_handoff_bg(argv)?),
+        "_coordinator_blocked" => .Some(cmd.news.chief.cmd_coordinator_blocked(argv)?),
+        "_flush" => .Some(cmd.notifications.cmd_flush(argv)?),
+        "_wake_check" => .Some(cmd.news.wake.cmd_wake_check(argv)?),
+        "_agy_stop" => .Some(cmd.news.agy.cmd_stop(argv)?),
+        "_agy_started" => .Some(cmd.agy_resume.cmd_started(argv)?),
+        "_opencode_stop" => .Some(cmd.news.opencode.cmd_stop(argv)?),
+        "_chief_agy_stop" => .Some(cmd.chief.agy.cmd_stop(argv)?),
+        "_chief_tool" => .Some(cmd.chief.agy.cmd_tool(argv)?),
+        "accept" => .Some(cmd.accept.cmd_accept(argv)?),
+        "close" => .Some(cmd.close.cmd_close(argv)?),
+        "drop" => .Some(cmd.close.cmd_drop(argv)?),
+        "start" => .Some(cmd.start.launch.cmd_start(argv)?),
+        "resume" => .Some(cmd.start.launch.cmd_resume(argv)?),
+        "tell" => .Some(cmd.start.launch.cmd_tell(argv)?),
+        "add" => .Some(cmd.start.cmd_add(argv)?),
+        "after" => .Some(cmd.start.cmd_after(argv)?),
+        "peek" => .Some(cmd.start.peek.cmd_peek(argv)?),
+        "ready" => .Some(cmd.ready.cmd_ready(argv)?),
+        "finish" => .Some(cmd.ready.cmd_finish(argv)?),
+        "verdict" => .Some(cmd.auto_accept.cmd_verdict(argv)?),
+        "_auto_accept" => .Some(cmd.auto_accept.cmd_auto_accept(argv)?),
+        "check" => .Some(cmd.check.cmd_check(argv)?),
+        "revert" => .Some(cmd.revert.cmd_revert(argv)?),
+        "_push" => .Some(cmd.push_remote.cmd_push(argv)?),
+        "answer" => .Some(cmd.answer.cmd_answer(argv)?),
+        "reply" => .Some(cmd.answer.cmd_reply(argv)?),
+        "prompt" => .Some(cmd.answer.cmd_prompt(argv)?),
+        "review" => .Some(cmd.review.cmd_review(argv)?),
+        "ask" => .Some(cmd.triage.cmd_ask(argv)?),
+        "ok" => .Some(cmd.triage.cmd_ok(argv)?),
+        "limit" => .Some(cmd.limit_cmd.cmd_limit(argv)?),
+        "_event" => .Some(cmd.events.cmd_event(argv)?),
+        "_gone" => .Some(cmd.events.cmd_gone(argv)?),
+        "_stuck" => .Some(cmd.events.stuck.cmd_stuck(argv)?),
+        "_limit" => .Some(cmd.events.stuck.cmd_limit(argv)?),
+        "brief" => .Some(cmd.brief.cmd_brief(argv)?),
+        "_prs" => .Some(cmd.prs.cmd_prs(argv)?),
+        "_turn" => .Some(cmd.turn.cmd_turn(argv)?),
+        _ => .None,
+    }
+}
+
+/// `_nop`: does nothing (the benchmark times start-up with it).
+priv fn cmd_nop(argv: [str]) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_nop", argv, [])?
+    0
+}
+
+/// `_commands`: this table as JSON, for the tests.
+priv fn cmd_commands(argv: [str]) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_commands", argv, [])?
+    let rows: Vec<bp.json.Value> = []
+    for c in COMMANDS {
+        let o: Vec<bp.json.Field> = []
+        bp.json.set(mut o, "name", .Str(c.name.clone()))
+        bp.json.set(mut o, "group", if c.group is .Some(g) { .Str(g.clone()) } else { .Null })
+        bp.json.set(mut o, "help", .Str(c.help.clone()))
+        rows.push(.Dict(o))
+    }
+    bp.println(bp.json.dumps(.List(rows)))
+    0
+}

@@ -1,0 +1,249 @@
+/// The list's images for a frame, from its pieces (pieces.rs): the base image placed as
+/// its crops, the selected block's image, the tail's and the cap's, the scroll marks, and a
+/// placement of a mark's frames (sprite.rs) for each mark that moves. Each image is
+/// drawn only when what it shows changed (its key); shown.rs writes what changed.
+namespace board.image.list
+
+/// What the list's images of a frame are drawn with, besides its view and its plan, which go
+/// beside it.
+pub struct Frame {
+    pub c: board.image.render.Canvas
+    pub size: board.model.TextSize
+    /// The marks left out of the images, for a sprite (pieces.blood's `Bare`).
+    pub bare: board.image.pieces.Bare
+    /// The time (ms since the board started).
+    pub ms: u64
+}
+
+/// A key: what an image in this slot shows, with the cell size, the type and the colours; `what`
+/// is a hash of the rest.
+pub fn key(slot: board.image.shown.Slot, f: Frame, what: u64) -> u64 {
+    let of: Vec<u64> = [
+        std.Hash.hash(slot), std.Hash.hash(f.c.grid), std.Hash.hash(f.size), std.Hash.hash(f.c.theme), what,
+    ]
+    std.Hash.hash(of)
+}
+
+/// The rows the base image draws: those with nothing selected, or the rows as they are.
+priv fn base_of(v: board.image.View, p: board.image.pieces.Plan) -> view board.ui.rows.Rows from { v } {
+    if p.whole { v.rows } else { v.base }
+}
+
+/// Each row's `bare`, for a Cut.
+priv fn bares(f: Frame, rows: board.ui.rows.Rows) -> Vec<bool> {
+    let out: Vec<bool> = Vec.with_capacity(rows.rows.len())
+    for i in 0..rows.rows.len() { out.push(f.bare.is(rows.rows[i])) }
+    out
+}
+
+/// What the base image shows of the rows shown, but for which of its marks are left
+/// out: when this changes, the image is drawn again anyway (marks done settling go
+/// back in it).
+pub fn base_shows(f: Frame, v: board.image.View, p: board.image.pieces.Plan) -> u64 {
+    let rows = base_of(v, p)
+    let of: Vec<u64> = [p.laid.idw.to_bits().to_u64()]
+    for i in p.top..p.end { of.push(std.Hash.hash(rows.rows[i])) }
+    key(.List, f, std.Hash.hash(of))
+}
+
+/// The base image as drawn: its key, its window, the layout of its rows (their spans, hashed, with
+/// the window and the rest of what places them) and how each of them looks (hashed), from its
+/// first row.
+@derive(Eq, Show)
+pub struct ListImage {
+    pub key: u64
+    pub win: board.image.pieces.Window
+    pub layout: u64
+    pub first: u64
+    pub rows: Vec<u64>
+}
+
+pub fn list_image(f: Frame, v: board.image.View, p: board.image.pieces.Plan) -> ListImage {
+    let rs = base_of(v, p)
+    let rows: Vec<u64> = Vec.with_capacity(p.past - p.first)
+    let spans: Vec<u64> = [
+        p.first, p.past, p.win_at.to_u64(), p.win_y.to_u64(), p.win_h.to_u64(), p.laid.idw.to_bits().to_u64(),
+        if p.whole { 1 } else { 0 },
+    ]
+    for i in p.first..p.past {
+        let bare: u64 = if f.bare.is(rs.rows[i]) { 1 } else { 0 }
+        rows.push(std.Hash.hash((std.Hash.hash(rs.rows[i]), bare)))
+        spans.push(p.laid.heights[i].to_u64())
+    }
+    let layout = key(.List, f, std.Hash.hash(spans))
+    let win = board.image.pieces.Window { y: p.win_at + p.win_y, h: p.win_h }
+    ListImage { key: std.Hash.hash((layout, std.Hash.hash(rows))), win, layout, first: p.first, rows }
+}
+
+/// Does the base image `drawn` show what `now` would, of the rows shown ([from, to)): the
+/// same layout, and each of those rows the same? A row off screen that changed is drawn
+/// when it comes on screen.
+pub fn still(drawn: ListImage, now: ListImage, from: u64, to: u64) -> bool {
+    if drawn.layout != now.layout { return false }
+    for i in from..to { if row_of(drawn, i) != row_of(now, i) { return false } }
+    true
+}
+
+priv fn row_of(l: ListImage, i: u64) -> Option<u64> {
+    if i >= l.first && i - l.first < l.rows.len() { .Some(l.rows[i - l.first]) } else { .None }
+}
+
+/// What the base image draws of its rows.
+priv fn base_cut(f: Frame, rows: board.ui.rows.Rows, p: board.image.pieces.Plan) -> board.image.render.Cut {
+    board.image.render.Cut { first: p.first, past: p.past, at: p.win_at, y: p.win_y, h: p.win_h, bare: bares(f, rows) }
+}
+
+/// The base image keyed `k` as the worker's thread draws it (worker.blood); its font is
+/// the board's to say.
+pub fn job(f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64) -> board.image.worker.Job {
+    let rs = base_of(v, p)
+    board.image.worker.Job { key: k, rows: rs.to_owned(), laid: p.laid.clone(), cut: base_cut(f, rs, p), canvas: f.c }
+}
+
+/// A placement in the list's block: on its cell row `row`, `rows` high, of the image's
+/// pixels from `crop_y`, the list's whole width.
+priv fn across(
+    f: Frame, v: board.image.View, p: u32, cells: board.image.pieces.Cells, crop_y: u32
+) -> draw.kitty.Place {
+    draw.kitty.Place {
+        id: 0, p, col: v.col, row: v.row + cells.at, crop_x: 0, crop_y, crop_w: f.c.grid.width(),
+        crop_h: cells.n.to_u32() * f.c.grid.cell_h, cols: v.cols, rows: cells.n, z: 0,
+    }
+}
+
+/// The part of the rows that `cut` says, drawn, as PNGs.
+priv fn drawn(
+    f: Frame, rows: board.ui.rows.Rows, p: board.image.pieces.Plan, cut: board.image.render.Cut,
+    mut fonts: draw.font.Fonts,
+) -> draw.cut.Pngs fails { bp.Fail } {
+    let sheet = try { board.image.render.render(rows, p.laid, cut, f.c, mut fonts)? } catch { e => fail as_text(e) }
+    encoded(sheet.pixmap, f.c)?
+}
+
+priv fn as_text(e: bp.Fail) -> bp.Fail { bp.said("Drawing the list as text: $e.") }
+
+/// The list's images this frame, the ones `screen` doesn't show yet drawn: the base's, the
+/// selected block's, the tail's, the cap's, then the sprites. The base image is the one keyed `k`
+/// (list_image's, or one drawn before that still does). With `jobs`, a base image to draw is left
+/// to the worker's thread (worker.blood) instead.
+pub fn wants(
+    f: Frame, v: board.image.View, p: board.image.pieces.Plan, k: u64, screen: board.image.shown.Screen,
+    mut fonts: draw.font.Fonts,
+    mut jobs: Option<Vec<board.image.worker.Job>>,
+) -> Vec<board.image.shown.Want> fails { bp.Fail } {
+    let ch = f.c.grid.cell_h
+    let wants: Vec<board.image.shown.Want> = []
+    let places: Vec<draw.kitty.Place> = []
+    for i in 0..p.crops.len() {
+        let c = p.crops[i]
+        places.push(across(f, v, i.to_u32() + 1, board.image.pieces.Cells { at: c.at, n: c.n }, c.from))
+    }
+    let png: Option<draw.cut.Pngs> = .None
+    if !screen.has(.List, k) {
+        if jobs is .Some(_) {
+            // drawn on the worker's thread (drawing ahead)
+            jobs = .Some([job(f, v, p, k)])
+        } else {
+            let rs = base_of(v, p)
+            png = .Some(drawn(f, rs, p, base_cut(f, rs, p), mut fonts)?)
+        }
+    }
+    wants.push(board.image.shown.Want { slot: .List, key: k, png, places })
+
+    // the selected block's cells, the tail's and the cap's, drawn from the rows as they are
+    piece(mut wants, .Sel, p.sel, f, v, p, screen, mut fonts)?
+    piece(mut wants, .Tail, p.tail, f, v, p, screen, mut fonts)?
+    piece(mut wants, .Cap, p.cap, f, v, p, screen, mut fonts)?
+
+    // the scroll marks: ↑ in the list's first cell of its last column, ↓ in its last
+    if p.scroll.up || p.scroll.down {
+        let places: Vec<draw.kitty.Place> = []
+        if p.scroll.up { places.push(chevron(f, v, 1, 0)) }
+        if p.scroll.down { places.push(chevron(f, v, 2, if v.rows_n > 0 { v.rows_n - 1 } else { 0 })) }
+        wants.push(sprite_want(f, .Chevrons, places, screen, mut fonts)?)
+    }
+
+    // a placement of a mark's frames for each mark left out of the images, by mark in order
+    let marks: Vec<board.ui.rows.Mark> = []
+    let placed: Vec<Vec<draw.kitty.Place>> = []
+    let cols = std.num.min(board.image.sprite.cols(f.c), v.cols)
+    for i in p.top..p.end {
+        if !f.bare.is(v.rows.rows[i]) { continue }
+        let mark = board.image.pieces.sprite_mark(v.rows.rows[i]) ?? { continue }
+        let frame = board.image.sprite.frame(mark, f.ms.saturating_sub(f.bare.began(v.rows.rows[i])))
+        let at = board.image.sprite.at(f.c, board.image.pieces.mark_y(p, i, f.c), frame, v.rows_n) ?? { continue }
+        let m: u64 = 0
+        while m < marks.len() && marks[m] < mark { m += 1 }
+        if m == marks.len() || marks[m] != mark {
+            let _ = try marks.insert(m, mark)
+            let _ = try placed.insert(m, [])
+        }
+        placed[m].push(draw.kitty.Place {
+            id: 0, p: placed[m].len().to_u32() + 1, col: v.col, row: v.row + at.row, crop_x: 0, crop_y: at.crop_y,
+            crop_w: cols.to_u32() * f.c.grid.cell_w, crop_h: at.crop_h, cols, rows: at.rows, z: 1,
+        })
+    }
+    for m in 0..marks.len() {
+        wants.push(sprite_want(f, .Mark(marks[m].clone()), placed[m].clone(), screen, mut fonts)?)
+    }
+    wants
+}
+
+/// A piece of the list drawn from the rows as they are, over its cells.
+priv fn piece(
+    mut wants: Vec<board.image.shown.Want>, slot: board.image.shown.Slot, cells: Option<board.image.pieces.Cells>,
+    f: Frame,
+    v: board.image.View, p: board.image.pieces.Plan, screen: board.image.shown.Screen, mut fonts: draw.font.Fonts,
+) fails { bp.Fail } {
+    let cells = cells ?? { return }
+    if cells.n == 0 { return }
+    let what: Vec<u64> = [p.laid.idw.to_bits().to_u64(), cells.n.to_u64()]
+    for r in board.image.pieces.rows_in(p, f.c, cells) {
+        what.push(std.Hash.hash((std.Hash.hash(v.rows.rows[r.0]), r.1, f.bare.is(v.rows.rows[r.0]))))
+    }
+    let k = key(slot, f, std.Hash.hash(what))
+    let png: Option<draw.cut.Pngs> = .None
+    if !screen.has(slot, k) {
+        let ch = f.c.grid.cell_h
+        let cut = board.image.render.Cut {
+            first: p.top, past: p.end, at: p.at(), y: cells.at.to_u32() * ch, h: cells.n.to_u32() * ch,
+            bare: bares(f, v.rows),
+        }
+        png = .Some(drawn(f, v.rows, p, cut, mut fonts)?)
+    }
+    wants.push(board.image.shown.Want { slot: slot.clone(), key: k, png, places: [across(f, v, 1, cells, 0)] })
+}
+
+/// A scroll mark's placement, the `n`th of the two, on the list's row `row`.
+priv fn chevron(f: Frame, v: board.image.View, n: u32, row: u16) -> draw.kitty.Place {
+    let ch = f.c.grid.cell_h
+    draw.kitty.Place {
+        id: 0, p: n, col: v.col + (
+            if v.cols > 0 { v.cols - 1 } else { 0 }
+        ), row: v.row + row, crop_x: 0, crop_y: (n - 1) * ch,
+        crop_w: f.c.grid.cell_w, crop_h: ch, cols: 1, rows: 1, z: 1,
+    }
+}
+
+/// A small image placed over the list: drawn once for the cell size and colours.
+priv fn sprite_want(
+    f: Frame, move s: board.image.sprite.Sprite, move places: Vec<draw.kitty.Place>, screen: board.image.shown.Screen,
+    mut fonts: draw.font.Fonts,
+) -> board.image.shown.Want fails { bp.Fail } {
+    let slot: board.image.shown.Slot = .Sprite(s.clone())
+    let k = key(slot, f, 0)
+    let png: Option<draw.cut.Pngs> = .None
+    if !screen.has(slot, k) {
+        let pm = try { board.image.sprite.draw_sprite(s, f.c, mut fonts)? } catch { e => fail as_text(e) }
+        png = .Some(encoded(pm, f.c)?)
+    }
+    board.image.shown.Want { slot, key: k, png, places }
+}
+
+/// An image drawn, as PNGs (pieces, over the terminal's limit: draw/cut), or why it couldn't be, as
+/// the message says it.
+pub fn encoded(pm: draw.skia.Pixmap, c: board.image.render.Canvas) -> draw.cut.Pngs fails { bp.Fail } {
+    try { draw.cut.encode(pm, draw.cut.Cell { w: c.grid.cell_w, h: c.grid.cell_h })? } catch {
+        e => fail bp.said("Drawing the list as text: $e."),
+    }
+}

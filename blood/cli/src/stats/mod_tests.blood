@@ -1,0 +1,54 @@
+namespace cmd.stats
+
+test "spans in words" {
+    assert span(40) == "40s"
+    assert span(14 * 60 + 5) == "14m"
+    assert span(2 * 3600 + 5 * 60) == "2h 05m"
+    assert span(3 * 86400 + 2 * 3600) == "3d 2h"
+}
+
+test "since takes a date a stamp or days back" {
+    provide { bp.Testing } {
+        let at = bp.timeutil.parse("2026-11-13T12:00:00+00:00") ?? { fail NotFound {} }
+        let week = bp.timeutil.Stamp { ns: at.ns - 7 * 86_400_000_000_000, offset: at.offset }
+        assert since("7d", at) == .Some(week)
+        assert since("2026-11-01", at).is_some()
+        assert since("2026-11-01T00:00:00+00:00", at)
+            == bp.timeutil.parse("2026-11-01T00:00:00+00:00")
+        assert since("soon", at).is_none()
+    }
+}
+
+test "medians" {
+    let empty: Vec<i64> = []
+    assert median(mut empty) == .None
+    let odd: Vec<i64> = [5, 1, 3]
+    assert median(mut odd) == .Some(3)
+    let even: Vec<i64> = [4, 1, 3, 2]
+    assert median(mut even) == .Some(2)
+}
+
+test "entries in words" {
+    assert describe([
+        bp.json.of("event", .Str("status")),
+        bp.json.of("from", .Str("todo")),
+        bp.json.of("to", .Str("working")),
+    ]) == "started"
+    assert describe([
+        bp.json.of("event", .Str("status")),
+        bp.json.of("from", .Str("review")),
+        bp.json.of("to", .Str("working")),
+        bp.json.of("back", .Str("review")),
+    ]) == "sent back to work (review)"
+    assert describe([
+        bp.json.of("event", .Str("review_started")),
+        bp.json.of("round", .Int(2)),
+        bp.json.of("kind", .Str("followup")),
+    ]) == "follow-up review started (round 2)"
+    assert describe([
+        bp.json.of("event", .Str("status")),
+        bp.json.of("from", .Str("ready")),
+        bp.json.of("to", .Str("done")),
+        bp.json.of("outcome", .Str("accepted")),
+    ]) == "accepted"
+}

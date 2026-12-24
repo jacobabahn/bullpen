@@ -1,0 +1,153 @@
+/// Tests of a working task's sub-agents in the snapshot.
+namespace web.subagents
+
+const AT: str = "2026-12-08T00:46:20.370Z"
+
+priv fn jv(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+priv fn value_at(o: [bp.json.Field], key: str) -> bp.json.Value {
+    match bp.json.at(o, key) {
+        .Some(v) => v.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn agent_line(id: str, description: str) -> str {
+    let out: str = "{\"type\":\"assistant\",\"uuid\":\"u-$id\",\"timestamp\":\"$AT\",\"message\":{\"id\":\"m\","
+    out.push("\"content\":[{\"type\":\"tool_use\",\"id\":\"$id\",\"name\":\"Agent\",")
+    out.push("\"input\":{\"description\":\"$description\"}}]}}")
+    out
+}
+
+priv fn transcript(projects: str, session: str, lines: [str]) needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = std.path.join(projects, "-w")
+    std.sys.Fs.make_dir_all(dir)?
+    let text = ""
+    for l in lines {
+        text.push(l)
+        text.push("\n")
+    }
+    std.sys.write_text(std.path.join(dir, "$session.jsonl"), text)?
+}
+
+priv fn snapshot(tasks: Vec<Vec<bp.json.Field>>) -> Vec<bp.json.Field> {
+    let entries: Vec<bp.json.Value> = []
+    for t in tasks {
+        entries.push(.Dict([
+            bp.json.of("task", .Dict(t.clone())),
+            bp.json.of("group", .Str("active")),
+        ]))
+    }
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", .Str("r")),
+                bp.json.of("dir", .Str("/state/r")),
+                bp.json.of("tasks", .List(entries)),
+            ]),
+        ])),
+    ]
+}
+
+priv fn task(id: str, status: str, chat: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("chat", bp.json.text(chat)),
+        bp.json.of("worktree", bp.json.text("/w")),
+    ]
+}
+
+priv fn when() -> std.time.Timestamp needs { bp.Sys } {
+    let parsed = bp.timeutil.parse(AT) ?? { assert false; bp.timeutil.Stamp { ns: 0, offset: 0 } }
+    std.time.Timestamp { ns: parsed.ns + 60_000_000_000 }
+}
+
+test "a working task has its workers sub agents and one with none has no agents" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let projects = "${env.dir}/working"
+        let session = "1b5e8c2a-0000-4000-8000-000000000001"
+        transcript(projects, session, [agent_line("t1", "Provider"), agent_line("t2", "Page")])?
+        let keeper = bp.chat.keeper.Keeper.new(projects, std.path.join(projects, "brain"))
+        let tasks: Vec<Vec<bp.json.Field>> = [
+            task("BP-1", "working", session),
+            task("BP-2", "working", ""),
+        ]
+        let snap = snapshot(tasks)
+        add(mut keeper, mut snap, when())
+        let repos = web.dicts(snap, "repos")
+        assert repos.len() == 1
+        let entries = web.dicts(repos[0], "tasks")
+        assert entries.len() == 2
+        let agents: Vec<bp.json.Value> = match bp.json.list(entries[0], "agents") {
+            .Some(a) => a.to_vec(),
+            .None => {
+                assert false
+                []
+            },
+        }
+        assert !agents.is_empty()
+        let roles: Vec<str> = []
+        for a in agents {
+            let role = bp.json.str_at(a, "role")
+            roles.push("$role")
+        }
+        assert roles.len() == 2 && roles[0] == "Provider" && roles[1] == "Page"
+        assert bp.json.str_at(agents[0], "id") == "t1"
+        assert bp.json.str_at(agents[0], "at") == AT
+        assert bp.json.get(entries[1], "agents") is .None
+    }
+}
+
+test "an antigravity workers sub agents are its invoke subagent calls with their role and kind" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let brain = std.path.join("${env.dir}/agy", "brain")
+        let conversation = "1b5e8c2a-0000-4000-8000-000000000002"
+        let logs = std.path.join(std.path.join(brain, conversation), ".system_generated/logs")
+        std.sys.Fs.make_dir_all(logs)?
+        let call = r#"{"step_index":1,"source":"MODEL","type":"PLANNER_RESPONSE","status":"DONE","#
+        call.push(r#""created_at":"2026-12-08T00:46:20.370Z","tool_calls":["#)
+        call.push(r#"{"name":"invoke_subagent","args":{"Prompt":"go","Role":"Auditor","TypeName":"research"}}]}"#)
+        std.sys.write_text(std.path.join(logs, "transcript.jsonl"), "${call}\n")?
+        let keeper = bp.chat.keeper.Keeper.new("${env.dir}/agy-projects", brain)
+        let t = task("BP-1", "working", conversation)
+        t.push(bp.json.of("agent", bp.json.text("agy")))
+        let tasks: Vec<Vec<bp.json.Field>> = [t]
+        let snap = snapshot(tasks)
+        add(mut keeper, mut snap, when())
+        let repos = web.dicts(snap, "repos")
+        let entries = web.dicts(repos[0], "tasks")
+        let agents = value_at(entries[0], "agents")
+        let exp: str = r#"[{"id":"step-1-0","role":"Auditor","kind":"research","#
+        exp.push(r#""at":"2026-12-08T00:46:20.370Z","doing":""}]"#)
+        let expected = jv(exp)
+        assert agents == expected
+    }
+}
+
+test "an opencode workers sub agents are its subagent calls in its session" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let db = "${env.dir}/opencode/opencode.db"
+        let session = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+        let _ = bp.chat.opencode_db.load_upto(db, session, 29)?
+        let _ = bp.chat.opencode_db.load_upto(db, "ses_da35551f1ffeC0DR2AmV54FZzn", 2)?
+        let keeper = bp.chat.keeper.Keeper.new("${env.dir}/projects", "${env.dir}/brain")
+        let keeper = bp.chat.keeper.Keeper.opencode_in(move keeper, db)
+        let t = task("BP-1", "working", session)
+        t.push(bp.json.of("agent", .Str("opencode")))
+        let snap = snapshot([t])
+        add(mut keeper, mut snap, std.time.Timestamp { ns: 1_796_851_051_729_000_000 })
+        let repos = web.dicts(snap, "repos")
+        let entries = web.dicts(repos[0], "tasks")
+        assert value_at(entries[0], "agents") == jv(r#"[
+            {"id": "call_ea8cbad0a18f4e55b1035bba", "role": "Run sleep 15", "kind": "general", "at": "2026-12-09T21:16:58.024Z", "doing": ""},
+            {"id": "call_09e53380ee0b4e9bbdc2f6fa", "role": "Run sleep 30", "kind": "general", "at": "2026-12-09T21:16:58.784Z", "doing": "Running sleep 30"}
+        ]"#)
+    }
+}

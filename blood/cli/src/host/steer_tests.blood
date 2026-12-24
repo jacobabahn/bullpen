@@ -1,0 +1,13 @@
+namespace cmd.host.steer
+
+priv fn app(name: str) -> bp.json.Field { bp.json.of("app", bp.json.text(name)) }
+
+priv fn now(name: str) -> bp.json.Field { bp.json.of("effective_app", bp.json.text(name)) }
+
+test "Claude Code is what Rex says runs now" {
+    assert cmd.host.rex.is_claude([app("claude-code")])
+    assert cmd.host.rex.is_claude([app("fish"), now("claude-code")])
+    assert !cmd.host.rex.is_claude([app("claude-code"), now("vim")])
+    assert !cmd.host.rex.is_claude([bp.json.of("state", .Str("working"))])
+    assert !cmd.host.rex.is_claude([])
+}

@@ -1,0 +1,145 @@
+namespace board.mission.items
+
+priv fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
+    board.mission.testing.t(id, status, title, minutes)
+}
+
+priv fn co(id: str, block: str) -> str { "{\"id\": \"$id\", \"block\": \"block:$block\", \"session\": \"s\"}" }
+
+/// The rows as text: "H NEEDS YOU", "T shop BP-2" (inbox), "t BP-1", "R shop", "-".
+priv fn names(m: board.mission.Mission) -> str needs { bp.Sys } {
+    let out: Vec<str> = []
+    for r in rows(m.fleet) {
+        out.push(match r {
+            .Head(h) => "H ${h.text()}",
+            .Gap => "-",
+            .Repo(i) => "R ${m.fleet.repos[i].repo.name()}",
+            .Ask(n) => "A ${bp.json.s(asks(m.fleet)[n], "id")}",
+            .Task { item, inbox } => {
+                let id = id(m.fleet.repos[item.repo].open[item.task])
+                if inbox { "T ${m.fleet.repos[item.repo].repo.name()} $id" } else { "t $id" }
+            },
+        })
+    }
+    std.text.join(out, " | ")
+}
+
+test "the inbox puts what needs you first then what is ready, longest wait first, across repos" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let _ = board.mission.testing.repo(env.state(), "shop", "[]", [
+            t("BP-1", "working", "Build", 30), t("BP-2", "needs", "Asks", 5),
+            t("BP-3", "ready", "Done one", 60), t("BP-4", "todo", "Later", 1),
+        ])?
+        let _ = board.mission.testing.repo(env.state(), "web", "[]", [
+            t("BP-1", "stopped", "Exited", 20), t("BP-2", "finished", "Notes", 10),
+            t("BP-3", "review", "Look", 2), t("BP-4", "done", "Old", 2),
+        ])?
+        let inbox = "H NEEDS YOU | T web BP-1 | T shop BP-2 | H READY | T shop BP-3 | T web BP-2"
+        assert names(board.mission.testing.mission(env.state())) ==
+            "$inbox | - | R shop | t BP-1 | t BP-4 | - | R web | t BP-3"
+    }
+}
+
+test "with nothing in the inbox the repos come first" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let _ = board.mission.testing.repo(env.state(), "shop", "[]", [t("BP-1", "working", "Build", 3)])?
+        let _ = board.mission.testing.repo(env.state(), "web", "[]", [])?
+        assert names(board.mission.testing.mission(env.state())) == "R shop | t BP-1 | - | R web"
+    }
+}
+
+test "the totals in words and in marks" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let _ = board.mission.testing.repo(env.state(), "shop", "[]", [
+            t("BP-1", "working", "a", 1), t("BP-2", "needs", "b", 1),
+            t("BP-3", "todo", "c", 1),
+        ])?
+        let _ = board.mission.testing.repo(env.state(), "web", "[]", [
+            t("BP-1", "ready", "d", 1), t("BP-2", "review", "e", 1),
+        ])?
+        let all = totals(board.mission.testing.mission(env.state()).fleet)
+        assert all == Totals { needs: 1, ready: 1, running: 2, open: 5, repos: 2, blocked: 0, asks: 0 }
+        assert totals_words(all) == "1 needs you · 1 ready · 2 of 5 running · 2 repos"
+        assert totals_marks(all) == "●1 ✔1 2/5"
+    }
+    assert totals_words(Totals { open: 2, repos: 1 }) == "2 open · 1 repo"
+    assert totals_words(Totals {}) == "0 repos"
+    let waits = Totals { needs: 1, open: 2, repos: 1, blocked: 2 }
+    assert totals_words(waits) == "2 coordinators blocked · 1 needs you · 2 open · 1 repo"
+    assert totals_marks(waits) == "c●2 ●1 0/2"
+    let asked = Totals { asks: 2, needs: 1, open: 1, repos: 1 }
+    assert totals_words(asked) == "2 asks from the chief · 1 needs you · 1 open · 1 repo"
+    assert totals_marks(asked) == "?2 ●1 0/1"
+}
+
+test "the chief's asks come first, oldest first, then the inbox" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        let _ = board.mission.testing.repo(state, "shop", "[]", [
+            t("BP-1", "ready", "Done", 30), t("BP-2", "needs", "Asks", 5),
+        ])?
+        board.mission.testing.ask(state, "A2", "drop", "shop", "BP-2", 1)?
+        board.mission.testing.ask(state, "A1", "accept", "shop", "BP-1", 20)?
+        let m = board.mission.testing.mission(state)
+        assert names(m) ==
+            "H THE CHIEF ASKS | A A1 | A A2 | H NEEDS YOU | T shop BP-2 | H READY | T shop BP-1 | - | R shop"
+        assert totals(m.fleet).asks == 2
+        assert ask_act(asks(m.fleet)[0]) == "accept BP-1"
+        assert ask_detail(asks(m.fleet)[0]) == "it's what you asked for · asks first: accept-high"
+        let path = "$state/chief/asks/A1.json"
+        let text = bp.files.read(path)? ?? ""
+        std.sys.write_text(path, text.replace("\"answer\": null", "\"answer\": \"yes\""))?
+        assert names(board.mission.testing.mission(state)).starts_with("H THE CHIEF ASKS | A A2 | H NEEDS YOU")
+    }
+}
+
+test "a repo's coordinators and what is open in words" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        let two = "[${co("c1", "a")}, ${co("c2", "b")}]"
+        let shop = board.mission.testing.repo(state, "shop", two, [t("BP-1", "todo", "a", 1)])?
+        let _ = board.mission.testing.repo(state, "web", "[]", [])?
+        std.sys.write_text("$shop/tasks/BP-9.json", "{")?
+        let m = board.mission.testing.mission(state)
+        m.fleet.repos[0].coordinators[1].alive = .Some(false)
+        assert coordinators_words(m.fleet.repos[0], false) == "c1 ○ idle, c2 ✕ gone"
+        assert coordinators_words(m.fleet.repos[0], true) == "c1 ○, c2 ✕"
+        assert coordinators_words(m.fleet.repos[1], false) == "no coordinator"
+        assert open_words(m.fleet.repos[0]) == "1 open · 1 file doesn't parse"
+        assert open_words(m.fleet.repos[1]) == "nothing open"
+    }
+}
+
+test "a coordinator whose note can't be read is unknown" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let state = env.state()
+        let _ = board.mission.testing.repo(state, "shop", "[${co("c1", "a")}]", [])?
+        std.sys.Fs.make_dir_all("$state/doing")?
+        std.sys.write_text("$state/doing/block_a.json", "{")?
+        assert coordinators_words(board.mission.testing.mission(state).fleet.repos[0], false) == "c1 ? unknown"
+    }
+}
+
+test "home is a tilde" {
+    provide { bp.Testing } {
+        bp.Env.put("HOME", .Some("/home/me"))
+        assert tilde("/home/me/dev/shop") == "~/dev/shop"
+        assert tilde("/home/me") == "~"
+        assert tilde("/home/mex/dev") == "/home/mex/dev"
+        assert tilde("/srv/shop") == "/srv/shop"
+        bp.Env.put("HOME", .None)
+        assert tilde("/srv/shop") == "/srv/shop"
+    }
+}

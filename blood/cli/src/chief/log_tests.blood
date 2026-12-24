@@ -1,0 +1,37 @@
+namespace cmd.chief.log
+
+test "a_line_says_when_where_what_came_of_it_and_why" {
+    provide { bp.Testing } {
+        let e: Vec<bp.json.Field> = [
+            bp.json.of("time", bp.json.text("2026-12-03T14:02:00-06:00")),
+            bp.json.of("act", bp.json.text("accept")),
+            bp.json.of("repo", bp.json.text("tally")),
+            bp.json.of("task", bp.json.text("BP-41")),
+            bp.json.of("outcome", bp.json.text("done")),
+            bp.json.of("yes", .Bool(true)),
+            bp.json.of("ask", bp.json.text("A3")),
+            bp.json.of("why", bp.json.text("you asked")),
+        ]
+        assert line(e) == "14:02  tally BP-41  accept: done, the person said yes A3 · why: you asked"
+        let e: Vec<bp.json.Field> = [
+            bp.json.of("time", bp.json.text("2026-12-03T14:05:00-06:00")),
+            bp.json.of("act", bp.json.text("say")),
+            bp.json.of("repo", bp.json.text("tally")),
+            bp.json.of("coordinator", bp.json.text("c1")),
+            bp.json.of("outcome", bp.json.text("done")),
+            bp.json.of("said", bp.json.text("Chief: hi")),
+        ]
+        assert line(e) == "14:05  tally c1  say: done: Chief: hi"
+    }
+}
+
+test "since_takes_a_span_back_a_stamp_or_a_date" {
+    provide { bp.Testing } {
+        let at = bp.timeutil.parse("2026-12-03T12:00:00-06:00") ?? fail NotFound {}
+        assert when("30m", at) == bp.timeutil.parse("2026-12-03T11:30:00-06:00")
+        assert when("2h", at) == bp.timeutil.parse("2026-12-03T10:00:00-06:00")
+        assert when("7d", at) == bp.timeutil.parse("2026-11-26T12:00:00-06:00")
+        assert when("2026-12-01", at).is_some()
+        assert when("soon", at) is .None
+    }
+}

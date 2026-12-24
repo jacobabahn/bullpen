@@ -1,0 +1,288 @@
+namespace cmd.risk
+
+priv const SIZES: Sizes = Sizes { small: 40, large: 400, huge: 1200 }
+
+/// The changed files of numstat rows written one to a line.
+priv fn rows(numstat: str) -> Vec<cmd.git_names.Changed> {
+    let out = std.text.replace(numstat, "\n", "\0")
+    let out_rows: Vec<cmd.git_names.Changed> = []
+    for row in std.text.split(out, "\0") {
+        let p = std.text.splitn(row, "\t", 3)
+        if p.len() < 3 { continue }
+        let added: Option<i64> = (try std.text.parse_i64(p[0])).ok()
+        let deleted: Option<i64> = (try std.text.parse_i64(p[1])).ok()
+        let lines: Option<i64> = match (added, deleted) {
+            (.Some(a), .Some(d)) => .Some(a + d),
+            _ => .None,
+        }
+        out_rows.push(cmd.git_names.Changed { lines, path: p[2].clone() })
+    }
+    out_rows
+}
+
+priv fn rules(numstat: str) -> Part {
+    rules_of(rows(numstat), false, .None, SIZES)
+}
+
+priv fn with(move paths: bp.json.Value, numstat: str) -> Part {
+    rules_of(rows(numstat), false, .Some(paths), SIZES)
+}
+
+priv fn str_val(x: str) -> bp.json.Value { .Str(x.clone()) }
+
+priv fn obj_val(move fields: Vec<bp.json.Field>) -> bp.json.Value { .Dict(fields) }
+
+priv fn field(key: str, move value: bp.json.Value) -> bp.json.Field {
+    bp.json.Field { key: key.clone(), value }
+}
+
+priv fn entry_val(level: str, why: str) -> bp.json.Value {
+    obj_val([field("level", str_val(level)), field("why", str_val(why))])
+}
+
+priv fn high_paths() -> bp.json.Value {
+    obj_val([
+        field("cli/src/accept/", str_val("changes how accept merges")),
+        field("bin/", str_val("")),
+        field("install.sh", str_val("changes install.sh")),
+    ])
+}
+
+priv fn medium_paths() -> bp.json.Value {
+    obj_val([
+        field("cli/src/review.rs", entry_val("medium", "changes how review runs")),
+        field("cli/src/accept/", entry_val("high", "changes how accept merges")),
+    ])
+}
+
+priv fn said(body: str) -> Option<Part> {
+    reviewer_of("## Findings\n\nok\n\n## Risk\n\n$body\n")
+}
+
+priv fn secret_list() -> bp.json.Value { .List([str_val("docs/secret.md")]) }
+
+priv fn review_obj(kind: str, why: str) -> Vec<bp.json.Field> {
+    [field("kind", str_val(kind)), field("why", str_val(why))]
+}
+
+priv fn level_of(move p: Option<Part>) -> Option<str> {
+    match move p {
+        .Some(x) => .Some(x.level),
+        .None => .None,
+    }
+}
+
+test "docs_or_tests_alone_are_low" {
+    assert rules("3\t1\tdocs/review.md\n") == part("low", "docs only")
+    assert rules("3\t1\tREADME.md\n") == part("low", "docs only")
+    assert rules("90\t0\ttests/test_review.py\n2\t0\tcli/src/tests/test_risk.rs\n")
+        == part("low", "tests only")
+    assert rules("9000\t0\ttests/test_x.py\n1\t1\tdocs/x.md\n")
+        == part("low", "docs and tests only")
+}
+
+test "a_prompt_is_at_least_medium" {
+    assert rules("4\t0\tprompts/reviewer.md\n") == part("medium", "changes a prompt")
+    assert rules("4\t0\tprompts/reviewer.md\n2\t0\tcli/src/x.rs\n")
+        == part("medium", "changes a prompt")
+    assert rules("4\t0\tprompts/reviewer.md\n200\t0\tcli/src/x.rs\n").level == "medium"
+}
+
+test "size_alone_makes_a_change_medium_and_high_only_far_past_the_line" {
+    assert rules("10\t2\tcli/src/x.rs\n") == part("low", "a small change (12 lines in 1 file)")
+    // docs beside the code don't count toward its size
+    assert rules("10\t2\tcli/src/x.rs\n300\t0\tdocs/x.md\n").level == "low"
+    assert rules("10\t2\tcli/src/x.rs\n1\t0\tcli/src/y.rs\n1\t0\tcli/src/z.rs\n")
+        == part("medium", "14 lines in 3 files")
+    // what was "a large change", high: medium now
+    assert rules("300\t101\tcli/src/x.rs\n") == part("medium", "401 lines in 1 file")
+    assert rules("1200\t0\tcli/src/x.rs\n").level == "medium"
+    assert rules("1200\t1\tcli/src/x.rs\n") == part("high", "a very large change (1201 lines in 1 file)")
+    // risk_huge_lines 0: size alone never makes it high
+    let never = Sizes { huge: 0, ..SIZES }
+    assert rules_of(rows("9000\t0\tcli/src/x.rs\n"), false, .None, never).level == "medium"
+    assert rules("-\t-\tcli/logo.png\n") == part("medium", "changes a binary file")
+    assert rules("") == part("low", "no change")
+}
+
+test "a_high_area_is_high_whatever_its_size_and_says_its_lines" {
+    assert with(high_paths(), "2\t1\tcli/src/accept/mod.rs\n")
+        == part("high", "changes how accept merges (3 lines)")
+    // the lines in the area, not the change's
+    assert with(
+        high_paths(),
+        "200\t50\tcli/src/accept/mod.rs\n50\t0\tcli/src/accept/rebase.rs\n500\t0\tcli/src/x.rs\n",
+    ) == part("high", "changes how accept merges (300 lines)")
+    // several: the one most changed, and how many more
+    assert with(
+        high_paths(),
+        "1\t0\tbin/bullpen\n4\t0\tinstall.sh\n1\t0\tcli/src/accept/mod.rs\n",
+    ) == part("high", "changes install.sh (4 lines), and 2 more sensitive paths")
+    // a test beside the area's code isn't the area: tests alone are low
+    assert with(high_paths(), "40\t0\tcli/src/accept/tests/test_rebase.rs\n")
+        == part("low", "tests only")
+    assert with(
+        high_paths(),
+        "40\t0\tcli/src/accept/tests/test_rebase.rs\n2\t0\tcli/src/accept/rebase.rs\n",
+    ) == part("high", "changes how accept merges (2 lines)")
+    // unless the pattern names tests
+    assert with(
+        obj_val([field("tests/fakes/", str_val("changes the fakes"))]),
+        "3\t0\ttests/fakes/rex.rs\n",
+    ) == part("high", "changes the fakes (3 lines)")
+    // a folder named without its /, too
+    for folder in ["tests", "cli/tests", "cli/tests/"] {
+        let base: view str = if folder.ends_with("/") { folder[..folder.len() - 1] } else { folder }
+        let numstat = "3\t0\t$base/fakes/rex.rs\n"
+        let paths = obj_val([field(folder, str_val("changes the fakes"))])
+        assert with(move paths, numstat) == part("high", "changes the fakes (3 lines)")
+    }
+    // docs count, and a bare list reads
+    assert with(secret_list(), "1\t0\tdocs/secret.md\n")
+        == part("high", "changes docs/secret.md (1 line)")
+    assert with(secret_list(), "-\t-\tdocs/secret.md\n")
+        == part("high", "changes docs/secret.md")
+}
+
+test "a_medium_area_goes_by_how_much_of_it_is_touched" {
+    // a tiny touch doesn't count: the change is what its size says
+    assert with(medium_paths(), "8\t2\tcli/src/review.rs\n")
+        == part("low", "a small change (10 lines in 1 file)")
+    assert with(medium_paths(), "8\t3\tcli/src/review.rs\n")
+        == part("medium", "changes how review runs (11 lines)")
+    // over its size's medium: the area is the why
+    assert with(medium_paths(), "100\t0\tcli/src/review.rs\n300\t0\tcli/src/x.rs\n")
+        == part("medium", "changes how review runs (100 lines)")
+    // a large change there is a step up
+    assert with(medium_paths(), "400\t0\tcli/src/review.rs\n").level == "medium"
+    assert with(medium_paths(), "400\t1\tcli/src/review.rs\n")
+        == part("high", "changes how review runs, and a lot of it (401 lines)")
+    // the most sensitive area is the why, whatever the other's size
+    assert with(medium_paths(), "100\t0\tcli/src/review.rs\n1\t0\tcli/src/accept/mod.rs\n")
+        == part("high", "changes how accept merges (1 line), and 1 more sensitive path")
+    // a tiny touch of the medium one isn't counted among them
+    assert with(medium_paths(), "1\t0\tcli/src/review.rs\n1\t0\tcli/src/accept/mod.rs\n")
+        == part("high", "changes how accept merges (1 line)")
+    // a very large change that touches a medium area: its size is higher
+    assert with(medium_paths(), "20\t0\tcli/src/review.rs\n1300\t0\tcli/src/x.rs\n")
+        == part("high", "a very large change (1320 lines in 2 files)")
+    // a binary file in a medium area counts
+    assert with(medium_paths(), "-\t-\tcli/src/review.rs\n")
+        == part("medium", "changes how review runs")
+}
+
+test "a_new_dependency_is_high" {
+    assert rules_of(rows("1\t0\tCargo.toml\n"), true, .None, SIZES)
+        == part("high", "adds a dependency")
+    // beside a medium area, it is the why
+    let paths = obj_val([field("Cargo.toml", entry_val("medium", "changes the manifest"))])
+    assert rules_of(rows("20\t0\tCargo.toml\n"), true, .Some(paths), SIZES)
+        == part("high", "adds a dependency")
+}
+
+test "the_sizes_come_from_the_settings" {
+    let cfg: Vec<bp.json.Field> = [
+        bp.json.Field { key: "light_review_lines", value: .Int(40) },
+        bp.json.Field { key: "risk_large_lines", value: .Int(400) },
+        bp.json.Field { key: "risk_huge_lines", value: .Int(1200) },
+    ]
+    let s = Sizes.of(cfg)
+    assert (s.small, s.large, s.huge) == (40, 400, 1200)
+}
+
+priv const MANIFEST: str = """
+diff --git a/cli/Cargo.toml b/cli/Cargo.toml
+--- a/cli/Cargo.toml
++++ b/cli/Cargo.toml
+@@ -1,8 +1,9 @@
+ [package]
+ name = "bullpen-cli"
+-version = "0.1.0"
++version = "0.2.0"
+ 
+ [dependencies]
+
+"""
+
+test "a_dependency_added_is_new_but_a_version_changed_isnt" {
+    assert !adds_dependency(
+        "${MANIFEST}-serde_json = \"1.0\"\n+serde_json = \"1.1\"\n chrono = \"0.4\"\n",
+    )
+    assert adds_dependency("${MANIFEST} serde_json = \"1.0\"\n+regex = \"1\"\n")
+    assert !adds_dependency(MANIFEST) // only the package's version
+    let table = """
+diff --git a/Cargo.toml b/Cargo.toml
+@@ -1,2 +1,4 @@
+ [workspace]
++[workspace.dependencies.regex]
++version = "1"
+
+"""
+    assert adds_dependency(table)
+    let dev = """
+diff --git a/x/Cargo.toml b/x/Cargo.toml
+@@ -1,2 +1,3 @@
+ [dev-dependencies]
++tempfile = "3"
+
+"""
+    assert adds_dependency(dev)
+    let removed = """
+diff --git a/x/Cargo.toml b/x/Cargo.toml
+@@ -1,3 +1,2 @@
+ [dependencies]
+-tempfile = "3"
+
+"""
+    assert !adds_dependency(removed)
+}
+
+test "the_reviewer_says_its_level_in_a_risk_part" {
+    let text = """
+## Findings
+
+Checked it.
+
+## Risk
+
+medium: changes when the queue starts a task.
+
+## Notes
+
+- x
+
+"""
+    assert reviewer_of(text) == .Some(part("medium", "changes when the queue starts a task"))
+    assert said("- `risk: high · couldn't run the GitHub path`")
+        == .Some(part("high", "couldn't run the GitHub path"))
+    assert said("**Low** — a rename") == .Some(part("low", "a rename"))
+    assert said("Med") == .Some(part("medium", ""))
+    assert said("unsure") == .None
+    assert reviewer_of("## Risk: high, the summary's claim about rebase isn't checked\n")
+        == .Some(part("high", "the summary's claim about rebase isn't checked"))
+    assert reviewer_of("## Findings\n\nok\n") == .None
+}
+
+test "the_higher_wins_and_a_tie_says_the_reviewers_why" {
+    assert higher(part("high", "unchecked"), .Some(part("low", "docs only")), .None)
+        == part("high", "unchecked") // the reviewer can't lower the rules
+    assert higher(part("low", "docs only"), .Some(part("high", "unchecked")), .None)
+        == part("high", "unchecked")
+    assert higher(part("medium", "subtle"), .Some(part("medium", "theirs")), .None).why == "theirs"
+    assert higher(part("low", "docs only"), .None, .Some(part("medium", "subtle")))
+        == part("medium", "subtle")
+}
+
+test "a_light_review_set_on_a_big_change_is_at_least_medium" {
+    let set = review_obj("light", "set for BP-3")
+    let big = rows("100\t0\tcli/src/x.rs\n")
+    assert level_of(light_floor(set, big, 40)) == .Some("medium")
+    assert light_floor(set, rows("3\t0\tcli/src/x.rs\n"), 40) is .None
+    let .Some(prompt) = light_floor(set, rows("1\t0\tprompts/worker.md\n"), 40) else {
+        assert false
+        return
+    }
+    assert (prompt.level, prompt.why) == ("medium", "a light review, though it changes a prompt")
+    assert light_floor(review_obj("light", "docs only"), big, 40) is .None
+    assert light_floor(review_obj("full", "set for BP-3"), big, 40) is .None
+}

@@ -1,0 +1,121 @@
+namespace cmd.stepper.look.rail
+
+const CELL: draw.cut.Cell = draw.cut.Cell { w: 8, h: 17 }
+
+priv fn rail(n: u64, at: u64) -> Rail {
+    let steps: Vec<str> = []
+    let comments: Vec<u64> = []
+    for i in 0..n {
+        steps.push("Step number $i with a title")
+        comments.push(if i == 1 { 1 } else { 0 })
+    }
+    Rail { tid: "BP-9", title: "Issue scoring", steps, at, comments }
+}
+
+priv fn blue_rows(pm: draw.skia.Pixmap, th: draw.theme.Theme) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let want = draw.theme.solid(th.blue)
+    for y in 0..pm.h {
+        let any = false
+        for x in 0..pm.w {
+            let p = draw.skia.Pixmap.straight(pm, x, y)
+            if p == want {
+                any = true
+                break
+            }
+        }
+        if any { out.push(y) }
+    }
+    out
+}
+
+priv fn drawn(r: Rail, h: u32) -> draw.skia.Pixmap needs { bp.Sys } {
+    let fonts = draw.font.Fonts.builtin()
+    let ty = cmd.stepper.look.ink.Type.new(move fonts)
+    let sz = cmd.stepper.look.ink.Sizes.of(CELL, ty)
+    let ink = cmd.stepper.look.ink.Ink.new(move ty, draw.theme.Theme.dark(), sz)
+    assert ink.start(300, h, 0.0)
+    draw(mut ink, r)
+    ink.finish()
+}
+
+test "the step shown is blue and lower down the further on" {
+    provide { bp.Sys } {
+        let th = draw.theme.Theme.dark()
+        let first = blue_rows(drawn(rail(5, 0), 400), th)
+        let third = blue_rows(drawn(rail(5, 2), 400), th)
+        assert (!first.is_empty() && !third.is_empty())
+        assert (third[0] > first[0])
+    }
+}
+
+test "a long tour scrolls its rail to keep the step shown" {
+    provide { bp.Sys } {
+        let th = draw.theme.Theme.dark()
+        let pm = drawn(rail(60, 55), 400)
+        let rows = blue_rows(pm, th)
+        assert !rows.is_empty()
+        assert (rows[rows.len() - 1] < 400)
+    }
+}
+
+test "the foot shows fewer keys when narrow" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let ty = cmd.stepper.look.ink.Type.new(move fonts)
+        let all = cmd.stepper.look.ink.keys_width(ty, STEP_KEYS_0, 10.0)
+        let few = cmd.stepper.look.ink.keys_width(ty, STEP_KEYS_3, 10.0)
+        assert (few < all / 2.0)
+        for (w, end) in [(400u32, false), (2000u32, false), (400u32, true)] {
+            let fonts2 = draw.font.Fonts.builtin()
+            let ty2 = cmd.stepper.look.ink.Type.new(move fonts2)
+            let sz = cmd.stepper.look.ink.Sizes.of(CELL, ty2)
+            let ink = cmd.stepper.look.ink.Ink.new(move ty2, draw.theme.Theme.dark(), sz)
+            assert ink.start(w, 34, 0.0)
+            foot(mut ink, Foot { msg: "Saved comment 1 on step 1.", more: true, end }, 17.0)
+        }
+    }
+}
+
+test "a short rail drawn at its height is the tall one cut with only its edge under" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let ty = cmd.stepper.look.ink.Type.new(move fonts)
+        let sz = cmd.stepper.look.ink.Sizes.of(CELL, ty)
+        let r = rail(3, 1)
+        let h = height(ty, sz, 300.0, r).ceil().to_u32()
+        assert (h < 300)
+        let short_pm = drawn(r, h)
+        let tall = drawn(r, 600)
+        assert short_pm.data.view_of() == tall.data.view_of()[0..h.to_u64() * 300 * 4]
+        // under it, the edge drawn alone on the rail's last column (8 pixels) and nothing else
+        let fonts2 = draw.font.Fonts.builtin()
+        let ty2 = cmd.stepper.look.ink.Type.new(move fonts2)
+        let sz2 = cmd.stepper.look.ink.Sizes.of(CELL, ty2)
+        let ink = cmd.stepper.look.ink.Ink.new(move ty2, draw.theme.Theme.dark(), sz2)
+        assert ink.start(8, 600 - h, 0.0)
+        edge(mut ink)
+        let edge_pm = ink.finish()
+        for y in h..600u32 {
+            for x in 0..300u32 {
+                let want: [u8; 4] = if x >= 292 {
+                    draw.skia.Pixmap.pixel(edge_pm, x - 292, y - h)
+                } else {
+                    [0u8; 4]
+                }
+                assert draw.skia.Pixmap.pixel(tall, x, y) == want
+            }
+        }
+    }
+}
+
+test "a long rail needs more than a pane" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let ty = cmd.stepper.look.ink.Type.new(move fonts)
+        let sz = cmd.stepper.look.ink.Sizes.of(CELL, ty)
+        let short = height(ty, sz, 300.0, rail(3, 0))
+        let long = height(ty, sz, 300.0, rail(60, 0))
+        assert (short < 300.0 && long > 1000.0)
+    }
+}

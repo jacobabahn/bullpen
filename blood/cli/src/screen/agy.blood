@@ -1,0 +1,538 @@
+/// Antigravity's (`agy`) screen: its input box (a `>` line between two whole rules, at most
+/// two footer lines under them), what's typed there, what it is doing, the background tasks
+/// its footer counts, and the menu it's at. It's read only of an agent whose record says it
+/// runs Antigravity (`Agent::agy`), and only where the screen ends as Antigravity's does.
+/// 1.5.27 lists the commands it runs in the background under its box, between rules of their
+/// own. `on_screen` says whether a live screen (Rex 1.0.2) holds all its readers look at: its
+/// box under the top line, else a menu whose question and context are under it.
+namespace cmd.screen.agy
+
+/// What the line under each of its menus starts with.
+const MENU: str = "↑/↓ Navigate"
+/// How many lines a menu's option may take, with a long label wrapped.
+const OPTION_LINES: u64 = 4
+
+/// Does c have word (lowercase ASCII) at i, ignoring case?
+priv fn word_at(c: [std.text.Char], i: u64, word: str) -> bool {
+    let wlen: u64 = 0
+    for _ in word.chars() { wlen += 1 }
+    if i + wlen > c.len() { return false }
+    let k: u64 = 0
+    for ch in word.chars() {
+        let a = c[i + k]
+        let lower: u32 = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+        let want: u32 = ch
+        if lower != want { return false }
+        k += 1
+    }
+    true
+}
+
+/// Is there a word boundary at i, after a word (nothing, or no word character, there)?
+priv fn ends_word(c: [std.text.Char], i: u64) -> bool {
+    i >= c.len() || !bp.paths.is_word(c[i])
+}
+
+/// The input box's lines: the first, with its `>`, and the one after the last.
+pub fn input_box(lines: [str]) -> Option<(u64, u64)> {
+    let filled: Vec<u64> = []
+    for i in 0..lines.len() {
+        if !bp.text.strip(lines[i]).is_empty() { filled.push(i) }
+    }
+    let under: Option<u64> = .None
+    let taken: u64 = 0
+    let k = filled.len()
+    while k > 0 && taken < 3 {
+        k -= 1
+        if is_whole_rule(lines[filled[k]]) {
+            under = .Some(taken)
+            break
+        }
+        taken += 1
+    }
+    let under = under ?? { return .None }
+    let bottom = filled[filled.len() - 1 - under]
+    let top_opt: Option<u64> = .None
+    let j = bottom
+    while j > 0 {
+        j -= 1
+        if is_whole_rule(lines[j]) {
+            top_opt = .Some(j)
+            break
+        }
+    }
+    let top = top_opt ?? { return .None }
+    if top + 1 < bottom {
+        let all_tasks = true
+        for i in top + 1..bottom {
+            if !lists_a_task(lines[i]) { all_tasks = false; break }
+        }
+        if all_tasks {
+            bottom = top
+            let t2: Option<u64> = .None
+            let j2 = bottom
+            while j2 > 0 {
+                j2 -= 1
+                if is_whole_rule(lines[j2]) {
+                    t2 = .Some(j2)
+                    break
+                }
+            }
+            top = t2 ?? { return .None }
+        }
+    }
+    if !(top + 1 < bottom) { return .None }
+    let first = lines[top + 1]
+    let rest = std.text.strip_prefix(first, ">") ?? { return .None }
+    let begins = rest.is_empty() || rest.starts_with(" ") || rest.starts_with("\u{a0}")
+    // a draft's other lines are indented, and no input of another's is under the box
+    let drafts = true
+    for i in top + 2..bottom {
+        let l = lines[i]
+        if !(l.is_empty() || l.starts_with(" ") || l.starts_with("\u{a0}")) {
+            drafts = false
+            break
+        }
+    }
+    let ends = true
+    for i in bottom + 1..lines.len() {
+        if lines[i].starts_with(">") {
+            ends = false
+            break
+        }
+    }
+    if begins && drafts && ends { return .Some((top + 1, bottom)) }
+    .None
+}
+
+const SURVEY: str = "[1] Good  [2] Fine  [3] Bad  [0] Skip"
+
+pub fn over_footer(lines: [str]) -> Option<u64> {
+    if input_box(lines) is .Some(pair) {
+        let (_, bottom) = pair
+        return .Some(bottom)
+    }
+    let filled: Vec<u64> = []
+    for i in 0..lines.len() {
+        if !bp.text.strip(lines[i]).is_empty() { filled.push(i) }
+    }
+    let taken: u64 = 0
+    let k = filled.len()
+    while k > 0 && taken < 3 {
+        k -= 1
+        let idx = filled[k]
+        if bp.text.strip(lines[idx]) == SURVEY { return .Some(idx) }
+        taken += 1
+    }
+    .None
+}
+
+priv fn shows_survey(text: str) -> bool {
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    input_box(lines) is .None && over_footer(lines) is .Some(_)
+}
+
+priv fn is_whole_rule(line: str) -> bool {
+    let l: view str = bp.rs.trim_end(line)
+    let n: u64 = 0
+    for c in l.chars() {
+        if c != std.text.Char(0x2500) { return false }
+        n += 1
+    }
+    n >= 10
+}
+
+priv fn lists_a_task(line: str) -> bool {
+    line.starts_with(" ") && bp.rs.trim_start(line).starts_with("● ")
+}
+
+/// Is its input box on the screen?
+priv fn has_input_box(text: str) -> bool {
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    input_box(lines) is .Some(_)
+}
+
+/// Is it at a menu of its, where Enter (or a key typed) would choose? (A screen captured in
+/// colour.)
+pub fn shows_menu(screen: str) -> bool {
+    at_menu(cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen)))
+}
+
+/// Is something typed in its input box, which what's typed now would go along with? (A
+/// screen captured in colour.)
+pub fn has_draft(screen: str) -> bool {
+    typed_in(screen) is .Some(t) && !t.is_empty()
+}
+
+/// What's typed in its input box (a screen captured in colour), a line each; None with no box.
+pub fn typed_in(screen: str) -> Option<str> {
+    let style = cmd.news.Style {}
+    let lines: Vec<Vec<(str, cmd.news.Style)>> = []
+    for l in bp.text.splitlines(screen) {
+        lines.push(cmd.news.styled_line(l, mut style))
+    }
+    let plain: Vec<str> = []
+    for line in lines {
+        let s: str = ""
+        for p in line { s.push(p.0) }
+        plain.push(s)
+    }
+    let (first, end) = input_box(plain) ?? { return .None }
+    let first_line: str = ""
+    for p in lines[first] {
+        if !p.1.faint { first_line.push(p.0) }
+    }
+    let after: view str = if first_line.starts_with(">") { first_line[1..] } else { first_line }
+    let rest: Vec<str> = []
+    for i in first + 1..end {
+        let own: str = ""
+        for p in lines[i] {
+            if !p.1.faint { own.push(p.0) }
+        }
+        rest.push(own)
+    }
+    let joined: str = ""
+    let stripped_after: view str = bp.text.strip(after)
+    joined.push(stripped_after)
+    for r in rest {
+        joined.push("\n")
+        joined.push(bp.text.strip(r))
+    }
+    let out: str = bp.text.strip(joined).to_owned()
+    .Some(out)
+}
+
+/// What it is doing, as far as its screen says.
+pub fn state(text: str) -> Option<str> {
+    if at_menu(text) { return .Some("blocked") }
+    let last = cmd.screen.stripped_lines(text, cmd.screen.prompt.HINT_LINES)
+    for l in last {
+        if l.starts_with("esc to cancel") || l.starts_with(cmd.screen.agy_queue.FOOTER) {
+            return .Some("working")
+        }
+    }
+    if has_input_box(text) || shows_survey(text) { .Some("idle") } else { .None }
+}
+
+/// Does its footer count a background task ("1 task(s) · /tasks")?
+pub fn task_running(text: str) -> bool {
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    let bottom = over_footer(lines) ?? { return false }
+    let step = " task(s)".len()
+    for idx in bottom..lines.len() {
+        let l = lines[idx]
+        if !l.contains("/tasks") { continue }
+        let c: Vec<std.text.Char> = []
+        for ch in l.chars() { c.push(ch) }
+        let i: u64 = 1
+        while i < c.len() {
+            if c[i - 1] >= '0' && c[i - 1] <= '9' && word_at(c, i, " task(s)") &&
+                ends_word(c, i + step)
+            {
+                return true
+            }
+            i += 1
+        }
+    }
+    false
+}
+
+/// Its menus show no input box: what's typed in the box (a `↑/↓ Navigate` line too) is a
+/// draft.
+priv fn at_menu(text: str) -> bool {
+    if has_input_box(text) || shows_survey(text) { return false }
+    let last = cmd.screen.stripped_lines(text, cmd.screen.prompt.HINT_LINES)
+    for l in last {
+        if l.starts_with(MENU) { return true }
+    }
+    false
+}
+
+/// The menu the screen ends with. Where several can be chosen (checkboxes, "space Toggle"),
+/// its `checked` says which are now; a digit toggles one there.
+pub fn read_menu(text: str) -> Option<cmd.screen.prompt.Prompt> {
+    if menu_from(text) is .Some(pair) {
+        let (p, _) = pair
+        .Some(p)
+    } else {
+        .None
+    }
+}
+
+pub fn on_screen(screen: str) -> bool {
+    let text = cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    if input_box(lines) is .Some(pair) {
+        let (first, _) = pair
+        return first >= 2
+    }
+    if menu_from(text) is .Some(pair) {
+        let (_, context) = pair
+        return context > 0
+    }
+    false
+}
+
+priv fn menu_from(text: str) -> Option<(cmd.screen.prompt.Prompt, u64)> {
+    if !at_menu(text) { return .None }
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(text) { lines.push(l.to_owned()) }
+    let hint_opt: Option<u64> = .None
+    for i in 0..lines.len() {
+        if bp.text.strip(lines[i]).starts_with(MENU) { hint_opt = .Some(i) }
+    }
+    let hint = hint_opt ?? { return .None }
+    let several = lines[hint].contains("space Toggle")
+    let last_opt: Option<u64> = .None
+    let i = hint
+    while i > 0 {
+        i -= 1
+        if !bp.text.strip(lines[i]).is_empty() {
+            last_opt = .Some(i)
+            break
+        }
+    }
+    let last = last_opt ?? { return .None }
+    if several { numbered(lines, last, true) } else {
+        if numbered(lines, last, false) is .Some(pair) { return .Some(pair) }
+        arrows(lines, last)
+    }
+}
+
+priv fn checkbox(label: str) -> Option<(bool, str)> {
+    if label.starts_with("[ ] ") {
+        .Some((false, label[4..].clone()))
+    } else if label.starts_with("[x] ") {
+        .Some((true, label[4..].clone()))
+    } else {
+        .None
+    }
+}
+
+/// "> 1. Yes", "  2. No", answered by its number; a long label goes on at the margin. The
+/// option to write something in isn't one to press.
+priv fn numbered(lines: [str], last: u64, several: bool) -> Option<(cmd.screen.prompt.Prompt, u64)> {
+    let options: Vec<(str, str)> = []
+    let checked: Vec<str> = []
+    let marked: u64 = 0
+    let top: Option<u64> = .None
+    let wrapped: u64 = 0
+    let i = last + 1
+    while i > 0 {
+        i -= 1
+        let opt = cmd.screen.prompt.option(lines[i])
+        if opt is .Some(o) {
+            let (_, mark, number, label_owned) = o
+            wrapped = 0
+            if mark { marked += 1 }
+            let label = label_owned
+            if several {
+                if checkbox(label) is .Some(pair) {
+                    let (on, rest) = pair
+                    if on { checked.push(number.clone()) }
+                    label = rest
+                } else if !label.starts_with("Write-in") {
+                    return .None
+                }
+            } else if checkbox(label) is .Some(_) {
+                return .None
+            }
+            options.push((number.clone(), label))
+            if number == "1" {
+                top = .Some(i)
+                break
+            }
+        } else {
+            wrapped += 1
+            if wrapped >= OPTION_LINES || bp.text.strip(lines[i]).is_empty() ||
+                cmd.screen.prompt.is_rule(lines[i])
+            {
+                return .None
+            }
+        }
+    }
+    options.reverse()
+    let in_order = true
+    for n in 0..options.len() {
+        if options[n].0 != "${n + 1}" {
+            in_order = false
+            break
+        }
+    }
+    if !(in_order && marked == 1 && options.len() > 1) { return .None }
+    let top_idx = top ?? { return .None }
+    let q = question(lines, top_idx)
+    let question_text = q.0
+    let context = q.1
+    options.retain({ opt => !opt.1.starts_with("Write-in") })
+    let id = if several {
+        let unmarked_lines: Vec<str> = []
+        for idx in context..last + 1 { unmarked_lines.push(unmarked(lines[idx])) }
+        cmd.screen.prompt.prompt_id(unmarked_lines)
+    } else {
+        cmd.screen.prompt.prompt_id(lines[context..last + 1])
+    }
+    checked.reverse()
+    let checked_field: Option<Vec<str>> = if several { .Some(checked) } else { .None }
+    let prompt = cmd.screen.prompt.Prompt {
+        question: question_text,
+        options,
+        id,
+        chosen: .None,
+        checked: checked_field,
+    }
+    .Some((prompt, context))
+}
+
+priv fn unmarked(line: str) -> str {
+    let out: str = ""
+    if line.starts_with("> ") {
+        out.push("  ")
+        out.push(line[2..])
+    } else {
+        out.push(line)
+    }
+    let at = out.find("[x] ") ?? out.len()
+    if at < out.len() {
+        let replaced: str = ""
+        replaced.push(out[..at])
+        replaced.push("[ ] ")
+        replaced.push(out[at + 4..])
+        out = replaced
+    }
+    out
+}
+
+/// "> Yes, I trust this folder", "  No, exit": answered by moving to it, then Enter.
+priv fn arrows(lines: [str], last: u64) -> Option<(cmd.screen.prompt.Prompt, u64)> {
+    let first_opt: Option<u64> = .None
+    let idx = last + 1
+    while idx > 0 {
+        idx -= 1
+        let l = lines[idx]
+        let row = !bp.text.strip(l).is_empty() && !cmd.screen.prompt.is_rule(l) &&
+            (l.starts_with("> ") || l.starts_with("  "))
+        if !row { break }
+        first_opt = .Some(idx)
+    }
+    let first = first_opt ?? { return .None }
+    let rows_len = last - first + 1
+    let chosen_opt: Option<u64> = .None
+    for i in first..last + 1 {
+        if lines[i].starts_with("> ") {
+            chosen_opt = .Some(i - first)
+            break
+        }
+    }
+    let chosen = chosen_opt ?? { return .None }
+    let marks: u64 = 0
+    for i in first..last + 1 {
+        if lines[i].starts_with(">") { marks += 1 }
+    }
+    let ok = rows_len >= 2 && marks == 1
+    if ok {
+        for i in first..last + 1 {
+            let l = lines[i]
+            let nth: Option<std.text.Char> = .None
+            let n: u64 = 0
+            for c in l.chars() {
+                if n == 2 {
+                    nth = .Some(c)
+                    break
+                }
+                n += 1
+            }
+            let indented = nth is .Some(c) && !std.text.is_whitespace(c)
+            if !indented || cmd.screen.prompt.option(l) is .Some(_) {
+                ok = false
+                break
+            }
+        }
+    }
+    if !ok { return .None }
+    let q = question(lines, first)
+    let question_text = q.0
+    let context = q.1
+    let options: Vec<(str, str)> = []
+    let n: u64 = 0
+    for i in first..last + 1 {
+        let l = lines[i]
+        options.push(("${n + 1}", bp.text.strip(l[2..]).to_owned()))
+        n += 1
+    }
+    // the mark isn't the prompt's: moving it leaves the prompt the same
+    let unmarked_lines: Vec<str> = []
+    for i in context..last + 1 {
+        let l = lines[i]
+        if l.starts_with("> ") {
+            unmarked_lines.push(l[2..].clone())
+        } else {
+            unmarked_lines.push(l.clone())
+        }
+    }
+    let prompt = cmd.screen.prompt.Prompt {
+        question: question_text,
+        options,
+        id: cmd.screen.prompt.prompt_id(unmarked_lines),
+        chosen: .Some(chosen),
+        checked: .None,
+    }
+    .Some((prompt, context))
+}
+
+/// The question over a menu that starts at line `first` (the last line that ends as one,
+/// else the one right over it), and where its prompt starts.
+priv fn question(lines: [str], first: u64) -> (str, u64) {
+    let context = cmd.screen.prompt.prompt_top(lines, first)
+    let over: Vec<str> = []
+    for i in context..first {
+        let l = lines[i]
+        if cmd.screen.prompt.is_rule(l) { continue }
+        let s: view str = bp.text.strip(l)
+        if !s.is_empty() { over.push(s.to_owned()) }
+    }
+    let asks: Option<str> = .None
+    let k = over.len()
+    while k > 0 {
+        k -= 1
+        if over[k].ends_with("?") {
+            asks = .Some(over[k].clone())
+            break
+        }
+    }
+    if asks is .None && !over.is_empty() {
+        asks = .Some(over[over.len() - 1].clone())
+    }
+    let question_text: str = match asks {
+        .Some(text) => unnumbered(text).to_owned(),
+        .None => "",
+    }
+    (question_text, context)
+}
+
+/// "Question 1/2: Pick a color" without its place among the questions.
+priv fn unnumbered(question: str) -> view str from { question } {
+    if question.starts_with("Question ") {
+        let after: view str = question[9..]
+        let at = std.text.find(after, ": ") ?? after.len()
+        if at < after.len() {
+            let n: view str = after[..at]
+            let ok = n.contains("/")
+            if ok {
+                for c in n.chars() {
+                    if !((c >= '0' && c <= '9') || c == '/') {
+                        ok = false
+                        break
+                    }
+                }
+            }
+            if ok { return after[at + 2..] }
+        }
+    }
+    question
+}
+

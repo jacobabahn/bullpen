@@ -1,0 +1,569 @@
+/// Antigravity's (`agy`) conversations as a chat: finding an agent's, its records, and its
+/// `ask_question`. Each has a folder of its own, `<brain>/<conversation ID>/`, with its
+/// steps as JSON lines in `.system_generated/logs/` (transcript_full.jsonl, or the shorter
+/// transcript.jsonl, whose arguments are JSON in strings). A step has no ID but its number,
+/// and a tool's result names no call: results come in their calls' order. A turn ends at a
+/// reply that calls no tool, at an error, or at a call cancelled (esc). `turn_began` is
+/// when the turn a transcript ends with began (docs/antigravity.md, The working line), and
+/// `ended_in_error` the error its last step is, as a turn that hit a limit ends.
+namespace bp.chat.agy
+
+/// What ends a coordinator's or the chief's opening words, before its guide.
+pub const GUIDE_FOLLOWS: str = "\nYour guide follows. Follow it from now on."
+
+pub const CHIEF_OPENS: str = "You are the bullpen chief."
+
+priv const TURN_TAIL: u64 = 256 * 1024
+
+/// Antigravity's conversation folders: `$ANTIGRAVITY_APP_DATA_DIR/brain`, else
+/// `~/.gemini/antigravity-cli/brain`.
+pub fn brain() -> str needs { bp.Sys } {
+    match bp.Env.var("ANTIGRAVITY_APP_DATA_DIR") {
+        .Some(d) if !d.is_empty() => std.path.join(d, "brain"),
+        _ => std.path.join(bp.paths.user_home(), ".gemini/antigravity-cli/brain"),
+    }
+}
+
+/// An Antigravity agent's transcript: the recorded conversation's, else the newest whose
+/// opening words are the agent's (repo_dir, its repo's state folder, tells its tasks from
+/// another repo's of the same ID), if it was written since it is known to have run.
+pub fn find(
+    brain: str, chat: str, cwd: str, agent: bp.chat.Agent, repo_dir: str, since: Option<std.time.Timestamp>,
+) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } {
+    if is_id(chat) {
+        if transcript(std.path.join(brain, chat)) is .Some(path) {
+            return (path, .Recorded)
+        }
+    }
+    let entries: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(brain)? } catch { _ => Vec.new() }
+    let all: Vec<str> = []
+    for e in entries {
+        if transcript(std.path.join(brain, e.name)) is .Some(p) { all.push(p) }
+    }
+    all.sort_by { a, b => bp.chat.modified(b).cmp(bp.chat.modified(a)) }
+    let path: Option<str> = .None
+    for p in move all {
+        if opening(p) is .Some(o) {
+            if is_of(o, cwd, agent, repo_dir) {
+                path = .Some(p)
+                break
+            }
+        }
+    }
+    let path = path ?? { fail .Nothing }
+    if since is .Some(t) && bp.chat.modified(path) < t { fail .Old }
+    (path, .Title)
+}
+
+pub fn is_transcript(path: str) -> bool {
+    let parent = std.path.parent(path) ?? { return false }
+    if (std.path.file_name(parent) ?? { return false }) != "logs" { return false }
+    let up = std.path.parent(parent) ?? { return false }
+    (std.path.file_name(up) ?? { return false }) == ".system_generated"
+}
+
+pub fn transcript(conversation: str) -> Option<str> needs { bp.Sys } {
+    let logs = std.path.join(conversation, ".system_generated/logs")
+    for name in ["transcript_full.jsonl", "transcript.jsonl"] {
+        let p = std.path.join(logs, name)
+        if bp.files.is_file(p) { return .Some(p) }
+    }
+    .None
+}
+
+/// The first words of a conversation.
+pub fn opening(transcript: str) -> Option<str> needs { bp.Sys } {
+    let head = bp.files.read_part(transcript, 0, bp.chat.TITLE_BYTES) ?? { return .None }
+    let text = std.text.from_utf8_lossy(head.view_of())
+    let lines = bp.rs.lines(text)
+    let n = std.num.min(lines.len(), 5)
+    for i in 0..n {
+        let v = try { bp.json.parse(lines[i])? } catch { _ => continue }
+        if bp.json.str_at(v, "type") == "USER_INPUT" {
+            return .Some(request(bp.json.str_at(v, "content")))
+        }
+    }
+    .None
+}
+
+priv fn is_of(opening: str, cwd: str, agent: bp.chat.Agent, repo_dir: str) -> bool {
+    let lines = bp.rs.lines(opening)
+    let first: view str = if lines.is_empty() { "" } else { lines[0] }
+    match agent {
+        .Worker(id) => {
+            first.starts_with("You are the worker for bullpen task $id.")
+                && first.contains("$repo_dir/")
+        },
+        .Reviewer(id) => {
+            first.starts_with("You are the reviewer for bullpen task $id.")
+                && first.contains("$repo_dir/")
+        },
+        .Coordinator(_) => first.starts_with("You are the bullpen coordinator for $cwd."),
+        .Chief => first.starts_with(CHIEF_OPENS),
+    }
+}
+
+pub fn turn_began(transcript: str) -> Option<str> needs { bp.Sys } {
+    let steps = steps_back(transcript)?
+    if steps.is_empty() { return .None }
+    if ends_a_turn(steps[0]) { return .None }
+    for i in 0..steps.len() {
+        let t = bp.json.str_at(steps[i], "type")
+        if t == "USER_INPUT" || t == "SYSTEM_MESSAGE" {
+            let at = bp.json.str_at(steps[i], "created_at")
+            if at.is_empty() { return .None }
+            return .Some(at.to_owned())
+        }
+    }
+    .None
+}
+
+pub fn ended_in_error(transcript: str) -> Option<str> needs { bp.Sys } {
+    let steps = steps_back(transcript)?
+    if steps.is_empty() { return .None }
+    let last = steps[0]
+    let said_err = bp.json.str_at(last, "error")
+    let said_content = bp.json.str_at(last, "content")
+    let text: view str = ""
+    let found = false
+    if !bp.rs.trim(said_err).is_empty() {
+        text = said_err
+        found = true
+    } else if !bp.rs.trim(said_content).is_empty() {
+        text = said_content
+        found = true
+    }
+    if !found { return .None }
+    if bp.json.str_at(last, "type") != "ERROR_MESSAGE" { return .None }
+    .Some(bp.rs.trim(text).to_owned())
+}
+
+priv fn steps_back(transcript: str) -> Option<Vec<bp.json.Value>> needs { bp.Sys } {
+    let size = bp.files.size(transcript) ?? { return .None }
+    let from = if size > TURN_TAIL { size - TURN_TAIL } else { 0 }
+    let tail = bp.files.read_part(transcript, from, size) ?? { return .None }
+    let text = std.text.from_utf8_lossy(tail.view_of())
+    let lines = bp.rs.lines(text)
+    let steps: Vec<bp.json.Value> = []
+    for i in 0..lines.len() {
+        let l = lines[lines.len() - 1 - i]
+        let got: Option<bp.json.Value> = try { .Some(bp.json.parse(l)?) } catch { _ => .None }
+        if got is .Some(v) { steps.push(v) }
+    }
+    .Some(steps)
+}
+
+priv fn ends_a_turn(step: bp.json.Value) -> bool {
+    match step {
+        .Dict(o) => ends_turn(o),
+        _ => false,
+    }
+}
+
+priv fn ends_turn(step: [bp.json.Field]) -> bool {
+    let calls = false
+    if bp.json.list(step, "tool_calls") is .Some(c) && !c.is_empty() { calls = true }
+    let t = bp.json.s(step, "type")
+    let status = bp.json.s(step, "status")
+    if t == "PLANNER_RESPONSE" && status == "DONE" {
+        !calls
+    } else if (t == "GENERIC" && status == "CANCELED") || t == "ERROR_MESSAGE" {
+        true
+    } else {
+        false
+    }
+}
+
+/// Is this call's ID one `records` gave it?
+pub fn is_call(id: str) -> bool { id.starts_with("step-") }
+
+/// What an Antigravity record says (another says nothing).
+pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> {
+    let uuid = step(r)
+    let at = bp.json.s(r, "created_at").to_owned()
+    let kind = bp.json.s(r, "type")
+    let said: Vec<bp.chat.records.Record> = []
+    if kind == "USER_INPUT" {
+        said = user(r, move uuid, move at)
+    } else if kind == "PLANNER_RESPONSE" {
+        said = planner(r, move uuid, move at)
+    } else if kind == "GENERIC" && bp.json.s(r, "status") == "CANCELED" {
+        said.push(result(r, at.clone()))
+        said.push(.Interrupted { uuid, at })
+    } else if kind == "GENERIC" {
+        said.push(result(r, at))
+    } else if kind == "SYSTEM_MESSAGE" {
+        if news(bp.json.s(r, "content"), move uuid, move at) is .Some(rec) { said.push(rec) }
+    } else if kind == "CHECKPOINT" {
+        said.push(.Compacted { uuid, at })
+    } else if kind == "ERROR_MESSAGE" {
+        let err = bp.json.s(r, "error")
+        let content = bp.json.s(r, "content")
+        let text: view str = ""
+        let found = false
+        if !bp.rs.trim(err).is_empty() {
+            text = err
+            found = true
+        } else if !bp.rs.trim(content).is_empty() {
+            text = content
+            found = true
+        }
+        if found { said.push(.Error { uuid, at, text: text.to_owned() }) }
+    }
+    if ends_turn(r) { said.push(.Stopped) }
+    said
+}
+
+priv fn step(r: [bp.json.Field]) -> str {
+    if bp.json.at(r, "step_index") is .Some(v) {
+        if v is .Int(n) && n >= 0 { return "step-${n}" }
+    }
+    ""
+}
+
+/// What was typed, without what Antigravity puts around it.
+priv fn request(content: view str) -> str {
+    let open = "<USER_REQUEST>"
+    let out: str = ""
+    let at = content.find(open) ?? {
+        out.push(content)
+        return out
+    }
+    let body: view str = content[at + open.len()..]
+    let close = "</USER_REQUEST>"
+    let end = body.rfind(close) ?? body.len()
+    let start: u64 = 0
+    while start < end && body.byte(start) == '\n' { start += 1 }
+    let stop = end
+    while stop > start && body.byte(stop - 1) == '\n' { stop -= 1 }
+    if start < stop { out.push(body[start..stop]) }
+    out
+}
+
+priv fn user(r: [bp.json.Field], move uuid: str, move at: str) -> Vec<bp.chat.records.Record> {
+    let source = bp.json.s(r, "source")
+    if !(source == "" || source == "USER_EXPLICIT") { return [] }
+    let text = request(bp.json.s(r, "content"))
+    if text.starts_with("You are the bullpen coordinator for ") || text.starts_with(CHIEF_OPENS) {
+        let cut = text.find(GUIDE_FOLLOWS) ?? text.len()
+        text = text[..cut].clone()
+    }
+    if bp.rs.trim(text).is_empty() { return [] }
+    one(.Typed { uuid, at, text })
+}
+
+priv fn planner(r: [bp.json.Field], move uuid: str, move at: str) -> Vec<bp.chat.records.Record> {
+    let out: Vec<bp.chat.records.Record> = []
+    let text = bp.json.s(r, "content")
+    if !bp.rs.trim(text).is_empty() {
+        out.push(.Said {
+            uuid: uuid.clone(),
+            at: at.clone(),
+            message: uuid.clone(),
+            text: text.to_owned(),
+        })
+    }
+    if bp.json.list(r, "tool_calls") is .Some(calls) {
+        for k in 0..calls.len() {
+            let call = calls[k]
+            let av: Option<view bp.json.Value> = .None
+            if call is .Dict(co) { av = bp.json.at(co, "args") }
+            out.push(.Call(bp.chat.records.Call {
+                uuid: uuid.clone(),
+                at: at.clone(),
+                message: uuid.clone(),
+                id: "$uuid-$k",
+                name: bp.json.str_at(call, "name").to_owned(),
+                input: args(av),
+                cwd: "",
+            }))
+        }
+    }
+    out
+}
+
+/// A call's arguments; the short transcript's are JSON in strings.
+priv fn args(v: Option<view bp.json.Value>) -> bp.json.Value {
+    if v is .Some(val) {
+        if val is .Dict(fields) {
+            let out: Vec<bp.json.Field> = []
+            for f in fields {
+                let pv = plain(f.value)
+                out.push(bp.json.of(f.key, pv))
+            }
+            return .Dict(out)
+        }
+    }
+    .Null
+}
+
+priv fn plain(v: bp.json.Value) -> bp.json.Value {
+    if v is .Str(t) {
+        if t.starts_with("\"") || t.starts_with("[") || t.starts_with("{") {
+            let got: Option<bp.json.Value> = try { .Some(bp.json.parse(t)?) } catch { _ => .None }
+            if got is .Some(parsed) { return parsed }
+            return v.clone()
+        }
+    }
+    v.clone()
+}
+
+/// A tool's result, without the times it starts with.
+priv fn result(r: [bp.json.Field], move at: str) -> bp.chat.records.Record {
+    let raw = crlf(bp.json.s(r, "content"))
+    let lines = bp.rs.lines(raw)
+    let start = lines.len()
+    for i in 0..lines.len() {
+        let l = bp.rs.trim(lines[i])
+        if !(l.is_empty() || l.starts_with("Created At:") || l.starts_with("Completed At:")) {
+            start = i
+            break
+        }
+    }
+    let kept: str = ""
+    for i in start..lines.len() {
+        if i > start { kept.push("\n") }
+        kept.push(lines[i])
+    }
+    let failed = bp.json.s(r, "error")
+    let status = bp.json.s(r, "status")
+    let error = status != "RUNNING"
+        && (status == "ERROR" || status == "CANCELED" || !failed.is_empty() || exited_badly(kept))
+    let text = if kept.is_empty() { failed.to_owned() } else { kept }
+    .Result(bp.chat.records.Outcome { at, id: "", error, text, detail: .Null })
+}
+
+/// Does a command's result start by saying it failed? (What it printed comes after.)
+priv fn exited_badly(text: str) -> bool {
+    let lines = bp.rs.lines(text)
+    let prefix = "Command exited with code "
+    for i in 0..lines.len() {
+        let l = bp.rs.trim(lines[i])
+        if l == "Command output:" { break }
+        if l.starts_with(prefix) {
+            let end = trim_dots(l)
+            if parse_i32(l[prefix.len()..end]) is .Some(code) { return code != 0 }
+        }
+    }
+    false
+}
+
+priv fn trim_dots(s: view str) -> u64 {
+    let end = s.len()
+    while end > 0 && s.byte(end - 1) == '.' { end -= 1 }
+    end
+}
+
+priv fn parse_i32(s: str) -> Option<i32> {
+    if s.is_empty() { return .None }
+    let i: u64 = 0
+    let neg = false
+    if s.byte(0) == '+' {
+        i = 1
+    } else if s.byte(0) == '-' {
+        neg = true
+        i = 1
+    }
+    if i == s.len() { return .None }
+    let limit: u64 = if neg { 2147483648 } else { 2147483647 }
+    let n: u64 = 0
+    for k in i..s.len() {
+        let c = s.byte(k)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if n > (limit - d) / 10 { return .None }
+        n = n * 10 + d
+    }
+    if neg { .Some((0i64 - n.to_i64()).to_i32()) } else { .Some(n.to_i32()) }
+}
+
+/// The news a `bullpen news --wait` ended with, which Antigravity hands its agent in a
+/// system message: what the command printed, up to the "Log: file://" line.
+priv fn news(content: str, move uuid: str, move at: str) -> Option<bp.chat.records.Record> {
+    let raw = crlf(content)
+    let sep = "\nCommand output:\n"
+    let at_sep = raw.find(sep) ?? { return .None }
+    let printed: view str = raw[at_sep + sep.len()..]
+    if !bp.rs.trim_start(printed).starts_with(bp.marks.NEWS) { return .None }
+    let end = printed.len()
+    if find_opt(printed, "\nLog: file://") is .Some(e) && e < end { end = e }
+    if find_opt(printed, "\n</SYSTEM_MESSAGE>") is .Some(e) && e < end { end = e }
+    let escaped = escape_xml(printed[..end])
+    let text = "<event>$escaped</event>"
+    .Some(.Notice { uuid, at, text })
+}
+
+priv fn crlf(s: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        if s.byte(i) == '\r' && i + 1 < s.len() && s.byte(i + 1) == '\n' {
+            if from < i { out.push(s[from..i]) }
+            out.push("\n")
+            i += 2
+            from = i
+        } else {
+            i += 1
+        }
+    }
+    if from < s.len() { out.push(s[from..]) }
+    out
+}
+
+priv fn escape_xml(s: str) -> str {
+    let out: str = ""
+    let from: u64 = 0
+    for i in 0..s.len() {
+        let c = s.byte(i)
+        if c == '&' || c == '<' || c == '>' {
+            if from < i { out.push(s[from..i]) }
+            if c == '&' {
+                out.push("&amp;")
+            } else if c == '<' {
+                out.push("&lt;")
+            } else {
+                out.push("&gt;")
+            }
+            from = i + 1
+        }
+    }
+    if from < s.len() { out.push(s[from..]) }
+    out
+}
+
+priv fn find_opt(s: view str, tag: str) -> Option<u64> {
+    let at = s.find(tag) ?? { return .None }
+    .Some(at)
+}
+
+/// `ask_question`'s questions as an AskUserQuestion's.
+pub fn questions(v: Option<view bp.json.Value>) -> bp.json.Value {
+    let out: Vec<bp.json.Value> = []
+    if v is .Some(all_val) {
+        if all_val is .List(all) {
+            for q in all {
+                let question: str = ""
+                let header: str = ""
+                let many = false
+                let options: Vec<bp.json.Value> = []
+                if q is .Dict(qo) {
+                    question = bp.json.s(qo, "question").to_owned()
+                    header = bp.json.s(qo, "header").to_owned()
+                    if bp.json.at(qo, "is_multi_select") is .Some(bv) {
+                        if bv is .Bool(b) { many = b }
+                    }
+                    if bp.json.list(qo, "options") is .Some(opts) {
+                        for o in opts {
+                            let label: str = ""
+                            let desc: str = ""
+                            if o is .Str(t) {
+                                label = t.clone()
+                            } else if o is .Dict(oo) {
+                                label = bp.json.s(oo, "label").to_owned()
+                                desc = bp.json.s(oo, "description").to_owned()
+                            }
+                            options.push(.Dict([
+                                bp.json.of("label", .Str(label)),
+                                bp.json.of("description", .Str(desc)),
+                            ]))
+                        }
+                    }
+                }
+                out.push(.Dict([
+                    bp.json.of("question", .Str(question)),
+                    bp.json.of("header", .Str(header)),
+                    bp.json.of("multiSelect", .Bool(many)),
+                    bp.json.of("options", .List(options)),
+                ]))
+            }
+        }
+    }
+    .List(out)
+}
+
+/// The answers in an `ask_question`'s result ("A1: Blue"), question to answer.
+pub fn answers(questions: bp.json.Value, text: str) -> Option<bp.json.Value> {
+    let out: Vec<bp.json.Field> = []
+    let last: Option<str> = .None
+    let qs = bp.json.as_list(questions)
+    let lines = bp.rs.lines(text)
+    for line in lines {
+        let numbered = false
+        let n: u64 = 0
+        let said: view str = ""
+        if !line.is_empty() && line.byte(0) == 'A' {
+            let rest: view str = line[1..]
+            if find_opt(rest, ": ") is .Some(sep) {
+                if parse_index(rest[..sep]) is .Some(idx) && idx >= 1 {
+                    numbered = true
+                    n = idx - 1
+                    said = rest[sep + 2..]
+                }
+            }
+        }
+        if numbered {
+            let found: Option<str> = .None
+            if qs is .Some(items) {
+                if n < items.len() {
+                    let q = items[n]
+                    let qtext = bp.json.str_at(q, "question").to_owned()
+                    if !qtext.is_empty() { found = .Some(qtext) }
+                }
+            }
+            last = found
+            if last is .Some(q) {
+                bp.json.set(mut out, q, .Str(bp.rs.trim(said).to_owned()))
+            }
+        } else {
+            if last is .Some(q) {
+                if field_str(out, q) is .Some(saidval) {
+                    let more = bp.rs.trim(line)
+                    if !more.is_empty() {
+                        saidval.push("\n")
+                        saidval.push(more)
+                        bp.json.set(mut out, q, .Str(saidval))
+                    }
+                }
+            }
+        }
+    }
+    if out.is_empty() { .None } else { .Some(.Dict(out)) }
+}
+
+priv fn field_str(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .Some(.Str(s)) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+priv fn parse_index(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    let i: u64 = if s.byte(0) == '+' { 1 } else { 0 }
+    if i == s.len() { return .None }
+    let n: u64 = 0
+    for k in i..s.len() {
+        let c = s.byte(k)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if n > (std.u64.MAX - d) / 10 { return .None }
+        n = n * 10 + d
+    }
+    .Some(n)
+}
+
+priv fn one(move r: bp.chat.records.Record) -> Vec<bp.chat.records.Record> {
+    let out: Vec<bp.chat.records.Record> = []
+    out.push(r)
+    out
+}
+
+priv fn is_id(chat: str) -> bool {
+    if chat.is_empty() { return false }
+    for i in 0..chat.len() {
+        let c = chat.byte(i)
+        if !std.text.is_ascii_hexdigit(c) && c != '-' { return false }
+    }
+    true
+}

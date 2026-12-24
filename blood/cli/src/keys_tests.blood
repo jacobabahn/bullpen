@@ -1,0 +1,55 @@
+namespace cmd.keys
+
+test "the config line is found however it is spaced" {
+    let text = "-- mine\ndofile(\"/a/lua/keys.lua\").setup{ bin = \"x\" }\ndofile ( '~/b/keys.lua' ) . setup{}\n"
+    assert keys_in_config(text) == ["/a/lua/keys.lua", "~/b/keys.lua"]
+}
+
+test "other files and other calls are not the keys line" {
+    assert keys_in_config("dofile(\"/a/lua/watch.lua\").setup{}").is_empty()
+    assert keys_in_config("dofile(\"/a/keys.lua\")").is_empty()
+    assert keys_in_config("dofile(\"/a/keys.lua\").start{}").is_empty()
+    assert keys_in_config("dofile(\"/a/\"keys.lua\").setup{}").is_empty()
+    assert keys_in_config("dofile(dofile(\"/k/keys.lua\").setup)") == ["/k/keys.lua"]
+}
+
+test "a tilde is the home folder" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let home = bp.paths.user_home()
+        assert expanduser("~/x/keys.lua") == "$home/x/keys.lua"
+        assert expanduser("/x/keys.lua") == "/x/keys.lua"
+        assert expanduser("~other/x") == "~other/x"
+    }
+}
+
+test "only the persons own rex whose config loads these keys is reloaded" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let keys = "/b/lua/keys.lua"
+        let ours = "dofile(\"/b/lua/keys.lua\").setup{ bin = \"/b/bin/bullpen\" }\n"
+        assert reaches_the_persons_rex(.None, false, ours, keys)
+        assert !reaches_the_persons_rex(.Some(""), false, ours, keys)
+        assert !reaches_the_persons_rex(.Some("/scratch/rex"), false, ours, keys)
+        assert !reaches_the_persons_rex(.None, true, ours, keys)
+        assert !reaches_the_persons_rex(.None, false, "dofile(\"/a/lua/keys.lua\").setup{}", keys)
+        assert !reaches_the_persons_rex(.None, false, "", keys)
+    }
+}
+
+test "a reload needs no news and the others tell the person to run it" {
+    let (news, board) = keys_changed_news_and_board_line(.Done)
+    assert news is .None
+    assert board == "Keys changed: Rex's config was reloaded, so the cmd+; keys run the new ones"
+    let (news2, board2) = keys_changed_news_and_board_line(.LeftToYou)
+    assert (news2 ?? "") ==
+        "Keys changed: tell the person to run `rex config reload` (the cmd+; keys run the old ones until then)"
+    assert board2 == KEYS_CHANGED
+    let (news3, board3) = keys_changed_news_and_board_line(.Failed("rex: no server"))
+    let want: str = "Keys changed, and `rex config reload` failed: rex: no server. Tell the person to run it "
+    want.push("(the cmd+; keys run the old ones until then)")
+    assert (news3 ?? "") == want
+    assert board3 == "Keys changed: `rex config reload` failed (rex: no server): run it once Rex is fixed"
+}

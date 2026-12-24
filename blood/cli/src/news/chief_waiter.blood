@@ -1,0 +1,299 @@
+/// `chief news --wake`: the waiter the chief's Stop hook parks, as a coordinator's is
+/// (waiter.blood), across every repository. It looks at the news logs' sizes once a
+/// second; when a line that wakes the chief is logged, it lets the batch settle (3 s with
+/// no new line, 20 at most, a minute after the last wake; five after a turn that ended in
+/// an API error; none before a known usage-limit reset), prints the digest to stderr,
+/// moves the chief's cursors and exits 2, which starts a turn in the idle session.
+///
+/// The newest waiter wins: each writes itself into <state>/chief/news.wait and goes
+/// quietly once the file names another. It keeps the chief's conversation in chief.json
+/// (`chat`, the newest after a `/clear`).
+namespace cmd.news.chief_waiter
+
+pub fn lock_path() -> str needs { bp.Sys } { "${cmd.chief.folder()}/news.lock" }
+
+pub fn wait_file() -> Vec<bp.json.Field> needs { bp.Sys } { cmd.news.wake.read_or_empty(wait_path()) }
+
+pub fn has_waiter() -> bool needs { bp.Sys } { cmd.news.waiter.live(wait_file(), bp.timeutil.now()) }
+
+pub fn keep_chat(session: str, transcript: str) needs { bp.Sys } fails { bp.Fail } {
+    let rec = cmd.chief.record()
+    let same_transcript = transcript.is_empty() || bp.json.s(rec, "transcript") == transcript
+    if session.is_empty() || bp.json.s(rec, "chat") == session && same_transcript { return }
+    bp.json.set(mut rec, "chat", bp.json.text(session))
+    bp.json.set(mut rec, "chat_at", .Str(bp.timeutil.iso_now_micro()))
+    if !transcript.is_empty() { bp.json.set(mut rec, "transcript", bp.json.text(transcript)) }
+    cmd.chief.save(rec)?
+}
+
+pub fn cmd_wait(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if !is_chiefs(block) {
+        let _ = bp.wrote(
+            bp.marks.from_bullpen("this isn't the chief's pane, so it doesn't read the chief's news: $DONT_AGAIN"),
+        )
+        return 0
+    }
+    keep_chat(bp.Env.var("ANTIGRAVITY_CONVERSATION_ID") ?? "", "")?
+    let stops = cmd.news.stops.hold()?
+    let ended = try wait_on(stops, block, "wait", "", every, timeout, 1, { said => bp.wrote(said) })
+    if ended is .Ok(.Quit) {
+        let _ = bp.wrote(bp.marks.from_bullpen(why_ended(block)))
+    }
+    cmd.news.stops.end(move stops)
+    if ended is .Err(e) { fail e.clone() }
+    0
+}
+
+pub fn cmd_wake(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if !is_chiefs(block) { return 0 }
+    let input = cmd.news.waiter.hook_input()
+    let session = cmd.news.waiter.session_in(input)
+    keep_chat(session, bp.json.s(input, "transcript_path"))?
+    let event = bp.json.s(input, "hook_event_name").to_owned()
+    let stops = cmd.news.stops.hold()?
+    let ended = try wait_on(stops, block, event, session, every, timeout, 2, { said => bp.wrote_err(said) })
+    if ended is .Ok(.Woke) {
+        bp.die_on_closed_pipe() // so the program `soon` starts has it so too
+        cmd.acp.chief.soon()
+    }
+    cmd.news.stops.end(move stops)
+    match ended {
+        .Ok(.Woke) => 2,
+        .Ok(_) => 0,
+        .Err(e) => fail e.clone(),
+    }
+}
+
+priv const DONT_AGAIN: str = "don't start `bullpen chief news --wait` again"
+
+priv fn wait_path() -> str needs { bp.Sys } { "${cmd.chief.folder()}/news.wait" }
+
+/// Change the wait file: read, change, written by rename, one writer at a time.
+pub fn update_wait<T>(change: (mut Vec<bp.json.Field>) -> T) -> T needs { bp.Sys } fails { bp.Fail } {
+    let dir = cmd.chief.folder()
+    bp.files.make_dirs(dir)?
+    let held = try { bp.lock.lock("$dir/news.wait.lock")? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let w = wait_file()
+    let before = w.clone()
+    let out = change(mut w)
+    if w != before { try { bp.json.write_obj(wait_path(), w)? } catch { e => fail bp.io(e) } }
+    out
+}
+
+/// Is block the chief's pane?
+priv fn is_chiefs(block: str) -> bool needs { bp.Sys } {
+    !block.is_empty() && bp.json.s(cmd.chief.record(), "block") == block
+}
+
+/// How the chief's wait ended.
+@derive(Copy, Eq)
+priv enum Ended {
+    Woke
+    Quit
+    /// a signal came, or nobody reads what it would print any more
+    Stopped
+}
+
+/// Wait for the chief's news, and say it.
+priv fn wait_on(
+    stops: cmd.news.stops.Stops,
+    block: str,
+    event: str,
+    session: str,
+    every: f64,
+    timeout: f64,
+    read_from: i32,
+    say: (str) -> bool,
+) -> Ended needs { bp.Sys } fails { bp.Fail } {
+    let waiter = Waiter.take(block, event, session, timeout, bp.timeutil.now())?
+    loop {
+        if stops.came() is .Some(_) || bp.reader_gone(read_from) {
+            waiter.leave()?
+            return .Stopped
+        }
+        let stopped = false
+        let stepped = try waiter.step(
+            bp.timeutil.now(),
+            { said =>
+                stopped = stops.came() is .Some(_)
+                !stopped && say(said)
+            },
+        )
+        match stepped {
+            .Ok(.Wait) => {},
+            .Ok(.Wake(_)) => return .Woke,
+            .Ok(.Quit) => {
+                waiter.leave()?
+                return .Quit
+            },
+            .Err(e) => {
+                let _ = try waiter.leave()
+                fail e.clone()
+            },
+        }
+        if stops.nap(every) is .Some(_) {
+            waiter.leave()?
+            return .Stopped
+        }
+    }
+}
+
+/// Why a `chief news --wait` ended with no news, and whether to start it again.
+priv fn why_ended(block: str) -> str needs { bp.Sys } {
+    if !is_chiefs(block) { return "this pane isn't the chief's any more: $DONT_AGAIN" }
+    if has_waiter() { return "another `bullpen chief news --wait` waits for your news now: leave that one running" }
+    "the wait is over with no news: start `bullpen chief news --wait` again"
+}
+
+pub struct Waiter {
+    block: str
+    pid: i64
+    started_as: str
+    started: bp.timeutil.Stamp
+    failed: bool
+    lasts: f64
+    /// how long each repository's news.log was at the last look
+    seen: Option<Vec<(str, u64)>> = .None
+    changed: bp.timeutil.Stamp
+    batch: Option<bp.timeutil.Stamp> = .None
+    limit_file: str
+    runs: bp.limit.Runs
+}
+
+pub fn Waiter.take(
+    block: str,
+    event: str,
+    session: str,
+    timeout: f64,
+    at: bp.timeutil.Stamp,
+) -> Waiter needs { bp.Sys } fails { bp.Fail } {
+    let me = Waiter {
+        block: block.clone(),
+        pid: std.sys.Process.pid().to_i64(),
+        started_as: bp.timeutil.iso_micro(at),
+        started: at,
+        failed: event == "StopFailure",
+        lasts: std.num.max(timeout - cmd.news.waiter.EXPIRE_BEFORE, 0.0),
+        changed: at,
+        limit_file: cmd.limit.limit_file(),
+        runs: cmd.limit_scope.chief_runs(),
+    }
+    let until = cmd.news.waiter.later(at, me.lasts)
+    let named = cmd.news.waiter.in_file(me.pid, me.started_as, until, event, session)
+    update_wait({ mut w =>
+        bp.json.set(mut w, "waiter", .Dict(named.clone()))
+        let _ = bp.json.remove(mut w, bp.fleet.chief.NUDGED)
+        if !me.failed { cmd.news.waiter.heard(mut w) }
+    })?
+    me
+}
+
+pub fn Waiter.leave(me: Waiter) needs { bp.Sys } fails { bp.Fail } {
+    update_wait({ mut w =>
+        if cmd.news.waiter.names(w, me.pid, me.started_as) { let _ = bp.json.remove(mut w, "waiter") }
+    })?
+}
+
+/// One look, at time `at` (as cmd.news.waiter's `step`).
+pub fn Waiter.step(
+    mut me: Waiter,
+    at: bp.timeutil.Stamp,
+    say: (str) -> bool,
+) -> cmd.news.waiter.Step needs { bp.Sys } fails { bp.Fail } {
+    let w = wait_file()
+    if !cmd.news.waiter.names(w, me.pid, me.started_as) { return .Quit }
+    let now = sizes()?
+    if me.seen != .Some(now.clone()) {
+        me.seen = .Some(now)
+        me.changed = at
+        if !is_chiefs(me.block) { return .Quit }
+        let first = cmd.news.chief_digest.first_wake(cmd.news.chief_digest.unread()?)
+        me.batch = if first is .None { .None } else { .Some(me.batch ?? at) }
+    }
+    let again = me.failed && bp.json.has(bp.json.obj(w, "woke"), "from")
+    let expiring = cmd.news.waiter.since(me.started, at) >= me.lasts
+    if me.batch is .None && !again { return if expiring { .Quit } else { .Wait } }
+    let ready = expiring
+        || me.settled(at) && cmd.news.waiter.past_gap(me.failed, me.limit_file, me.runs, w, at)?
+    if !ready { return .Wait }
+    if !is_chiefs(me.block) { return .Quit }
+    let got = try { bp.lock.try_lock(lock_path())? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(held) => {
+            defer bp.lock.release(move held)
+            me.deliver(at, again, say)?
+        },
+        .None => {
+            me.seen = .None
+            .Wait
+        },
+    }
+}
+
+priv fn Waiter.settled(me: Waiter, at: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    let batch = me.batch ?? { return true }
+    cmd.news.waiter.since(me.changed, at) >= cmd.news.waiter.settle()
+        || cmd.news.waiter.since(batch, at) >= cmd.news.waiter.SETTLE_AT_MOST
+}
+
+/// Hand over the digest, the news lock held (and, again, the last wake's when its turn failed).
+priv fn Waiter.deliver(
+    mut me: Waiter,
+    at: bp.timeutil.Stamp,
+    again: bool,
+    say: (str) -> bool,
+) -> cmd.news.waiter.Step needs { bp.Sys } fails { bp.Fail } {
+    let w = wait_file()
+    if !cmd.news.waiter.names(w, me.pid, me.started_as) { return .Quit }
+    let read = cmd.news.chief_digest.unread()?
+    let from = bp.json.obj(bp.json.obj(w, "woke"), "from").to_vec()
+    let said: Vec<str> = []
+    if again {
+        let lost = cmd.news.chief_digest.already_read(from)?
+        if cmd.news.chief_digest.digest(lost, at) is .Some(old) {
+            said.push(bp.marks.from_bullpen(cmd.news.waiter.AGAIN))
+            said.push(old)
+        }
+    }
+    if again || cmd.news.chief_digest.first_wake(read) is .Some(_) {
+        if cmd.news.chief_digest.digest(read, at) is .Some(new) { said.push(new) }
+    }
+    if said.is_empty() {
+        me.batch = .None
+        if again { update_wait({ mut f => cmd.news.waiter.heard(mut f) })? }
+        return .Wait
+    }
+    let guide = cmd.chief.guide.change()
+    if guide is .Some(g) { said.push(g.said.clone()) }
+    let whole = std.text.join(said, "\n")
+    if !say(whole) { return .Quit }
+    cmd.news.chief_digest.moved(read)?
+    if guide is .Some(g) { cmd.chief.guide.given(g) }
+    let starts: Vec<bp.json.Field> = if again { from } else { [] }
+    for u in read {
+        let key = cmd.news.chief_digest.key(u.repo)
+        let start = u.start.to_i64()
+        if bp.json.get(starts, key) is .Some(.Int(was)) && was >= 0 { start = std.num.min(start, was) }
+        bp.json.set(mut starts, key, .Int(start))
+    }
+    let woke: Vec<bp.json.Field> = [
+        bp.json.of("at", .Str(bp.timeutil.iso_seconds(at))),
+        bp.json.of("from", .Dict(starts)),
+    ]
+    let _ = try update_wait({ mut f =>
+        bp.json.set(mut f, "woke", .Dict(woke.clone()))
+        let _ = bp.json.remove(mut f, "waiter")
+    })
+    .Wake(whole)
+}
+
+priv fn sizes() -> Vec<(str, u64)> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<(str, u64)> = []
+    for r in bp.fleet.repos(bp.paths.state())? {
+        out.push((cmd.news.chief_digest.key(r), cmd.news.read.news_size(r)))
+    }
+    out
+}

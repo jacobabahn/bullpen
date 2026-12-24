@@ -1,0 +1,339 @@
+/// Mission control in the image look (`board_look image`, docs/mission.md): the frame's
+/// values for the board's image code (image/), which draws, sends and places them as
+/// it does the board's. The header is mission control's own (image/fleet.rs: its counts
+/// as chips, and the fleet's bar, a run of segments for each repository with its
+/// coordinator's mark and name); the list is the board's rows (ui/rows.rs), every
+/// repository's tasks drawn as its board draws them, with a heading for each repository
+/// (`Row::Repo`) and the inbox's tasks naming theirs, and the chief's asks first, each
+/// drawn as a Later item that asks is (`Row::Item`); beside the list, from 80 columns,
+/// the selected task's page (image/page.rs); the bottom rows are the message and the
+/// keys, as on the board. What's typed or asked at the bottom, a peek and an answer stay
+/// text. j and k only place images: the list is the board's pieces, and drawing ahead
+/// presses them here off screen (`Host::moved`).
+namespace board.mission.look
+
+/// The fewest rows the list may have as images: fewer, and mission control is text.
+priv const LEAST_ROWS: u16 = 3
+
+/// The frame's view for the images, in `area`, with these message rows; None when the
+/// pane is too short for them. The bottom rows are values unless something is typed or
+/// asked there (then they're text, `foot` None).
+pub fn laid(
+    m: board.mission.Mission, area: board.screen.Rect, msg: [board.screen.Span], now: bp.timeutil.Stamp,
+) -> Option<board.image.View>
+    needs { bp.Sys }
+{
+    let w = area.width.to_u64()
+    let size = board.mission.draw.Size.of(w)
+    let one = size is .One
+    let fleet = header(m, w, size, now)
+    let head_n = board.image.fleet.rows(fleet.lines.len())
+    let foot_n = (1 + std.num.max(msg.len(), 1)).to_u16()
+    if area.height < head_n + foot_n + LEAST_ROWS { return .None }
+    // the list's columns (one between it and the page), and the page's
+    let lw = if one { w } else { board.mission.draw.list_width(w, size) }
+    let beside: Option<board.image.page.Page> = if one { .None } else { page(m, now) }
+    let side: Option<board.image.Side> = if beside is .Some(p) {
+        .Some(board.image.Side { col: lw.to_u16(), cols: std.num.max(w.saturating_sub(lw + 1), 1).to_u16(), page: p })
+    } else {
+        .None
+    }
+    .Some(board.image.View {
+        rows: list(m, true, now), base: list(m, false, now), top: m.top, head: board.ui.list.Head {},
+        foot: foot(m, foot_n, msg), col: area.x, row0: area.y, row: area.y + head_n,
+        rows_n: area.height - head_n - foot_n,
+        foot_n, cols: std.num.max(lw.saturating_sub(1), 1).to_u16(), full: std.num.max(w.saturating_sub(1), 1).to_u16(),
+        fleet: .Some(fleet), side,
+    })
+}
+
+pub fn list(m: board.mission.Mission, selection: bool, now: bp.timeutil.Stamp) -> board.ui.rows.Rows needs { bp.Sys } {
+    let all = m.rows()
+    let picks = board.mission.items.picks(all)
+    let cur: Option<board.mission.items.Pick> = if selection { m.picked_of(picks) } else { .None }
+    let out: Vec<board.ui.rows.Row> = []
+    if all.is_empty() {
+        out.push(.Empty { text: "No repositories yet.", first: true })
+        out.push(.Empty { text: "`bullpen up` in one starts its bullpen.", first: false })
+    }
+    for j in 0..all.len() {
+        match all[j] {
+            .Head(h) => {
+                if j > 0 { out.push(.Gap) }
+                let name = match h {
+                    .Asks => "The chief asks",
+                    .NeedsYou => "Needs you",
+                    .Ready => "Ready to accept",
+                }
+                out.push(.Head { name, count: count_under(all, j + 1) })
+            },
+            .Ask(n) => {
+                let a = board.mission.items.asks(m.fleet)[n]
+                let selected = cur == .Some(.Ask(n))
+                out.push(.Item(ask_row(m, a, selected)))
+                out.push(.ItemDetail { text: board.mission.items.ask_detail(a), lines: ASK_LINES, selected })
+            },
+            .Gap => out.push(.Gap),
+            .Repo(r) => out.push(.Repo(repo_row(m.fleet.repos[r]))),
+            .Task { item, inbox } => task_rows(mut out, m, item, inbox, cur == .Some(.Task(item)), now),
+        }
+    }
+    board.ui.rows.Rows { rows: out, idw: 0 }
+}
+
+priv const ASK_LINES: u64 = 2
+
+/// How many tasks or asks follow a heading, from place `from`.
+priv fn count_under(rows: [board.mission.items.Row], from: u64) -> u64 {
+    let n: u64 = 0
+    for i in from..rows.len() {
+        if !(rows[i] is .Task { inbox: true, .. } | .Ask(_)) { break }
+        n += 1
+    }
+    n
+}
+
+priv fn ask_row(m: board.mission.Mission, a: [bp.json.Field], selected: bool) -> board.ui.rows.ItemRow {
+    let id = bp.json.s(a, "id")
+    board.ui.rows.ItemRow {
+        id: "$id", title: bp.fleet.chief.ask_what(a), job: m.saying.contains(id), asks: true, mark: "?", selected,
+        asked: false,
+    }
+}
+
+/// A task's row and its lines, as its repository's board draws them; in the inbox, its
+/// repository's name before its title; selected, ⏎ in its card's corner, by the name
+/// the footer and the page give it.
+priv fn task_rows(
+    mut out: Vec<board.ui.rows.Row>, m: board.mission.Mission, i: board.mission.items.Item, inbox: bool, selected: bool,
+    now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    let b = m.board_of(m.fleet.repos[i.repo].repo.dir) ?? { return }
+    let id = board.mission.items.id(m.fleet.repos[i.repo].open[i.task])
+    let at = m.boards[b].find(id) ?? { return }
+    let row = board.ui.rows.task_row(m.boards[b], m.boards[b].tasks[at], selected, true, now)
+    if inbox { row.repo = m.fleet.repos[i.repo].repo.name() }
+    row.dir = m.boards[b].dir.clone()
+    row.agents = .None
+    if selected && row.asked is .None && !board.model.task_keys(.Some(m.boards[b].tasks[at].clone())).is_empty() {
+        row.key = .Some(("⏎", board.model.enter_name(m.boards[b].tasks[at])))
+    }
+    out.push(.Task(row))
+    board.ui.rows.details(mut out, m.boards[b], m.boards[b].tasks[at], selected, .Closed, false, EVERY_COLUMN, now)
+}
+
+/// Wider than any text: the image wraps a detail's text itself.
+priv const EVERY_COLUMN: u64 = 1_000_000
+
+/// A repository's heading: its name, its folder and how many are open, its
+/// coordinators, and a blocked one's question.
+priv fn repo_row(r: bp.fleet.RepoState) -> board.ui.rows.RepoRow needs { bp.Sys } {
+    let coordinators: Vec<(str, str)> = []
+    let question: Option<str> = .None
+    for c in r.coordinators {
+        let word = c.word()
+        coordinators.push(("${c.id} $word", word.clone()))
+        if word == "blocked" && question is .None {
+            let q = bp.rs.trim(c.text)
+            question = .Some(if q.is_empty() { "${c.id} is waiting on you in its pane." } else { "${c.id} asks: $q" })
+        }
+    }
+    if coordinators.is_empty() { coordinators.push(("no coordinator", "gone")) }
+    let place = "${board.mission.items.tilde(r.repo.root_str())} · ${board.mission.items.open_words(r)}"
+    board.ui.rows.RepoRow { name: r.repo.name(), place, coordinators, question }
+}
+
+/// The header: the name, what's under way after it, the chips, the time, and the fleet's
+/// bar packed into lines `w` columns wide.
+priv fn header(
+    m: board.mission.Mission, w: u64, size: board.mission.draw.Size, now: bp.timeutil.Stamp,
+) -> board.image.fleet.Fleet {
+    let t = board.mission.items.totals(m.fleet)
+    let chips: Vec<board.image.fleet.Chip> = []
+    if t.asks > 0 { chips.push(chip(board.mission.items.asks_words(t.asks), "?${t.asks}", "needs")) }
+    if t.blocked > 0 { chips.push(chip(board.mission.items.blocked_words(t.blocked), "c${t.blocked}", "needs")) }
+    if t.needs > 0 { chips.push(chip(bp.words.count_phrase(t.needs, "needs"), "${t.needs}", "needs")) }
+    if t.ready > 0 { chips.push(chip(bp.words.count_phrase(t.ready, "ready"), "${t.ready}", "ready")) }
+    let one = size is .One
+    let repos: Vec<board.image.fleet.FleetRepo> = []
+    for r in m.fleet.repos { repos.push(fleet_repo(r)) }
+    board.image.fleet.Fleet {
+        name: if one { "Mission" } else { "Mission control" }, after: under_way(t, size), chips,
+        clock: if one { "" } else { board.mission.draw.clock(now, true) }, lines: board.image.fleet.lines(repos, w),
+    }
+}
+
+priv fn chip(words: str, number: str, status: str) -> board.image.fleet.Chip {
+    board.image.fleet.Chip { words: "$words", number: "$number", status: "$status" }
+}
+
+/// What's under way, after the name: "3 of 9 running · 4 repos" (on a narrow pane,
+/// "3/9 · 4 repos").
+priv fn under_way(t: board.mission.items.Totals, size: board.mission.draw.Size) -> str {
+    let repos = board.mission.items.repos_words(t.repos)
+    if t.open == 0 { return repos }
+    if size is .One { return "${t.running}/${t.open} · $repos" }
+    if t.running == 0 { "${t.open} open · $repos" } else { "${t.running} of ${t.open} running · $repos" }
+}
+
+/// A repository in the bar: its name, its coordinators' state as one (what most needs
+/// you first), its open tasks' statuses, and what needs you or is ready there.
+priv fn fleet_repo(r: bp.fleet.RepoState) -> board.image.fleet.FleetRepo {
+    let word = if r.coordinators.is_empty() { "gone" } else { "idle" }
+    let worst: [str; 4] = ["unknown", "working", "gone", "blocked"]
+    for w in worst { if r.coordinators.any(|c| c.word() == w) { word = "$w" } }
+    let said = if r.counts.needs > 0 { bp.words.count_phrase(r.counts.needs, "needs") } else { "" }
+    if r.counts.ready > 0 {
+        if !said.is_empty() { said.push(" · ") }
+        said.push("${r.counts.ready} ready")
+    }
+    let tasks: Vec<str> = []
+    for t in r.open { tasks.push(bar_status(board.mission.items.status(t))) }
+    board.image.fleet.FleetRepo { name: r.repo.name(), word, tasks, said }
+}
+
+/// A status as the bar's colours know it.
+priv fn bar_status(st: str) -> str {
+    match st {
+        "needs" | "stopped" | "ready" | "finished" | "review" | "triage" | "working" => "$st",
+        _ => "todo",
+    }
+}
+
+/// The selected task's page: where it is, its title, status and age, its keys (`p` and
+/// `⏎` first), what its agent is doing and where it stands, and what its worker said.
+priv fn page(m: board.mission.Mission, now: bp.timeutil.Stamp) -> Option<board.image.page.Page> needs { bp.Sys } {
+    if m.current_ask() is .Some(n) { return .Some(ask_page(board.mission.items.asks(m.fleet)[n], now)) }
+    let c = m.current_task() ?? { return .None }
+    let t = m.boards[c.app].tasks[c.task]
+    let r = m.fleet.repos[c.item.repo]
+    let keys: Vec<(str, str)> = [("p", "peek"), ("⏎", board.model.enter_name(t))]
+    for k in board.model.task_keys(.Some(t.clone())) { if k.0 != "p" && k.0 != "⏎" { keys.push(k.clone()) } }
+    let lines: Vec<(str, board.image.page.Ink)> = []
+    let doing = r.open[c.item.task].doing.clone()
+    if !doing.is_empty() { lines.push((doing, .Text)) }
+    let detail = board.model.detail_with_auto(t, m.boards[c.app].cfg, now)
+    if !detail.is_empty() { lines.push((detail, if t.needs_you() || t.awaits_accept() { .Soft } else { .Dim })) }
+    let stat = board.model.stat_line(t)
+    if !stat.is_empty() { lines.push((stat, .Dim)) }
+    let over = t.status == "review" || t.status == "ready" || t.status == "finished"
+    .Some(board.image.page.Page {
+        id: t.id.clone(), place: "${r.repo.name()} · ${board.mission.items.tilde(r.repo.root_str())}",
+        title: t.title.clone(),
+        mark: board.ui.rows.task_row(m.boards[c.app], t, false, true, now).mark, status: t.status.clone(),
+        words: board.mission.draw.status_word(t.status), age: board.model.ago(t, now), keys, lines,
+        said: if over { paragraphs(t.summary ?? "") } else { [] },
+    })
+}
+
+priv fn ask_page(a: [bp.json.Field], now: bp.timeutil.Stamp) -> board.image.page.Page needs { bp.Sys } {
+    let lines: Vec<(str, board.image.page.Ink)> = []
+    for sp in board.mission.draw.ask_texts(a) {
+        lines.push((sp.text.clone(), if sp.style.add & board.screen.DIM != 0 { .Dim } else { .Text }))
+    }
+    board.image.page.Page {
+        id: "${bp.json.s(a, "id")}",
+        place: "${bp.json.s(a, "repo")} · ${board.mission.items.tilde(bp.json.s(a, "folder"))}",
+        title: "The chief asks: ${board.mission.items.ask_act(a)}", mark: .Still { status: "needs" }, status: "needs",
+        words: "asks you", age: bp.words.ago_since(bp.json.s(a, "made"), .Some(now)), keys: [("i", "answer")], lines,
+        said: [],
+    }
+}
+
+/// A worker's summary as paragraphs: each non-empty line, without Markdown's heading
+/// marks and its bold's asterisks, which the text shows as they are.
+priv fn paragraphs(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for l in bp.rs.lines(text) {
+        let t = bp.rs.trim(l)
+        let from: u64 = 0
+        while from < t.len() && t.byte(from) == '#' { from += 1 }
+        let rest = "${t[from..]}"
+        let said = "${bp.rs.trim(rest)}".replace("**", "")
+        if !said.is_empty() { out.push(said) }
+    }
+    out
+}
+
+/// The bottom rows as values, `n` rows: the message's rows over the keys, the selected
+/// task's then mission control's own. None while something is typed or asked there.
+priv fn foot(m: board.mission.Mission, n: u16, msg: [board.screen.Span]) -> Option<board.ui.bottom.Foot>
+    needs { bp.Sys }
+{
+    if m.quitting || m.answering is .Some(_) || m.board_open() { return .None }
+    let last = n.to_u64() - 1
+    let first = last.saturating_sub(msg.len())
+    let lines: Vec<(u16, board.ui.bottom.FootLine)> = []
+    for j in 0..msg.len() {
+        lines.push(((first + j).to_u16(), .Msg { text: msg[j].text.clone(), tone: board.ui.bottom.tone(msg[j]) }))
+    }
+    let own: Vec<(str, str)> = []
+    for k in board.mission.draw.OWN_KEYS { own.push(k.clone()) }
+    lines.push((last.to_u16(), .Mission { task: board.mission.draw.selected_keys(m), own }))
+    .Some(board.ui.bottom.Foot { lines })
+}
+
+/// Mission control draws for the image look as its frame laid it out (draw.blood), in the
+/// global settings' type.
+impl board.image.Host for board.mission.Mission {
+    fn look(h: Self) -> board.model.Look { h.look }
+    fn style(h: Self) -> board.image.Type {
+        board.image.Type { size: h.cfg.text_size, font: h.cfg.font.clone(), motion: h.cfg.motion }
+    }
+    fn started(h: Self) -> u64 { h.started }
+    fn laid(h: Self) -> Option<board.image.View> { h.r#view.clone() }
+    fn placed(mut h: Self, top: u64, page: u64) {
+        h.top = top
+        h.page = page
+    }
+    fn fall_back(mut h: Self, why: str) {
+        h.look = .Text
+        h.msg = board.app.info(why)
+    }
+    fn drawable(h: Self) -> bool { true }
+    fn at_rest(h: Self) -> bool { !h.quitting && !h.board_open() && h.answering is .None }
+}
+
+/// Press `key` on mission control and draw its frame off screen; then put back what
+/// the key changed (the selection, the message, the list's first row).
+pub fn moved(mut m: board.mission.Mission, key: u32, area: board.screen.Rect) -> Option<board.image.View>
+    needs { bp.Sys }
+{
+    let sel = m.sel.clone()
+    let sel_at = m.sel_at
+    let msg = m.msg.clone()
+    let top = m.top
+    let height = m.height
+    let shown = std.mem.replace(mut m.r#view, .None)
+    let _ = m.key(board.keys.key(.Char { c: key }))
+    let v: Option<board.image.View> = .None
+    if m.sel != sel {
+        let f = board.screen.Frame.new(area)
+        board.mission.draw.draw_mission(mut f, mut m)
+        v = std.mem.replace(mut m.r#view, .None)
+    }
+    m.sel = sel
+    m.sel_at = sel_at
+    m.msg = msg
+    m.r#view = shown
+    m.top = top
+    m.height = height
+    v
+}
+
+/// `--render FILE`: mission control as the image look draws it, `cols` columns wide
+/// (the header, the whole list with the page beside it, the keys), at a cell of `cell`
+/// pixels, in `theme`'s colours.
+pub fn render(mut m: board.mission.Mission, cols: u16, cell: draw.cut.Cell, theme: draw.theme.Theme, path: str)
+    needs { bp.Sys } fails { bp.Fail }
+{
+    m.image = true
+    for i in 0..m.boards.len() { m.boards[i].image = true }
+    let area = board.screen.rect(0, 0, cols, 32767)
+    let v = laid(m, area, board.mission.draw.message_rows(m, cols.to_u64()), board.model.now()) ?? {
+        fail bp.said("the pane is too short")
+    }
+    // the whole list: the page beside it as tall as it says
+    v.rows_n = 16383
+    board.image.render_file(v, m.cfg.text_size, cell, theme, m.cfg.font, path)?
+}

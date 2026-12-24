@@ -1,0 +1,37 @@
+namespace cmd.issues.r#view
+
+test "an item on the backlog says where it is" {
+    let asks = "  L7 on the backlog, asking: `bullpen later L7 --keep` says yes, "
+    asks.push("`bullpen later L7 --drop \"why\"` no")
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("asks")),
+    ]) == asks
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("kept")),
+    ]) == "  L7 on the backlog: the person said yes"
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("started")),
+        bp.json.of("task", bp.json.text("BP-3")),
+    ]) == "  L7, which became BP-3"
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("started")),
+    ]) == "  L7, which became a task"
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("started")),
+        bp.json.of("task", .Null),
+    ]) == "  L7, which became a task"
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("dropped")),
+    ]) == "  L7: the person said no"
+    assert on_backlog([
+        bp.json.of("id", bp.json.text("L7")),
+        bp.json.of("state", bp.json.text("done")),
+    ]) == "  L7, done"
+    assert on_backlog([bp.json.of("id", bp.json.text("L7"))]) == "  L7, "
+}

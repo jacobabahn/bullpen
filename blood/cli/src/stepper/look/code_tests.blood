@@ -1,0 +1,204 @@
+namespace cmd.stepper.look.code
+
+priv const PATCH: str = """
+diff --git a/cli/src/a.rs b/cli/src/a.rs
+index 1..2 100644
+--- a/cli/src/a.rs
++++ b/cli/src/a.rs
+@@ -10,3 +10,4 @@ fn main() {
+     let a = 1;
+-    let b = 2;
++    let b = 3;
++    let c = 4;
+ }
+\\ No newline at end of file
+@@ -40 +41,2 @@
+-x
++y
++z
+diff --git a/img.png b/img.png
+Binary files a/img.png and b/img.png differ
+diff --git a/old.md b/new.md
+similarity index 100%
+rename from old.md
+rename to new.md
+"""
+
+test "a patch is files hunks and numbered lines" {
+    let files = parse(PATCH)
+    let names: Vec<str> = []
+    for i in 0..files.len() {
+        names.push(files[i].name.clone())
+    }
+    let want_names: Vec<str> = ["cli/src/a.rs", "img.png", "new.md"]
+    assert names == want_names
+    assert files[0].added == 4 && files[0].removed == 2
+    assert files[0].hunks[0].from == 10 && files[0].hunks[0].to == 13
+    assert files[0].hunks[0].within == "fn main() {"
+    let nums: Vec<(Kind, u32)> = []
+    for i in 0..files[0].hunks[0].lines.len() {
+        nums.push((files[0].hunks[0].lines[i].kind, files[0].hunks[0].lines[i].n))
+    }
+    let want_nums: Vec<(Kind, u32)> = [
+        (.Context, 10),
+        (.Removed, 11),
+        (.Added, 11),
+        (.Added, 12),
+        (.Context, 13),
+    ]
+    assert nums == want_nums
+    assert files[0].hunks[0].lines[1].text == "    let b = 2;"
+    assert files[0].hunks[1].from == 41 && files[0].hunks[1].to == 42
+    if files[1].note is .Some(note) {
+        assert note.contains("binary")
+    } else {
+        assert false
+    }
+    if files[2].note is .Some(note) {
+        assert note.contains("rename")
+    } else {
+        assert false
+    }
+    assert parse("").is_empty()
+}
+
+priv fn kind_of(tokens: [Token], text: str) -> Option<Tok> {
+    for tok in tokens {
+        if tok.text.contains(text) { return .Some(tok.tok) }
+    }
+    .None
+}
+
+test "code is told apart by its language" {
+    let t = tokens("a.rs", "pub fn x(s: String) -> u8 { \"hi\"; 42 } // why")
+    assert kind_of(t, "pub") is .Some(.Keyword)
+    assert kind_of(t, "String") is .Some(.Name)
+    assert kind_of(t, "\"hi\"") is .Some(.Str)
+    assert kind_of(t, "42") is .Some(.Number)
+    assert kind_of(t, "// why") is .Some(.Comment)
+    // a lifetime isn't a string in Rust; Python's single quotes are
+    for tok in tokens("a.rs", "fn f<'a>(x: &'a str)") {
+        assert tok.tok != .Str
+    }
+    let py = tokens("a.py", "x = 'yes'  # no")
+    assert py.len() > 1 && py[1].text == "'yes'" && py[1].tok == .Str
+    let md = tokens("docs/a.md", "## Heading")
+    assert md.len() == 1 && md[0].text == "## Heading" && md[0].tok == .Keyword
+    let other = tokens("a.weird", "if x")
+    assert other.len() == 1 && other[0].text == "if x" && other[0].tok == .Plain
+    let all: str = ""
+    for tok in t {
+        all.push(tok.text)
+    }
+    assert all == "pub fn x(s: String) -> u8 { \"hi\"; 42 } // why"
+}
+
+priv fn lum_channel(v: u8) -> f64 {
+    let v = v.to_f64() / 255.0
+    if v <= 0.03928 { v / 12.92 } else { std.f64.pow((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn lum(c: [u8; 3]) -> f64 {
+    0.2126 * lum_channel(c[0]) + 0.7152 * lum_channel(c[1]) + 0.0722 * lum_channel(c[2])
+}
+
+priv fn over_channel(f: u8, b: u8, a: f64) -> u8 {
+    (f.to_f64() * a + b.to_f64() * (1.0 - a)).round().to_u8()
+}
+
+priv fn over(c: [u8; 4], bg: draw.theme.Rgb) -> [u8; 3] {
+    let a = c[3].to_f64() / 255.0
+    [over_channel(c[0], bg.r, a), over_channel(c[1], bg.g, a), over_channel(c[2], bg.b, a)]
+}
+
+priv fn contrast(a: [u8; 3], b: [u8; 3]) -> f64 {
+    let x = lum(a) + 0.05
+    let y = lum(b) + 0.05
+    std.num.max(x, y) / std.num.min(x, y)
+}
+
+test "every colour of code reads at 4 5 to 1 on the pane and on its washes" {
+    let themes: [draw.theme.Theme; 2] = [draw.theme.Theme.dark(), draw.theme.Theme.light()]
+    for th in themes {
+        let .Some(added) = wash(th, .Added) else { assert false; return }
+        let .Some(removed) = wash(th, .Removed) else { assert false; return }
+        let grounds: [[u8; 3]; 3] = [
+            [th.bg.r, th.bg.g, th.bg.b],
+            over(added, th.bg),
+            over(removed, th.bg),
+        ]
+        let toks: [Tok; 6] = [.Plain, .Keyword, .Str, .Comment, .Number, .Name]
+        for tok in toks {
+            for g in grounds {
+                let c = over(colour(th, tok), draw.theme.rgb(g[0], g[1], g[2]))
+                let r = contrast(c, g)
+                assert r >= 4.5
+            }
+        }
+    }
+}
+
+test "the code is as tall as its strips hunks and lines" {
+    let files = parse(PATCH)
+    let lines: u64 = 0
+    for i in 0..files.len() {
+        for j in 0..files[i].hunks.len() {
+            lines += files[i].hunks[j].lines.len()
+        }
+    }
+    // three strips, two rows between files, two notes, two hunks' rows, and their lines
+    let want = 3 + 2 + 2 + 2 + lines
+    assert rows(files) == want
+    assert height(files, 37.0) == 37.0 * want.to_f32()
+}
+
+test "the codes rows are the terminals" {
+    provide { bp.Testing } {
+        let th = draw.theme.Theme.dark()
+        let ty = cmd.stepper.look.ink.Type.new(draw.font.Fonts.builtin())
+        let sz = cmd.stepper.look.ink.Sizes.of(draw.cut.Cell { w: 19, h: 37 }, ty)
+        let comments: Vec<str> = ["A comment."]
+        let page = cmd.stepper.look.page.Page.Step(cmd.stepper.look.page.Step {
+            title: "A title",
+            refs: [],
+            note: "A note that is long enough to take a line of its own, and then some.",
+            comments,
+            files: parse(PATCH),
+        })
+        let ink = cmd.stepper.look.ink.Ink.new(move ty, th, sz)
+        assert ink.start(1900, 1, 0.0)
+        let h = cmd.stepper.look.page.draw(mut ink, page)
+        assert ink.start(1900, h.to_u32(), 0.0)
+        let _ = cmd.stepper.look.page.draw(mut ink, page)
+        // the first removed line's red bar starts on a row's top
+        let red = draw.theme.solid(th.red)
+        let found: Option<u32> = .None
+        for y in 0..ink.pm.h {
+            let p = draw.skia.demultiply(ink.pm.pixel(76, y))
+            if p[0] == red[0] && p[1] == red[1] && p[2] == red[2] && p[3] == red[3] {
+                found = .Some(y)
+                break
+            }
+        }
+        let .Some(y) = found else { assert false; return }
+        assert y % 37 == 0
+    }
+}
+
+test "every text you read is at 4 5 to 1" {
+    let themes: [draw.theme.Theme; 2] = [draw.theme.Theme.dark(), draw.theme.Theme.light()]
+    for th in themes {
+        let bg: [u8; 3] = [th.bg.r, th.bg.g, th.bg.b]
+        let strip = over(draw.theme.faint(th.fg, 0.075), th.bg)
+        let card = over(draw.theme.faint(th.amber(), 0.1), th.bg)
+        let chip = over(draw.theme.faint(th.fg, 0.09), th.bg)
+        let grounds: [[u8; 3]; 4] = [bg, strip, card, chip]
+        let cols: [[u8; 4]; 3] = [th.text(), th.dim(), draw.theme.faint(th.fg, 0.9)]
+        for c in cols {
+            for g in grounds {
+                let r = contrast(over(c, draw.theme.rgb(g[0], g[1], g[2])), g)
+                assert r >= 4.5
+            }
+        }
+    }
+}

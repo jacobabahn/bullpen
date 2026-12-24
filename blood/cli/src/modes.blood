@@ -1,0 +1,374 @@
+/// Local mode and remote mode: the steps that differ between them.
+/// A task's mode is the one recorded when it was published (`local`), else the repo's
+/// (an origin remote: remote mode; `is_local`). Here: what a task's branch is compared
+/// with (the task's and the repo's base ref), publishing it (`publish`, at `ready`),
+/// merging it (`merge`: the PR on GitHub, or the branch into the local base branch) and
+/// what follows (`after_merge`, at `accept`), pushing it again after a rebase
+/// (`refresh`), withdrawing it (`withdraw`, close and drop), and the one way to push
+/// (`quiet_git`, `push_base`).
+namespace cmd.modes
+
+/// Is the task in local mode? Its record from when it was published, else the repo's.
+pub fn is_local(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool needs { bp.Sys } fails { bp.Fail } {
+    !remote(repo, t)?
+}
+
+/// The task's mode as it records it (true: remote), or None: it goes by the repo's.
+pub fn recorded_remote(t: [bp.json.Field]) -> Option<bool> {
+    if bp.json.get(t, "local") is .Some(local) { return .Some(!bp.json.truthy(local)) }
+    if bp.json.yes(t, "pr") { .Some(true) } else { .None }
+}
+
+/// Withdraw what was published of the task, unmerged: in remote mode close its PR (and
+/// delete its branch on origin); in local mode nothing was published.
+pub fn withdraw(repo: bp.repo.Repo, t: [bp.json.Field], delete_branch: bool) needs { bp.Sys } fails { bp.Fail } {
+    if !remote(repo, t)? || !bp.json.yes(t, "pr") { return }
+    let _ = bp.proc.run_in([repo.gh(), "pr", "close", str_of(t, "pr")], repo.root, false)?
+    let branch = bp.json.s(t, "branch")
+    if delete_branch && !branch.is_empty() {
+        let _ = quiet_git(repo, ["push", "-q", "origin", "--delete", branch.to_owned()], 60)?
+    }
+}
+
+/// What the task's branch is compared with: origin's copy of its base branch in remote
+/// mode (when origin has it), else the local base branch.
+pub fn task_base_ref(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let base = str_of(t, "base")
+    if remote(repo, t)? && bp.json.yes(t, "worktree") {
+        let on_origin = "origin/$base"
+        let wt = bp.json.s(t, "worktree")
+        let there = match bp.git_files.has_branch_on("origin", base, wt) {
+            .Some(there) => there,
+            .None => bp.proc.git(wt, ["rev-parse", "-q", "--verify", on_origin.clone()], false)?.ok(),
+        }
+        if there { return on_origin }
+    }
+    base
+}
+
+/// The base branch new work starts from: origin's copy when there is one.
+pub fn repo_base_ref(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    let asked = cmd.asked.Asked.new()
+    asked.base_ref(repo)?
+}
+
+/// git on the network, away from any terminal (no prompt can reach the person), in a
+/// session of its own; after timeout seconds it is killed and says so.
+pub fn quiet_git(repo: bp.repo.Repo, args: [str], timeout: u64) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
+    quiet_git_in(repo, repo.root, args, timeout)?
+}
+
+/// quiet_git, in cwd (a task's worktree) rather than the repo's root.
+pub fn quiet_git_in(
+    repo: bp.repo.Repo,
+    cwd: str,
+    args: [str],
+    timeout: u64,
+) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
+    let c = std.sys.command("git")
+    std.sys.arg(mut c, "-C")
+    std.sys.arg(mut c, cwd)
+    for a in args { std.sys.arg(mut c, a) }
+    c.env = .Some(push_env(repo)?)
+    bp.proc.quiet(move c, timeout)?
+}
+
+/// The remote accept pushes the base branch to in local mode, or None (unset, or the
+/// repo has an origin, where the setting does nothing).
+pub fn push_remote(repo: bp.repo.Repo, mut asked: cmd.asked.Asked) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let name = repo.cfg_str("push_remote")
+    if name.is_empty() || asked.has_origin(repo)? { return .None }
+    .Some(name.to_owned())
+}
+
+/// Push a kept branch (`close --keep-branch`) to remote as name, never forced.
+pub fn push_branch(
+    repo: bp.repo.Repo,
+    remote: str,
+    branch: str,
+    name: str,
+) -> bp.proc.Done needs { bp.Sys } fails { bp.Fail } {
+    quiet_git(repo, ["push", "-q", remote.clone(), "refs/heads/$branch:refs/heads/$name"], 60)?
+}
+
+/// Push base to the push remote in the background (`_push`; for an accepted task, which
+/// then closes its issue). Says what it started, or
+/// None when there's no push remote.
+pub fn push_base(
+    repo: bp.repo.Repo,
+    mut asked: cmd.asked.Asked,
+    base: str,
+    task: Option<[bp.json.Field]>,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(remote) = push_remote(repo, mut asked)? else { return .None }
+    let argv: Vec<str> = [bp.paths.self_bin(), "_push", base.clone()]
+    let what = "Pushing $base to $remote"
+    let id: Option<str> = .None
+    if task is .Some(t) {
+        argv.push("--task")
+        argv.push(bp.json.s(t, "id").to_owned())
+        // a push that dies before the close says so, with how to close it by hand
+        what.push(cmd.issues.write.close_after_push(repo, t) ?? "")
+        id = .Some(bp.json.s(t, "id").to_owned())
+    }
+    let job = cmd.jobs.Job { argv, cwd: repo.root.clone(), log: "${repo.dir}/jobs.log", what, task: id }
+    // the tests: wait, to look at what it did
+    let wait = !(bp.Env.var("BULLPEN_PUSH_WAIT") ?? "").is_empty()
+    let _ = cmd.jobs.background(job, wait)
+    .Some("pushing $base to $remote in the background")
+}
+
+/// What a failed git said, on one line.
+pub fn failed(p: bp.proc.Done) -> str {
+    let out: str = ""
+    for w in bp.rs.words(said_by(p)) {
+        if !out.is_empty() { out.push(" ") }
+        out.push(w)
+    }
+    out
+}
+
+/// `ready`'s publish: in remote mode push the branch and open its PR (once); in local
+/// mode nothing leaves this machine. Says what it did.
+pub fn publish(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    ahead: i64,
+    base_ref: str,
+    summary: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let branch = bp.json.s(t, "branch").to_owned()
+    if is_local(repo, t)? {
+        let n = bp.task.commits(ahead)
+        return "local branch $branch ($n ahead of $base_ref; no remote, so nothing pushed)"
+    }
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let to = "HEAD:refs/heads/$branch"
+    let p = quiet_git_in(repo, wt, ["push", "-q", "--force-with-lease", "-u", "origin", to], 600)?
+    if !p.ok() { fail bp.said("pushing $branch to origin failed: ${failed(p)}") }
+    if bp.json.yes(t, "gh") {
+        if bp.json.take_obj(mut t, "gh") is .Some(o) {
+            let gh = o.clone()
+            bp.json.set(mut gh, "new", .Int(0)) // what it says about the new push comes later
+            bp.json.set(mut gh, "checks", .Null)
+            bp.json.set(mut t, "gh", .Dict(gh))
+        }
+    }
+    if !bp.json.yes(t, "pr") {
+        let text = bp.text.strip(summary)
+        let about = if text.is_empty() { bp.json.s(t, "title") } else { text }
+        let body = "$about\n\nBullpen task ${bp.json.s(t, "id")}.\n"
+        if cmd.issues.write.closes_line(repo, t) is .Some(closes) {
+            body.push("\n$closes\n") // an issue's task: GitHub closes the issue at the merge
+        }
+        // the title has no ID: a squash makes it a commit's subject on the base. The body's last line names the task
+        let argv: Vec<str> = [
+            repo.gh(),
+            "pr",
+            "create",
+            "--base",
+            str_of(t, "base"),
+            "--head",
+            branch.clone(),
+            "--title",
+            bp.json.s(t, "title").to_owned(),
+            "--body-file",
+            "-",
+        ]
+        let out = bp.proc.run_with(argv, .Some(wt), .Some(body), true)?.stdout
+        let lines = bp.text.splitlines(bp.text.strip(out))
+        bp.json.set(mut t, "pr", if lines.is_empty() { .Str("") } else { bp.json.text(lines[lines.len() - 1]) })
+    }
+    "pushed $branch; pull request: ${bp.json.s(t, "pr")}"
+}
+
+/// Merge the task: its PR on GitHub (unless it was merged there already) in remote
+/// mode, its branch into the local base branch in local mode. Fails, leaving the task
+/// as it was, when it can't.
+pub fn merge(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    if !remote(repo, t)? {
+        if bp.json.yes(t, "branch") { merge_locally(repo, mut t)? }
+        return
+    }
+    if !bp.json.yes(t, "pr") { return }
+    if bp.json.s(bp.json.obj(t, "gh"), "state") != "merged" {
+        let how = repo.cfg_str("merge").to_owned()
+        let p = bp.proc.run_in([repo.gh(), "pr", "merge", str_of(t, "pr"), "--$how"], repo.root, false)?
+        if !p.ok() { fail bp.said("merge refused: ${bp.text.strip(said_by(p))}") }
+        bp.json.set(mut t, "merged_how", bp.json.text(how)) // one merged outside bullpen has none: who knows how
+    }
+    // for `revert`: the commit the merge left on the base and how many commits were merged,
+    // when gh says them
+    if cmd.revert.commits.pr_merge_commit(repo, t) is .Some(m) {
+        bp.json.set(mut t, "merged", bp.json.text(m.oid))
+        if m.had is .Some(n) { bp.json.set(mut t, "merged_commits", .Int(n)) }
+    }
+}
+
+/// What follows a merge: in remote mode the merged branch is deleted on origin and
+/// the base it moved is fetched; in local mode the base branch is backed up to the
+/// push remote, and an issue's task closes its issue (issues/write.blood's `close_fixed`, at
+/// once with no push remote, else by `_push` once the push is over). Says what it
+/// started, or None.
+pub fn after_merge(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let base = str_of(t, "base")
+    if !remote(repo, t)? {
+        if !bp.json.yes(t, "merged") { return .None }
+        let asked = cmd.asked.Asked.new()
+        let pushing = push_base(repo, mut asked, base, .Some(t))?
+        if pushing.is_none() {
+            cmd.issues.write.close_fixed(repo, t, false)? // no push remote: nothing to wait for
+        }
+        return pushing
+    }
+    if bp.json.yes(t, "pr") && bp.json.yes(t, "branch") {
+        let _ = quiet_git(repo, ["push", "-q", "origin", "--delete", bp.json.s(t, "branch").to_owned()], 60)?
+    }
+    let _ = quiet_git(repo, ["fetch", "-q", "origin", base], 60)?
+    .None
+}
+
+/// After bullpen rebased the task's branch: push it to its PR (remote mode). Says why
+/// it failed, or None.
+pub fn refresh(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if !remote(repo, t)? || !bp.json.yes(t, "pr") { return .None }
+    let to = "HEAD:refs/heads/${bp.json.s(t, "branch")}"
+    let wt = bp.json.s(t, "worktree")
+    let p = quiet_git_in(repo, wt, ["push", "-q", "--force-with-lease", "origin", to], 600)?
+    if p.ok() { .None } else { .Some(failed(p)) }
+}
+
+/// Is the task in remote mode? Its record from when it was published, else the repo's.
+priv fn remote(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if recorded_remote(t) is .Some(remote) { remote } else { repo.has_origin()? }
+}
+
+/// The value at key as Python's str() has it: "None" when there is none.
+priv fn str_of(t: [bp.json.Field], key: str) -> str {
+    if bp.json.at(t, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+}
+
+/// What a program that failed said: its stderr, or its stdout when that's empty.
+priv fn said_by(p: bp.proc.Done) -> view str from { p } { if p.stderr.is_empty() { p.stdout } else { p.stderr } }
+
+/// The environment of a git that never waits for a password or a key's passphrase: it fails instead.
+priv fn push_env(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let vars: Vec<str> = ["GIT_TERMINAL_PROMPT=0", "GCM_INTERACTIVE=never"]
+    let own_ssh = !(bp.Env.var("GIT_SSH_COMMAND") ?? "").is_empty()
+    if !own_ssh && !bp.proc.git(repo.root, ["config", "core.sshCommand"], false)?.ok() {
+        vars.push("GIT_SSH_COMMAND=ssh -o BatchMode=yes")
+    }
+    bp.child_env_with(vars)
+}
+
+/// The worktree (the main checkout or another) that has branch checked out, or None.
+priv fn checked_out_at(repo: bp.repo.Repo, branch: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let p = bp.proc.git(repo.root, ["worktree", "list", "--porcelain"], true)?
+    let path: Option<str> = .None
+    let want = "branch refs/heads/$branch"
+    for line in bp.text.splitlines(p.stdout) {
+        if line.starts_with("worktree ") {
+            path = .Some(line["worktree ".len()..].clone())
+        } else if line == want {
+            return path
+        }
+    }
+    .None
+}
+
+priv fn git_out(dir: str, args: [str]) -> str needs { bp.Sys } fails { bp.Fail } {
+    bp.text.strip(bp.proc.git(dir, args, true)?.stdout).to_owned()
+}
+
+/// Local mode: merge the task's branch into its local base branch, as config --merge
+/// says. On any failure, fail with the reason and leave the task, its worktree and its
+/// branch as they were (a rebase that went through stays: the branch is still intact).
+priv fn merge_locally(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let base = str_of(t, "base")
+    let branch = bp.json.s(t, "branch").to_owned()
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let how = repo.cfg_str("merge").to_owned()
+    let root = repo.root
+    let head_ref = "refs/heads/$branch"
+    if !bp.proc.git(root, ["rev-parse", "-q", "--verify", head_ref.clone()], false)?.ok() {
+        fail bp.said("merge refused: $id's branch $branch is gone")
+    }
+    let old = git_out(root, ["rev-parse", "refs/heads/$base"])?
+    let count = git_out(root, ["rev-list", "--count", "$old..$head_ref"])?
+    if count == "0" { return } // nothing to merge
+    let new = if how == "rebase" {
+        rebased(root, id, base, branch, wt, old, head_ref)?
+    } else {
+        let trial: Vec<str> = ["merge-tree", "--write-tree", "--no-messages", old.clone(), head_ref.clone()]
+        let p = bp.proc.git(root, trial, false)?
+        if !p.ok() {
+            let at = if wt.is_empty() { "None" } else { wt }
+            fail bp.said(
+                "merge refused: $branch conflicts with $base; rebase it onto $base in $at, then accept again",
+            )
+        }
+        let words = bp.text.split(p.stdout)
+        let tree: view str = if words.is_empty() { "" } else { words[0] }
+        let argv: Vec<str> = ["git", "-C", root.clone(), "commit-tree", tree.to_owned(), "-p", old.clone()]
+        let title = bp.json.s(t, "title")
+        let msg = if how == "squash" {
+            let msg = "$title ($id)"
+            if bp.json.yes(t, "summary") { msg.push("\n\n${bp.text.strip(bp.json.s(t, "summary"))}") }
+            msg
+        } else {
+            argv.push("-p")
+            argv.push(head_ref.clone())
+            "Merge $branch: $title ($id)"
+        }
+        argv.push("-F")
+        argv.push("-")
+        bp.text.strip(bp.proc.run_input(argv, "$msg\n", true)?.stdout).to_owned()
+    }
+    move_base(repo, base, old, new)?
+    bp.json.set(mut t, "merged", .Str(new))
+    // for `revert`: the task's commits are these, by how it was merged
+    bp.json.set(mut t, "merged_from", .Str(old))
+    bp.json.set(mut t, "merged_how", bp.json.text(how))
+}
+
+/// Rebase the task's branch onto old, its base's tip, in its worktree: the branch's new tip.
+priv fn rebased(
+    root: str,
+    id: str,
+    base: str,
+    branch: str,
+    wt: str,
+    old: str,
+    head_ref: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    if wt.is_empty() || !bp.files.exists(wt) { fail bp.said("merge refused: $id has no worktree to rebase in") }
+    if !git_out(wt, ["status", "--porcelain"])?.is_empty() {
+        fail bp.said("merge refused: $id has uncommitted changes in $wt")
+    }
+    if !bp.proc.git(wt, ["rebase", "-q", old.clone()], false)?.ok() {
+        let _ = bp.proc.git(wt, ["rebase", "--abort"], false)?
+        fail bp.said(
+            "merge refused: $branch doesn't rebase cleanly onto $base; rebase it by hand in $wt, then accept again",
+        )
+    }
+    git_out(root, ["rev-parse", head_ref.clone()])?
+}
+
+/// Fast-forward the local base branch from old to new. Where it's checked out, do it
+/// with `merge --ff-only` there, which keeps uncommitted changes to other files and
+/// refuses if the incoming commits touch one of them.
+priv fn move_base(repo: bp.repo.Repo, base: str, old: str, new: str) needs { bp.Sys } fails { bp.Fail } {
+    if checked_out_at(repo, base)? is .Some(at) {
+        let p = bp.proc.git(at, ["merge", "-q", "--ff-only", new.clone()], false)?
+        if !p.ok() {
+            fail bp.said("merge refused: can't fast-forward $base in $at: ${bp.text.squash(said_by(p))}")
+        }
+        return
+    }
+    if !bp.proc.git(repo.root, ["merge-base", "--is-ancestor", old.clone(), new.clone()], false)?.ok() {
+        fail bp.said("merge refused: $base can't be fast-forwarded")
+    }
+    let to: Vec<str> = ["update-ref", "-m", "bullpen accept", "refs/heads/$base", new.clone(), old.clone()]
+    let _ = bp.proc.git(repo.root, to, true)?
+}

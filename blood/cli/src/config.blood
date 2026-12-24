@@ -1,0 +1,443 @@
+/// `config`: showing and changing settings, the repo's and the
+/// global ones. Its flags come from core's settings table, one per setting that has one.
+namespace cmd.config
+
+const ON_OFF: [str; 2] = ["on", "off"]
+/// With no terminal, the longest value `bullpen config` lines the others up with.
+const LINE_UP: i64 = 60
+
+/// Has the setting a flag (all but the file-only ones)?
+priv fn flagged(s: bp.settings.Setting) -> bool { s.kind != .File }
+
+/// argparse's metavar for an option with none given: its name in capitals.
+priv fn metavar(s: bp.settings.Setting) -> str {
+    if s.metavar is .Some(m) { return m.clone() }
+    if s.kind is .Model { "MODEL" } else { std.text.upper(s.name) }
+}
+
+/// config's arguments: its own, a flag for each setting that has one, then --model,
+/// --board-others and --coordinator.
+priv fn spec() -> Vec<cmd.args.Arg> {
+    let out: Vec<cmd.args.Arg> = [
+        cmd.args.flag("--global", "change the settings every repository gets unless it sets its own, in $$XDG_CONFIG_HOME/bullpen/config.json (default ~/.config/bullpen/config.json)"),
+        cmd.args.value("--unset", "KEY", "drop this repo's own value for a setting, like merge or worker_model, so the global one (or the default) applies; with --global, drop the global one (repeatable)"),
+        cmd.args.flag("--json", "print the settings as JSON, with each one's source under \"sources\""),
+        cmd.args.value("--agent", "AGENT", "run the coordinator, workers, reviewers and tours with claude, or with antigravity (agy, with --dangerously-skip-permissions: it asks before nothing), or the coordinator, workers and reviewers with opencode (with --auto: it asks before nothing). Sets worker, coordinator_cmd, reviewer and tour").choices(["claude", "antigravity", "opencode"]),
+    ]
+    for s in bp.settings.SETTINGS {
+        if !flagged(s) { continue }
+        let name = s.flag()
+        let help = s.full_help()
+        out.push(match s.kind {
+            .Choice => cmd.args.value(name, "", help).choices(s.choices),
+            .OnOff => cmd.args.value(name, "", help).choices(ON_OFF),
+            _ => cmd.args.value(name, metavar(s), help),
+        })
+    }
+    out.push(cmd.args.value(cmd.risk_paths.ADD, "PATTERN", "a sensitive path of this repository, for the risk label of a ready task that changes it: a file, a folder/ or a glob with * (with --level and --why; docs/review.md)"))
+    out.push(cmd.args.value(cmd.risk_paths.LEVEL, "", "the risk of a change to --risk-path's path (default high)").choices(cmd.risk_paths.LEVELS))
+    out.push(cmd.args.value(cmd.risk_paths.WHY, "WHY", "what a change to --risk-path's path does, as the label says it: \"changes how accept merges\" (default: changes PATTERN)"))
+    out.push(cmd.args.value(cmd.risk_paths.REMOVE, "PATTERN", "drop a sensitive path (repeatable)"))
+    out.push(cmd.args.value("--model", "MODEL", "claude's --model for workers and reviewers, follow-up ones too (an alias like opus, or a model ID; \"default\": let Claude Code pick)"))
+    out.push(cmd.args.value("--board-others", "", "with several coordinators: this coordinator's board shows the other ones' tasks too (default off; the board's o key)").choices(ON_OFF))
+    out.push(cmd.args.value("--coordinator", "ID", "the coordinator --board-others is for (default: the one whose pane or board runs it)"))
+    out
+}
+
+/// What a setting's flag was given, checked.
+priv fn setting_value(s: bp.settings.Setting, v: str) -> bp.json.Value fails { bp.Fail } {
+    if s.kind is .OnOff { return .Bool(v == "on") }
+    if s.kind is .Number {
+        let n = cmd.news.read.py_int(v) ?? 0 // check_ints read it
+        let low = if s.least is .Some(least) { n < least } else { false }
+        let high = if s.most is .Some(most) { n > most } else { false }
+        if low || high { fail bp.said("${s.flag()} takes ${s.says ?? ""}") }
+        return .Int(n)
+    }
+    if s.pattern is .Some(_) && !s.matches(v) { fail bp.said("${s.name} must be ${s.says ?? ""}") }
+    if !s.clears { return bp.json.text(v) }
+    let text = bp.text.strip(v)
+    if text.is_empty() { .Null } else { bp.json.text(text.to_owned()) }
+}
+
+/// {key: value} for the settings config's flags set, each checked.
+priv fn config_changes(a: cmd.args.Args) -> Vec<bp.json.Field> fails { bp.Fail } {
+    let ch: Vec<bp.json.Field> = []
+    for s in bp.settings.SETTINGS {
+        if !flagged(s) { continue }
+        if a.opt(s.flag()) is .Some(v) {
+            let given = v.to_owned()
+            if given.is_empty() && !s.clears && s.kind != .Number { continue }
+            bp.json.set(mut ch, s.name, setting_value(s, given)?)
+        }
+    }
+    if a.opt("--model") is .Some(model) && !model.is_empty() {
+        // --model is each role's, unless its own flag says otherwise ("default" too: it drops the command's own)
+        for key in ["worker_model", "reviewer_model", "reviewer_followup_model"] {
+            if !bp.json.has(ch, key) { bp.json.set(mut ch, key, .Str(model.to_owned())) }
+        }
+    }
+    if a.opt("--agent") is .Some(agent) {
+        let command: Vec<str> = match agent {
+            "antigravity" => ["agy", "--dangerously-skip-permissions"],
+            "opencode" => ["opencode", "--standalone", "--auto"],
+            _ => ["claude", "--permission-mode", "auto"],
+        }
+        for key in ["worker", "coordinator_cmd", "reviewer"] { bp.json.set(mut ch, key, bp.json.of_strs(command)) }
+        bp.json.set(mut ch, "tour", bp.json.of_strs([if agent == "antigravity" { "agy" } else { "claude" }]))
+    }
+    ch
+}
+
+/// The numbers' flags are ints to argparse: a bad one is a usage error, whatever else is wrong.
+priv fn check_ints(a: cmd.args.Args, sp: [cmd.args.Arg]) needs { bp.Sys } fails { bp.Fail } {
+    for s in bp.settings.SETTINGS {
+        if s.kind != .Number { continue }
+        let flag = s.flag()
+        for v in a.all(flag) {
+            if cmd.news.read.py_int(v) is .None {
+                cmd.args.usage_error<()>("config", sp, "argument $flag: invalid int value: '$v'")?
+            }
+        }
+    }
+}
+
+/// The keys --unset names, checked: settings bullpen has (or this repo's config.json
+/// has), and not one only a repository has, unless the repo's own is just switched off
+/// (base, push_remote).
+priv fn check_unset(keys: [str], own: Option<Set<str>>) needs { bp.Sys } fails { bp.Fail } {
+    let defaults = bp.settings.defaults()
+    for k in keys {
+        // a repo-only setting can be dropped only to switch the repo's own off (base, push_remote)
+        let has_null = bp.json.at(defaults, k) is .Some(.Null)
+        if bp.settings.is_repo_only(k) && (own is .None || !has_null) {
+            let instead = if own is .None { "it can't be in the global config.json" } else { "change it with --${k.replace("_", "-")}" }
+            fail bp.said("$k is this repository's own: $instead")
+        }
+        let known = bp.json.has(defaults, k) || (if own is .Some(keys) { keys.contains(k) } else { false })
+        if bp.settings.is_internal(k) || (!known && !bp.json.has(bp.config.read_global_file()?, k)) {
+            let names: Vec<str> = []
+            for f in defaults {
+                if !bp.settings.is_repo_only(f.key) || f.value is .Null { names.push(f.key.clone()) }
+            }
+            fail bp.said("no setting $k: it is one of ${std.text.join(names, ", ")}")
+        }
+    }
+}
+
+/// "is", or "are" for several.
+priv fn is_are(n: u64) -> str { if n == 1 { "is" } else { "are" } }
+
+/// `config`: show or change this repo's settings (--global: every repo's).
+pub fn cmd_config(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let sp = spec()
+    let a = cmd.args.Args.parse("config", argv, sp)?
+    check_ints(a, sp)?
+    if a.flag("--global") { return config_global(a)? }
+    let everywhere: Vec<str> = []
+    for s in bp.settings.SETTINGS {
+        if flagged(s) && s.global_only && a.opt(s.flag()) is .Some(_) { everywhere.push(s.flag()) }
+    }
+    if !everywhere.is_empty() {
+        fail bp.said("${std.text.join(everywhere, ", ")} ${is_are(everywhere.len())} for every repository at once: set it with --global")
+    }
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let ch = config_changes(a)?
+    let unset = a.all("--unset")
+    check_unset(unset, .Some(repo.own.clone()))?
+    let risk = cmd.risk_paths.changed(repo, a)?
+    let news_was = repo.cfg_str("news").to_owned()
+    let was = cmd.news.hook.kind(repo)
+    let issues_was = bp.json.yes(repo.cfg, "issues")
+    let changed = !ch.is_empty() || !unset.is_empty() || risk is .Some(_)
+    if changed || a.opt("--board-others") is .Some(_) { cmd.persons.check_settings(repo)? }
+    pickup_soon(a)?
+    for k in unset { repo.unset(k)? }
+    if a.opt("--board-others") is .Some(on) { board_others(mut repo, a.opt("--coordinator") ?? "", on == "on")? }
+    for f in ch { repo.set(f.key, f.value.clone()) }
+    if risk is .Some(paths) { repo.set("risk_paths", paths.clone()) }
+    settle_news(mut repo, news_was, was != cmd.news.hook.kind(repo), bp.json.has(ch, "news"))?
+    repo.save()?
+    issues_soon(a)?
+    // once: when they come on
+    if !issues_was && bp.json.yes(repo.cfg, "issues") { bp.println(cmd.issues.write.what_it_writes(repo)) }
+    bp.repo.reindex(repo)?
+    // a setting may have brought its guide a section
+    if changed { cmd.guide.tell_guide_changes_quietly(mut repo) }
+    show_config(.Some(repo), a.flag("--json"))?
+    0
+}
+
+/// `--board-others`, for the coordinator named ("": the one whose pane or board this is).
+priv fn board_others(mut repo: bp.repo.Repo, named: str, on: bool) needs { bp.Sys } fails { bp.Fail } {
+    let c: Vec<bp.json.Field> = []
+    if named.is_empty() {
+        let block = bp.Env.var("REX_BLOCK") ?? ""
+        let .Some(found) = cmd.coordinators.coordinator_at(repo, block, true) else {
+            fail bp.said("--board-others is per board: run it in a coordinator's pane or board, or add --coordinator ID")
+        }
+        c = found.to_vec()
+    } else {
+        let .Some(found) = cmd.coordinators.coordinator(repo, named) else { fail bp.said("no coordinator $named") }
+        c = found.to_vec()
+    }
+    bp.json.set(mut c, "board_others", .Bool(on))
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+}
+
+/// The way news comes after the change. An Antigravity or OpenCode coordinator has no monitor, and
+/// its hook for `wake` is in another file: `swapped` says the coordinator's agent isn't the one it
+/// was, `given` that --news said the way.
+priv fn settle_news(
+    mut repo: bp.repo.Repo,
+    news_was: str,
+    swapped: bool,
+    given: bool,
+) needs { bp.Sys } fails { bp.Fail } {
+    let cant = match news_was {
+        "monitor" => cmd.news.hook.waits(repo),
+        "wake" => cmd.news.hook.refusal(repo) is .Some(_),
+        _ => false,
+    }
+    if swapped && !given && cant { repo.set("news", .Str("type")) }
+    if given || repo.cfg_str("news") != news_was {
+        // before the save: `wake` can be refused
+        let told = cmd.news.switch.switched(repo, news_was)?
+        cmd.lines.eprintln(cmd.news.news_mode_line(repo))
+        cmd.guide.told_by_switch(mut repo, told)?
+    } else if swapped && news_was == "wake" {
+        let _ = cmd.news.hook.install(repo)?
+    }
+}
+
+/// `--pickup on`: the watcher's timer looks within minutes (`_pickup` drops the flag if
+/// there's nothing).
+priv fn pickup_soon(a: cmd.args.Args) needs { bp.Sys } fails { bp.Fail } {
+    if (a.opt("--pickup") ?? "") != "on" { return }
+    bp.files.make_dirs(bp.paths.state())?
+    cmd.news.touch(cmd.backlog.pickup.flag())?
+}
+
+/// `--issues on` or `--issues-every`, once the setting is saved: the watcher's timer
+/// looks at its next tick (`_issues` reads only where a read is due). After the save,
+/// as an `_issues` that found the file but no repo with `issues` on would remove it.
+priv fn issues_soon(a: cmd.args.Args) needs { bp.Sys } fails { bp.Fail } {
+    if (a.opt("--issues") ?? "") == "on" || a.opt("--issues-every") is .Some(_) { cmd.issues.timer.soon()? }
+}
+
+/// `config --global`: change the global config.json, which every repository's settings
+/// fall back on.
+priv fn config_global(a: cmd.args.Args) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    // the flags that are per repository: the repo-only settings', and --board-others with its --coordinator
+    let per_repo: Vec<str> = []
+    for s in bp.settings.SETTINGS {
+        if flagged(s) && s.repo_only && a.opt(s.flag()) is .Some(_) { per_repo.push(s.flag()) }
+    }
+    for f in ["--board-others", "--coordinator"] {
+        if a.opt(f) is .Some(_) { per_repo.push(f.clone()) }
+    }
+    per_repo.append_move(cmd.risk_paths.flags_given(a))
+    if !per_repo.is_empty() {
+        fail bp.said("${std.text.join(per_repo, ", ")} ${is_are(per_repo.len())} per repository, so not for the global config: run it without --global, in that repository")
+    }
+    let ch = config_changes(a)?
+    let keys = a.all("--unset")
+    check_unset(keys, .None)?
+    let g = bp.config.read_global_file()?
+    if !ch.is_empty() || !keys.is_empty() {
+        cmd.settings_guard.check_global_write()?
+        pickup_soon(a)?
+        for k in keys { let _ = bp.json.remove(mut g, k) }
+        for f in ch { bp.json.set(mut g, f.key, f.value.clone()) }
+        try { bp.json.write_obj(bp.config.global_config_path(), g)? } catch { e => fail bp.io(e) }
+        issues_soon(a)?
+        for path in config_files() {
+            let own = bp.json.read_obj(path)? ?? []
+            // stuck_after can come from here
+            if bp.json.yes(own, "root") { bp.repo.reindex(bp.repo.Repo.new(shown(own, "root"))?)? }
+        }
+        cmd.guide.tell_guide_changes_everywhere()
+    }
+    show_config(repo_here(), a.flag("--json"))?
+    0
+}
+
+priv fn repo_here() -> Option<bp.repo.Repo> needs { bp.Sys } {
+    try { .Some(bp.repo.Repo.new(bp.repo.repo_root()?)?) } catch { _ => .None }
+}
+
+/// <state>/repos/*/config.json.
+priv fn config_files() -> Vec<str> needs { bp.Sys } {
+    let repos = std.path.join(bp.paths.state(), "repos")
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(repos) ?? [] {
+        let p = std.path.join(std.path.join(repos, e.name), "config.json")
+        if is_file(p) { out.push(p) }
+    }
+    out
+}
+
+priv fn is_file(path: str) -> bool needs { bp.Sys } {
+    if bp.files.stat(path) is .Some(st) { st.kind is .File } else { false }
+}
+
+/// The value at key as Python's str() says it: "None" when there is none.
+priv fn shown(o: [bp.json.Field], key: str) -> str {
+    if bp.json.at(o, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+}
+
+/// A setting's value as `config` lists it: a command as a shell would take it, text as
+/// it is, the rest as JSON.
+pub fn config_value(v: bp.json.Value) -> str {
+    if v is .Str(s) { return s.clone() }
+    let .List(xs) = v else { return bp.json.dumps_line(v) }
+    let words: Vec<str> = []
+    for x in xs {
+        let .Str(w) = x else { return bp.json.dumps_line(v) }
+        words.push(w.clone())
+    }
+    bp.text.shell_join(words)
+}
+
+/// A group of settings: its title and its keys.
+@derive(Eq)
+pub struct Group {
+    pub title: str
+    pub keys: Vec<str>
+}
+
+/// Keys in the settings' groups and order, keys the table doesn't know
+/// under Other; a setting the table gives no group isn't listed.
+pub fn config_groups(keys: [str]) -> Vec<Group> {
+    let out: Vec<Group> = []
+    for s in bp.settings.SETTINGS {
+        let .Some(title) = s.group else { continue }
+        let at: u64 = 0
+        while at < out.len() && out[at].title != title { at += 1 }
+        if at == out.len() { out.push(Group { title: title.clone(), keys: [] }) }
+        if has(keys, s.name) { out[at].keys.push(s.name.clone()) }
+    }
+    let other = Group { title: "Other", keys: [] }
+    for k in keys {
+        if bp.settings.setting(k) is .None { other.keys.push(k.clone()) }
+    }
+    out.push(other)
+    out.retain { g => !g.keys.is_empty() }
+    out
+}
+
+priv fn has(keys: [str], name: str) -> bool {
+    for k in keys { if k == name { return true } }
+    false
+}
+
+/// A role's command and model, in words.
+priv fn model_of(cfg: [bp.json.Field], role: str) -> str {
+    let words: Vec<str> = []
+    for v in bp.json.list(cfg, role) ?? [] { words.push(bp.json.py_str(v)) }
+    let model: Option<str> = if bp.json.get(cfg, "${role}_model") is .Some(m) { .Some(bp.json.py_str(m)) } else { .None }
+    bp.task.model_phrase(words, model)
+}
+
+/// What `config` shows: the settings, and where each comes from (key, source), in their order
+/// (the internal ones left out for a repo).
+priv struct Settings {
+    cfg: Vec<bp.json.Field>
+    sources: Vec<(str, str)>
+}
+
+priv fn settings_of(repo: Option<bp.repo.Repo>) -> Settings needs { bp.Sys } fails { bp.Fail } {
+    let sources: Vec<(str, str)> = []
+    let global = bp.config.read_global()?
+    if repo is .Some(r) {
+        for f in r.cfg {
+            if !bp.settings.is_internal(f.key) { sources.push((f.key.clone(), bp.config.config_source(r, global, f.key))) }
+        }
+        return Settings { cfg: r.cfg.clone(), sources }
+    }
+    let cfg = bp.config.inherited_config()?
+    cfg.retain { f => !bp.settings.is_repo_only(f.key) }
+    for f in cfg { sources.push((f.key.clone(), if bp.json.has(global, f.key) { "global" } else { "default" })) }
+    Settings { cfg, sources }
+}
+
+/// Each setting, with where its value comes from: this repo's config.json ("repo"), the
+/// global one ("global") or bullpen's own default ("default"). Without a repo, what a
+/// repository gets when it sets nothing itself.
+priv fn show_config(repo: Option<bp.repo.Repo>, as_json: bool) needs { bp.Sys } fails { bp.Fail } {
+    let path = bp.config.global_config_path()
+    let all = settings_of(repo)?
+    let worker = model_of(all.cfg, "worker")
+    let reviewer = model_of(all.cfg, "reviewer")
+    if as_json {
+        let out: Vec<bp.json.Field> = []
+        if repo is .Some(r) {
+            bp.json.set(mut out, "repo", bp.json.text(r.root))
+            bp.json.set(mut out, "state", bp.json.text(r.dir))
+        }
+        for f in all.cfg { bp.json.set(mut out, f.key, f.value.clone()) }
+        let models: Vec<bp.json.Field> = [bp.json.of("worker", .Str(worker)), bp.json.of("reviewer", .Str(reviewer))]
+        bp.json.set(mut out, "models", .Dict(models))
+        bp.json.set(mut out, "global", .Str(path))
+        let sources: Vec<bp.json.Field> = []
+        for s in all.sources { sources.push(bp.json.of(s.0, bp.json.text(s.1))) }
+        bp.json.set(mut out, "sources", .Dict(sources))
+        bp.println(bp.json.dumps_obj(out))
+        return
+    }
+    let out: str = ""
+    if repo is .Some(r) {
+        out.push("repo:   ${bp.paths.home_path(r.root)}\n")
+        out.push("state:  ${bp.paths.home_path(std.path.join(r.dir, "config.json"))}\n")
+    } else {
+        out.push("repo:   none: not in a git repository\n")
+    }
+    let none_yet = if bp.files.exists(path) { "" } else { " (none yet)" }
+    out.push("global: ${bp.paths.home_path(path)}$none_yet\n")
+    push_groups(mut out, all)
+    out.push("\nmodels: worker $worker; reviewer $reviewer\n")
+    if repo is .Some(r) {
+        let cs: Vec<str> = []
+        for c in cmd.coordinators.coordinators(r) { cs.push("${bp.json.s(c, "id")} (${shown(c, "block")})") }
+        let said = if cs.is_empty() { "none: `bullpen up` starts one" } else { std.text.join(cs, ", ") }
+        out.push("coordinators: $said\n")
+    }
+    bp.print(out)
+}
+
+priv fn source_of(all: Settings, k: str) -> view str from { all } {
+    for i in 0..all.sources.len() {
+        if all.sources[i].0 == k { return all.sources[i].1 }
+    }
+    ""
+}
+
+/// The settings by group: each key, its value and its source, lined up.
+priv fn push_groups(mut out: str, all: Settings) needs { bp.Sys } {
+    let keys: Vec<str> = []
+    for s in all.sources { keys.push(s.0.clone()) }
+    let cols = cmd.task_line.term_width() ?? 0
+    for g in config_groups(keys) {
+        out.push("\n${g.title}\n")
+        let width: u64 = 0
+        let source_width: u64 = 0
+        let vals: Vec<str> = Vec.with_capacity(g.keys.len())
+        for k in g.keys {
+            width = std.num.max(width, bp.text.len(k))
+            source_width = std.num.max(source_width, bp.text.len(source_of(all, k)))
+            vals.push(bp.paths.homes(if bp.json.at(all.cfg, k) is .Some(v) { config_value(v) } else { "null" }))
+        }
+        // a value too long to fit beside the others isn't lined up with them: too long for the
+        // terminal, or with no terminal (piped) longer than LINE_UP
+        let room: i64 = if cols != 0 { cols - width.to_i64() - 6 - source_width.to_i64() } else { LINE_UP }
+        let vwidth: u64 = 0
+        for v in vals {
+            let n = bp.text.len(v)
+            if n.to_i64() <= room { vwidth = std.num.max(vwidth, n) }
+        }
+        for i in 0..vals.len() {
+            let k = g.keys[i].clone()
+            out.push("  ${bp.text.ljust(k, width)}  ${bp.text.ljust(vals[i], vwidth)}  ${source_of(all, k)}\n")
+        }
+    }
+}

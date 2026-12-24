@@ -1,0 +1,158 @@
+/// What bullpen web's modules share: `Web`, everything outside a function it may reach, and
+/// what it was started with.
+namespace web
+
+/// `bp.Sys`, the page's files and the server's own state. A function here that reaches any of it
+/// says `needs { web.Web }`.
+pub bundle Web = {
+    bp.Sys,
+    web.page.C,
+    web.act.Runs.Live,
+    web.crew.Bell.None,
+    web.crew.Crew.Live,
+    web.events.Streams.Live,
+    web.fleet.Latest.Live,
+    web.mission.Board.Live,
+    web.mission.doctor.Doctor.Live,
+    web.polls.Polls.Live,
+    web.sends.Sends.Live,
+    web.transcripts.Store.Live,
+    web.workings.Begun.Live,
+}
+
+/// `Web` for tests: the environment its own, and tasks with it.
+pub bundle Testing = {
+    bp.Testing,
+    web.page.C,
+    web.act.Runs.Live,
+    web.crew.Bell.None,
+    web.crew.Crew.Live,
+    web.events.Streams.Live,
+    web.fleet.Latest.Live,
+    web.mission.Board.Live,
+    web.mission.doctor.Doctor.Live,
+    web.polls.Polls.Live,
+    web.sends.Sends.Live,
+    web.transcripts.Store.Live,
+    web.workings.Begun.Live,
+}
+
+/// The state folder: every repo's tasks, and the socket.
+pub fn state() -> str needs { web.Web } { kept("web.state") }
+
+/// The `bullpen` program, run for what only it can say (coordinators' liveness) and for every
+/// action.
+pub fn bullpen() -> str needs { web.Web } { kept("web.bullpen") }
+
+/// Keep what it was started with.
+pub fn started(state: str, bullpen: str) needs { web.Web } {
+    let _ = bp.Mem.swap("web.state", .Some(.Str(state.clone())))
+    let _ = bp.Mem.swap("web.bullpen", .Some(.Str(bullpen.clone())))
+}
+
+priv fn kept(key: str) -> str needs { web.Web } {
+    if bp.Mem.get(key) is .Some(.Str(v)) { v } else { "" }
+}
+
+/// What a run of `bullpen` gave.
+pub struct Ran {
+    /// its exit code; None when a signal ended it
+    pub code: Option<i32>
+    pub out: str
+    pub err: str
+}
+
+/// Run `bullpen ARGS` in the folder, as the person (no REX_BLOCK), on this state folder, with
+/// nothing to read: what it printed, any bytes that aren't text replaced. It fails when it
+/// couldn't be run at all, with why.
+pub fn ran(cwd: str, args: [str]) -> Ran needs { web.Web } fails { std.sys.IoError } {
+    let cmd = std.sys.command(bullpen())
+    for a in args { cmd.args.push(a.clone()) }
+    cmd.cwd = cwd.clone()
+    let env = bp.child_env_with(["BULLPEN_STATE=${state()}"])
+    env.retain(|e| !e.starts_with("REX_BLOCK="))
+    cmd.env = .Some(env)
+    let o = std.sys.Process.run_status(cmd)?
+    let code: Option<i32> = match o.status {
+        .Code { code } => .Some(code.to_i32()),
+        .Signal { .. } | .Unknown => .None,
+    }
+    Ran { code, out: o.stdout, err: o.stderr }
+}
+
+test "bullpen is run in the folder, on this state, as the person, with nothing to read" {
+    provide { web.Testing } {
+        started("/s", "sh")
+        bp.Env.put("REX_BLOCK", .Some("b1"))
+        let script = "echo \"$$BULLPEN_STATE $${REX_BLOCK-none} $$(pwd) $$1\"; cat; printf 'a\\377b' >&2; exit 3"
+        let r = ran("/", ["-c", script, "sh", "two words"])?
+        assert r.out == "/s none / two words\n"
+        assert r.err == "a\u{fffd}b"
+        assert r.code == .Some(3)
+        assert ran("/", ["-c", "kill -TERM $$$$"])?.code is .None
+        started("/s", "/no/such/bullpen")
+        assert (try ran("/", [])) is .Err(_)
+    }
+}
+
+/// The objects in the list at key, in their order; none when there's no list (what else is in it
+/// is left out). `bp.json.obj`, `s` and `get` read the rest of what Rust has as `v["a"]["b"]`.
+pub fn dicts(o: [bp.json.Field], key: str) -> Vec<[bp.json.Field]> from { o } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(o, key) is .Some(items) {
+        for v in items {
+            if v is .Dict(d) { out.push(d.view_of()) }
+        }
+    }
+    out
+}
+
+/// `parse::<u64>()` of what a request has: None when it isn't a number.
+pub fn number(text: str) -> Option<u64> {
+    let digits = if text.starts_with("+") { text[1..] } else { text[..] }
+    if digits.is_empty() { return .None }
+    let n: u64 = 0
+    for i in 0..digits.len() {
+        let c = digits.byte(i)
+        if c < '0' || c > '9' { return .None }
+        let d = (c - '0').to_u64()
+        if n > (std.u64.MAX - d) / 10 { return .None }
+        n = n * 10 + d
+    }
+    .Some(n)
+}
+
+/// The object this JSON is; an empty one when it isn't JSON, or is something else.
+pub fn object(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => o,
+        _ => [],
+    }
+}
+
+test "a number is Rust's" {
+    assert number("0") == .Some(0) && number("+7") == .Some(7) && number("007") == .Some(7)
+    assert number("18446744073709551615") == .Some(std.u64.MAX)
+    for bad in ["", "+", "-1", " 1", "1 ", "1x", "18446744073709551616", "99999999999999999999999"] {
+        assert number(bad) is .None
+    }
+}
+
+test "the objects of a list" {
+    let v = object("{\"a\": [{\"n\": 1}, 2, {\"n\": 3}], \"b\": {}}")
+    let all = dicts(v, "a")
+    assert all.len() == 2 && bp.json.get(all[1], "n") is .Some(.Int(3))
+    assert dicts(v, "b").is_empty() && dicts(v, "c").is_empty() && object("[1]").is_empty() && object("{").is_empty()
+}
+
+/// What was under key; the last field takes its place, as serde_json's `remove` has it.
+pub fn swapped_out(mut o: Vec<bp.json.Field>, key: str) -> Option<bp.json.Value> {
+    let at = bp.json.index(o, key)
+    if at == o.len() { return .None }
+    let last = o.len() - 1
+    o.swap(at, last)
+    match (try o.pop()) {
+        .Ok(f) => .Some(f.value),
+        .Err(_) => .None,
+    }
+}

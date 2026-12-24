@@ -1,0 +1,323 @@
+/// The worker's Stop hook: what a worker that ended its turn is waiting on (docs/triage.md).
+///
+/// When a Claude Code worker starts (`launch`), bullpen writes a Stop hook to its
+/// worktree's `.claude/settings.local.json` (git-ignored through `.git/info/exclude`, as
+/// the coordinator's news hook is; it goes with the worktree). On each Stop, Claude Code
+/// runs `bullpen _worker_stop <record>`, which writes the task's turn record
+/// (`turns/<ID>.json` in the repo's state folder, turn.blood): the background jobs the
+/// session still runs and the last thing the worker said. The reviewer, started in the
+/// same worktree, runs it too: its turns leave the record alone (whose.blood). The worker's end of turn
+/// (events/) reads it: a worker waiting on its own job isn't triage, and one that ended
+/// with a question has it in the triage line. The same file denies the worker the tools
+/// that schedule a wake-up of its own (`deny_wake_ups`): its turn ends at `ready`, `finish`
+/// or a question.
+///
+/// An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.blood), an
+/// OpenCode worker's in its `.opencode/plugins/bullpen.js` (opencode_plugin.blood), and
+/// none where that isn't bullpen's to write.
+///
+/// The task keeps `stop_hook` (true, "agy" or "opencode", once its hook was written: doctor checks those),
+/// `turn_at` (when its turn began: an older record is a past turn's) and `job` (what it
+/// waits on, while it does).
+namespace cmd.stop_hook
+
+/// The settings file, from the worktree's top.
+pub const FILE: str = ".claude/settings.local.json"
+
+pub const COMMAND: str = "_worker_stop"
+/// Seconds Claude Code gives the hook; it takes a few milliseconds.
+const TIMEOUT: u64 = 10
+
+pub fn record_path(repo: bp.repo.Repo, id: str) -> str {
+    std.path.join(std.path.join(repo.dir, "turns"), "$id.json")
+}
+
+/// Remove the task's turn record (its worktree is going: the task is closed).
+pub fn forget(repo: bp.repo.Repo, id: str) needs { bp.Sys } {
+    let _ = try bp.files.remove(record_path(repo, id))
+}
+
+pub fn path(t: [bp.json.Field]) -> str {
+    let wt = bp.json.s(t, "worktree").to_owned()
+    std.path.join(wt, FILE)
+}
+
+/// What the hook runs. `|| true`: whatever happens to bullpen, the hook exits 0, so it
+/// never blocks the worker's turn (exit 2 would).
+pub fn command(repo: bp.repo.Repo, id: str) -> str needs { bp.Sys } {
+    let argv: Vec<str> = []
+    argv.push(bp.paths.self_bin())
+    argv.push(COMMAND.clone())
+    argv.push(record_path(repo, id))
+    "${bp.text.shell_join(argv)} 2>/dev/null || true"
+}
+
+fn handler(command: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("type", bp.json.text("command")),
+        bp.json.of("command", bp.json.text(command)),
+        bp.json.of("timeout", .Int(TIMEOUT.to_i64())),
+    ])
+}
+
+/// Is this handler bullpen's?
+fn ours(h: bp.json.Value) -> bool {
+    match h {
+        .Dict(o) => bp.json.s(o, "command").contains(" $COMMAND "),
+        _ => false,
+    }
+}
+
+/// Put bullpen's handler for command under Stop, once, leaving the rest as it is. True
+/// if that changed the settings.
+pub fn put(mut settings: Vec<bp.json.Field>, command: str) -> bool {
+    let want = handler(command)
+    let had_hooks = bp.json.has(settings, "hooks")
+    let hooks: Vec<bp.json.Field> = []
+    if had_hooks {
+        hooks = bp.json.take_obj(mut settings, "hooks") ?? { return false }
+    }
+    if bp.json.has(hooks, "Stop") {
+        if !(bp.json.list(hooks, "Stop") is .Some(_)) {
+            if had_hooks { bp.json.set(mut settings, "hooks", .Dict(hooks)) }
+            return false
+        }
+    } else {
+        bp.json.set(mut hooks, "Stop", .List([]))
+    }
+    let stop_at: u64 = 0
+    while stop_at < hooks.len() && hooks[stop_at].key != "Stop" { stop_at += 1 }
+    let groups_val = std.mem.replace(mut hooks[stop_at].value, .Null)
+    let groups: Vec<bp.json.Value> = []
+    match move groups_val {
+        .List(items) => groups = items,
+        _ => (),
+    }
+    let found = false
+    let changed = false
+    for gi in 0..groups.len() {
+        if groups[gi] is .Dict(_) {
+            let gval = std.mem.replace(mut groups[gi], .Null)
+            match move gval {
+                .Dict(g) => {
+                    let hooks_at: u64 = 0
+                    while hooks_at < g.len() && g[hooks_at].key != "hooks" { hooks_at += 1 }
+                    if hooks_at < g.len() && g[hooks_at].value is .List(_) {
+                        let hsval = std.mem.replace(mut g[hooks_at].value, .Null)
+                        match move hsval {
+                            .List(hs) => {
+                                let before = hs.len()
+                                let kept: Vec<bp.json.Value> = []
+                                for h in move hs {
+                                    if ours(h) {
+                                        if found { continue }
+                                        found = true
+                                        if h != want {
+                                            kept.push(want.clone())
+                                            changed = true
+                                        } else {
+                                            kept.push(h)
+                                        }
+                                    } else {
+                                        kept.push(h)
+                                    }
+                                }
+                                if kept.len() != before { changed = true }
+                                g[hooks_at].value = .List(kept)
+                            },
+                            v => g[hooks_at].value = v,
+                        }
+                    }
+                    groups[gi] = .Dict(g)
+                },
+                v => groups[gi] = v,
+            }
+        }
+    }
+    let kept_groups: Vec<bp.json.Value> = []
+    for g in move groups {
+        let empty_group = false
+        if g is .Dict(o) {
+            if bp.json.list(o, "hooks") is .Some(hs) && hs.is_empty() { empty_group = true }
+        }
+        if !empty_group { kept_groups.push(g) }
+    }
+    if !found {
+        kept_groups.push(.Dict([bp.json.of("hooks", .List([want]))]))
+        changed = true
+    }
+    hooks[stop_at].value = .List(kept_groups)
+    bp.json.set(mut settings, "hooks", .Dict(hooks))
+    changed
+}
+
+pub fn has(settings: [bp.json.Field], command: str) -> bool {
+    let want = handler(command)
+    let stop = bp.json.list(bp.json.obj(settings, "hooks"), "Stop") ?? { return false }
+    for g in stop {
+        if g is .Dict(o) {
+            if bp.json.list(o, "hooks") is .Some(hs) {
+                for h in hs {
+                    if h == want { return true }
+                }
+            }
+        }
+    }
+    false
+}
+
+/// What Antigravity and OpenCode run: its answer is JSON, whatever happens to bullpen.
+fn answering_command(repo: bp.repo.Repo, id: str) -> str needs { bp.Sys } {
+    "${command(repo, id)}; echo '{}'"
+}
+
+/// Write the Stop hook to the task's worktree when its worker is Claude Code (cmd: the
+/// command it starts with), and mark the task. A worker of another kind gets none. Never
+/// fails the start: what went wrong is said on stderr, and doctor says it again.
+pub fn install(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, cmdline: [str]) needs { bp.Sys } {
+    let kind = bp.task.AgentKind.of_cmd(cmdline)
+    let file = file_for(kind)
+    if file_of(t) is .Some(was) {
+        let differs = match file {
+            .None => true,
+            .Some(now) => now.stop_hook() != was.stop_hook(),
+        }
+        if differs {
+            bp.json.remove(mut t, "stop_hook")
+            if (try was.take(repo, bp.json.s(t, "worktree"), cmd.agy_hooks.WORKER)) is .Err(e) {
+                cmd.lines.eprintln("${bp.json.s(t, "id")}: the worker's Stop hook wasn't removed: $e")
+            }
+        }
+    }
+    if kind is .None || !bp.json.yes(t, "worktree") {
+        return
+    }
+    if file is .Some(f) {
+        bp.json.remove(mut t, "stop_hook")
+        if f.refusal(bp.json.s(t, "worktree")) is .Some(_) {
+            return
+        }
+        bp.json.set(mut t, "stop_hook", .Str(f.stop_hook()))
+        if (try rewrite(repo, t)) is .Err(e) {
+            cmd.lines.eprintln("${bp.json.s(t, "id")}: the worker's Stop hook wasn't written: $e")
+            bp.json.remove(mut t, "stop_hook")
+        }
+        return
+    }
+    if (try rewrite(repo, t)) is .Err(e) {
+        cmd.lines.eprintln("${bp.json.s(t, "id")}: the worker's Stop hook wasn't written: $e")
+        return
+    }
+    bp.json.set(mut t, "stop_hook", .Bool(true))
+}
+
+pub fn rewrite(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    if file_of(t) is .Some(file) {
+        let top = bp.json.s(t, "worktree")
+        let cmdline = answering_command(repo, bp.json.s(t, "id"))
+        file.put(repo, top, cmd.agy_hooks.WORKER, cmdline)?
+        return
+    }
+    let shown = path(t)
+    let settings: Vec<bp.json.Field> = cmd.news.hook.read(shown)? ?? []
+    cmd.news.hook.ignore(repo)?
+    let hooked = put(mut settings, command(repo, bp.json.s(t, "id")))
+    let denied = deny_wake_ups(mut settings)
+    if denied || hooked {
+        cmd.news.hook.write(shown, settings)?
+    }
+}
+
+fn file_for(kind: Option<bp.task.AgentKind>) -> Option<cmd.agy_hooks.Hooks> {
+    match kind {
+        .None => .None,
+        .Some(.Agy) => .Some(.Agy),
+        .Some(.OpenCode) => .Some(.OpenCode),
+        .Some(.Claude) => .None,
+    }
+}
+
+pub fn file_of(t: [bp.json.Field]) -> Option<cmd.agy_hooks.Hooks> {
+    let agy: cmd.agy_hooks.Hooks = .Agy
+    if bp.json.s(t, "stop_hook") == agy.stop_hook() {
+        return .Some(agy)
+    }
+    let opencode: cmd.agy_hooks.Hooks = .OpenCode
+    if bp.json.s(t, "stop_hook") == opencode.stop_hook() {
+        return .Some(opencode)
+    }
+    .None
+}
+
+pub const WAKE_UPS: [str; 2] = ["ScheduleWakeup", "CronCreate"]
+
+pub fn deny_wake_ups(mut settings: Vec<bp.json.Field>) -> bool {
+    let had_perms = bp.json.has(settings, "permissions")
+    let perms: Vec<bp.json.Field> = []
+    if had_perms {
+        perms = bp.json.take_obj(mut settings, "permissions") ?? { return false }
+    }
+    if bp.json.has(perms, "deny") {
+        if !(bp.json.list(perms, "deny") is .Some(_)) {
+            if had_perms { bp.json.set(mut settings, "permissions", .Dict(perms)) }
+            return false
+        }
+    } else {
+        bp.json.set(mut perms, "deny", .List([]))
+    }
+    let deny_at: u64 = 0
+    while deny_at < perms.len() && perms[deny_at].key != "deny" { deny_at += 1 }
+    let deny_val = std.mem.replace(mut perms[deny_at].value, .Null)
+    let deny: Vec<bp.json.Value> = []
+    match move deny_val {
+        .List(items) => deny = items,
+        _ => (),
+    }
+    let missing: Vec<bp.json.Value> = []
+    for name in WAKE_UPS {
+        let wanted: bp.json.Value = .Str(name.clone())
+        let present = false
+        for d in deny {
+            if d == wanted { present = true }
+        }
+        if !present { missing.push(wanted) }
+    }
+    let had_missing = !missing.is_empty()
+    for m in move missing { deny.push(m) }
+    perms[deny_at].value = .List(deny)
+    bp.json.set(mut settings, "permissions", .Dict(perms))
+    had_missing
+}
+
+/// Why the task's running worker has no working Stop hook, or None. A task started
+/// before workers had one (no `stop_hook` mark) isn't asked.
+pub fn missing(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    if !bp.json.yes(t, "stop_hook") {
+        return .None
+    }
+    if file_of(t) is .Some(file) {
+        let top = bp.json.s(t, "worktree").to_owned()
+        if file.refusal(top) is .Some(_) {
+            return .None
+        }
+        let got = try file.current(top, cmd.agy_hooks.WORKER, answering_command(repo, bp.json.s(t, "id")))
+        match got {
+            .Err(e) => return .Some("$e"),
+            .Ok(true) => return .None,
+            .Ok(false) => return .Some("${file.path(top)} doesn't have bullpen's Stop hook"),
+        }
+    }
+    let shown = path(t)
+    let got = try cmd.news.hook.read(shown)
+    match got {
+        .Err(e) => .Some("$e"),
+        .Ok(.None) => .Some("$shown is gone"),
+        .Ok(.Some(st)) => {
+            if !has(st, command(repo, bp.json.s(t, "id"))) {
+                .Some("$shown doesn't have bullpen's Stop hook")
+            } else {
+                .None
+            }
+        },
+    }
+}

@@ -47,12 +47,26 @@ class UnixConnection(http.client.HTTPConnection):
     def __init__(self, path, timeout=10):
         super().__init__("localhost", timeout=timeout)
         self.unix = path
+        self.stream = None
 
     def connect(self):
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(self.timeout)
         s.connect(self.unix)
         self.sock = s
+
+    def getresponse(self):
+        """An event stream stays this connection's to time and to close, also under `Connection: close`."""
+        sock, r = self.sock, super().getresponse()
+        if r.headers.get_content_type() == "text/event-stream":
+            self.sock, self.stream = sock, r
+        return r
+
+    def close(self):
+        super().close()
+        if stream := self.stream:
+            self.stream = None
+            stream.close()
 
 
 class Tags(html.parser.HTMLParser):

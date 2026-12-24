@@ -1,0 +1,53 @@
+/// Tasks on the chief's word: one the chief starts itself, or that a coordinator adds or
+/// starts while the chief waits on its answer (waits.blood), is marked `"by": "chief"`, with the
+/// job it belongs to (jobs.blood), by `add`, `later --start` and `start` before its worker
+/// starts; never one pickup made. What needs the person about such a task wakes the chief,
+/// and its routine news (started, ready, accepted, closed, dropped: kind.blood's
+/// `for_chiefs_work`) rides along until its job is done; another task's never wakes it. A
+/// start that only the coordinator that ran it would hear of is a `[chief]` line, for the
+/// chief.
+namespace cmd.chief.word
+
+const BY: str = "chief"
+
+pub fn column(kind: cmd.news.kind.Kind, chiefs: bool, text: str) -> cmd.news.kind.Chief {
+    let column = if chiefs { kind.for_chiefs_work() } else { kind.for_chief() }
+    column.of_line(text)
+}
+
+pub fn is_chiefs(t: [bp.json.Field]) -> bool { bp.json.s(t, "by") == BY }
+
+pub fn mark(mut t: Vec<bp.json.Field>, move job: bp.json.Value) {
+    bp.json.set(mut t, "by", .Str(BY.clone()))
+    bp.json.set(mut t, cmd.chief.jobs.KEY, move job)
+}
+
+pub fn mark_if_on_its_word(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } {
+    match cmd.chief.jobs.current(repo) {
+        .Some(job) => mark(mut t, move job)
+        .None => {}
+    }
+}
+
+pub fn mark_before_start(repo: bp.repo.Repo, tid: str) needs { bp.Sys } fails { bp.Fail } {
+    let job = match cmd.chief.jobs.current(repo) {
+        .Some(job) => job
+        .None => return
+    }
+    let t = repo.task(tid)?
+    if !is_chiefs(t) {
+        mark(mut t, move job)
+        cmd.saves.save(repo, mut t)?
+    }
+}
+
+pub fn started(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    if is_chiefs(t) && !cmd.chief.gate.cleared() {
+        let by: str = match cmd.coordinators.calling_coordinator(repo) {
+            .Some(c) => bp.json.s(c, "id").to_owned()
+            .None => "the person".clone()
+        }
+        let line = "${bp.json.s(t, "id")} started by $by, on the chief's word"
+        cmd.news.tell_coordinator(repo, t, cmd.news.kind.Kind.Started, line)?
+    }
+}

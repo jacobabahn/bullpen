@@ -25,7 +25,7 @@ isn't a failure). It checks:
   copy the watcher runs, a build older than its committed source is caught up by the
   watcher's next check (every 3 minutes: see [Rebuilds](rebuilds.md#the-watchers-check)).
   With `BULLPEN_BOARD` or `BULLPEN_WEB` set, the program it names only has to be
-  executable; a copy of bullpen with no `web/` has no web server to build (`--`)
+  executable; a copy of bullpen with no `blood/web/` has no web server to build (`--`)
 - the keys are in your Rex config: Rex lists the `bullpen_next`, `bullpen_board`,
   `bullpen_coordinator`, `bullpen_jump`, `bullpen_mission` and `bullpen_chief` actions (`rex actions`). With some of them
   listed and one missing, the line is there but Rex loaded an older `keys.lua`: the
@@ -148,7 +148,7 @@ names ("2 problems: keys, watcher."), and writes paths in your home folder with 
 `bullpen doctor --all-repos` checks every repository bullpen has state for (as
 `ls --all-repos` does, it works from anywhere, and leaves out a repo whose checkout is
 gone). The checks about the setup, which are the same for every repo (`rex`,
-`bullpen`, `board`, `web`, `cargo`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under
+`bullpen`, `board`, `web`, `blood`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under
 "Setup, for every repo". Then each repo gets its own (`gh`, `agents`, `config`,
 `setup`, `teardown`, `coordinators`, `copy`, `risk`, `news`, `workers`, `push`) under its name and folder. A repo whose
 board runs an older build shows up on its `coordinators` line, and one whose

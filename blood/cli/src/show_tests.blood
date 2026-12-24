@@ -1,0 +1,125 @@
+/// `ls`'s lines, `show`'s next steps and the task line.
+namespace cmd.show
+
+priv fn task(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(o)) => o.clone(),
+        _ => [],
+    }
+}
+
+/// A repo with only a config (review_rounds 2).
+priv fn repo() -> bp.repo.Repo {
+    bp.repo.Repo { root: "/r", dir: "/nowhere", cfg: [bp.json.of("review_rounds", .Int(2))], own: Set.new() }
+}
+
+priv fn ago(minutes: i64) -> str needs { bp.Sys } {
+    let now = bp.timeutil.now()
+    bp.timeutil.isoformat(bp.timeutil.Stamp { ns: now.ns - minutes * 60 * 1000000000, offset: now.offset })
+}
+
+test "a task line fits the width and keeps its age" {
+    provide { bp.Testing } {
+        let since = ago(12)
+        let t = task("""
+            {"id": "BP-3", "status": "needs", "title": "Fix the login redirect after sign-in",
+             "why": "Asks: python3 or python? The Makefile uses both.", "since": "$since"}
+            """)
+        let e = bp.words.every([t.clone()])
+        let r = repo()
+        assert cmd.task_line.task_line(r, t, e, 0, .None, false)?
+            == "● BP-3  Fix the login redirect after sign-in  12m  Asks: python3 or python? The Makefile uses both."
+        // no room for the sentence
+        assert cmd.task_line.task_line(r, t, e, 0, .Some(42), false)? == "● BP-3  Fix the login redirect after…  12m"
+        assert cmd.task_line.task_line(r, t, e, 0, .Some(70), false)?
+            == "● BP-3  Fix the login redirect after sign-in  12m  Asks: python3 or p…"
+        let colour = cmd.task_line.task_line(r, t, e, 0, .None, true)?
+        assert colour.starts_with("\u{1b}[1;33m●\u{1b}[0m ") // the mark amber, as on the board
+        assert colour.contains("\u{1b}[1;31m12m") // needs you for over 5 minutes: the age turns red
+    }
+}
+
+test "a narrow terminal gets the board's rows" {
+    provide { bp.Testing } {
+        let since = ago(12)
+        let a = task("""
+            {"id": "BP-3", "status": "needs", "title": "Fix the login redirect after sign-in",
+             "why": "Asks: python3 or python? The Makefile uses both and the CI image only has python3.",
+             "since": "$since"}
+            """)
+        let since = ago(1)
+        let b = task("{\"id\": \"BP-16\", \"status\": \"todo\", \"title\": \"Emails: digest\", \"since\": \"$since\"}")
+        let r = repo()
+        let e = bp.words.every([a.clone(), b.clone()])
+        let narrow: Vec<str> = [
+            "● BP-3   Fix the login redirect aft…  12m",
+            "         Asks: python3 or python? The",
+            "         Makefile uses both and the CI …",
+            "◌ BP-16  Emails: digest                1m",
+            "         Not started. s starts it.",
+        ]
+        let got = ls_lines(r, [b.clone(), a.clone()], .Some(42), false, e)?
+        assert got == narrow
+        for l in got { assert bp.text.len(l) <= 41 }
+        assert ls_lines(r, [b.clone(), a.clone()], .Some(200), false, e)?.len() == 2 // wide: one line each
+        assert ls_lines(r, [b.clone(), a.clone()], .None, false, e)?.len() == 2 // piped: whole
+        // room for the sentence: one cut line each, not rows
+        let wide: Vec<str> = [
+            "● BP-3   Fix the login redirect after sign-in  12m  Asks: python3 or python? T…",
+            "◌ BP-16  Emails: digest  1m  Not started. s starts it.",
+        ]
+        let got = ls_lines(r, [b.clone(), a.clone()], .Some(80), false, e)?
+        assert got == wide
+        for l in got { assert bp.text.len(l) <= 79 }
+        let c = task(r#"{"id": "BP-5", "status": "todo", "title": "Later", "note": "One two three four five six seven eight"}"#)
+        let ec = bp.words.every([c.clone()])
+        assert cmd.task_line.task_rows(r, c, ec, 0, 20, false, .None)?.len() == 2 // the board's one line
+        assert cmd.task_line.task_rows(r, c, ec, 0, 20, false, .Some(99))?.len() == 5 // show's: all of it
+    }
+}
+
+priv fn steps(more: str) -> str { next_steps(task("{\"id\": \"BP-4\", $more}"), Map.new()) }
+
+test "next says what you can do now" {
+    assert steps(r#""status": "needs", "stop": {"kind": "prompt"}"#)
+        == "`bullpen answer BP-4 <option>` (`bullpen peek BP-4` shows the prompt), or i on the board"
+    assert steps(r#""status": "needs", "ask": true"#) == "`bullpen reply BP-4 <answer>`, or i on the board"
+    assert steps(r#""status": "ready""#).contains("`bullpen accept BP-4`")
+    assert steps(r#""status": "finished""#).contains("`bullpen close BP-4`")
+    assert steps(r#""status": "stopped""#).contains("`bullpen resume BP-4`")
+    assert steps(r#""status": "done""#) == "nothing: it's closed"
+}
+
+test "notes are indented under their label" {
+    assert notes_lines("- one thing\n  goes on\n\n- another")
+        == "    notes: - one thing\n             goes on\n\n           - another"
+}
+
+test "a ready task's risk is a coloured word before its age" {
+    provide { bp.Testing } {
+        let since = ago(12)
+        let t = task("""
+            {"id": "BP-3", "status": "ready", "title": "Fix login", "since": "$since",
+             "pr": "https://github.com/a/b/pull/4", "review": {"verdict": "approved", "kind": "full"},
+             "risk": {"level": "high", "why": "changes how accept merges"}}
+            """)
+        let e = bp.words.every([t.clone()])
+        let r = repo()
+        assert cmd.task_line.task_line(r, t, e, 0, .None, false)?
+            == "✔ BP-3  Fix login  high  12m  PR #4, approved by full review. High risk: changes how accept merges."
+        assert cmd.task_line.task_line(r, t, e, 0, .None, true)?.contains("\u{1b}[1;31mhigh\u{1b}[0m")
+        // the title makes room for it, cut
+        assert cmd.task_line.task_line(r, t, e, 0, .Some(40), false)?.starts_with("✔ BP-3  Fix login  high  12m")
+        let rows = cmd.task_line.task_rows(r, t, e, 0, 40, false, .None)?
+        assert rows[0].starts_with("✔ BP-3  Fix login") && rows[0].ends_with("high  12m")
+    }
+}
+
+test "show says the risk and its parts" {
+    let t = task(r#"{"status": "ready", "risk": {"level": "high", "why": "couldn't check it",
+        "rules": {"level": "low", "why": "docs only"},
+        "review": {"level": "high", "why": "couldn't check it", "round": 1}}}"#)
+    assert (risk_line(t) ?? "")
+        == "     risk: high · couldn't check it (rules: low · docs only; review: high · couldn't check it)"
+    assert risk_line(task(r#"{"status": "ready"}"#)) is .None
+}

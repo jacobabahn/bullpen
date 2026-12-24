@@ -1,0 +1,694 @@
+/// A task: its status (changed only by set_status), its stop, who it waits on
+/// (`waits_on`, `whose_turn`), what needs you (`needs_you`, `awaits_accept`), its own
+/// settings, and the task in words. The command line and the board both go by these.
+///
+/// A stopped task (STOPPED) has a stop, {"by": "worker" or "reviewer", "kind": ...},
+/// saying who stopped and how:
+///   prompt     at a prompt: it needs the person
+///   failed     its turn failed
+///   ended      it ended its turn without ready (a reviewer: without a verdict)
+///   exited     its pane closed before ready (a reviewer: before a verdict)
+///   pane_gone  its pane wasn't found again after a Rex restart (a worker is stopped)
+///   not_sent   review findings or PR feedback didn't reach the worker
+///   limit      it couldn't be continued after the usage limit
+///   setup      its worktree's setup failed, so its worker never started
+///   other      a stop from before stops were recorded, of no known kind
+/// why is the stop in words, for people and the board: nothing goes by its wording.
+/// A ready task with nothing to merge says so in a field of its own (`nothing_to_merge`).
+/// ask and ok are said of the status they were set in, and end with it.
+namespace bp.task
+
+/// The one place a task's status changes. A new status ends ask and ok. stop: why it
+/// stopped now; a task that stays stopped without a new one (an ask, an escalation)
+/// keeps the one it had.
+pub fn set_status(mut t: Vec<bp.json.Field>, status: str, why: Option<str>, move stop: Option<bp.json.Value>) {
+    let same = match bp.json.get(t, "status") {
+        .Some(.Str(st)) => st == status,
+        _ => false,
+    }
+    if !same {
+        let _ = bp.json.remove(mut t, "ok")
+        let _ = bp.json.remove(mut t, "ask")
+        let _ = bp.json.remove(mut t, "asked_from")
+    }
+    bp.json.set(mut t, "status", bp.json.text(status))
+    bp.json.set(mut t, "why", bp.json.opt(why))
+    match move stop {
+        .Some(v) => if bp.json.truthy(v) {
+            bp.json.set(mut t, "stop", move v)
+        } else if !is_stopped(status) {
+            let _ = bp.json.remove(mut t, "stop")
+        },
+        .None => if !is_stopped(status) {
+            let _ = bp.json.remove(mut t, "stop")
+        },
+    }
+}
+
+/// The task needs the person, for question. A stopped task keeps its stop: whether
+/// its worker is mid-turn still goes by it. One that wasn't stopped (working, in
+/// review, ready...) remembers its status and why (asked_from): the answer puts them
+/// back.
+pub fn ask(mut t: Vec<bp.json.Field>, question: str) {
+    let was = bp.json.s(t, "status").to_owned()
+    let why: bp.json.Value = match bp.json.get(t, "why") {
+        .Some(v) => v.to_owned(),
+        .None => .Null,
+    }
+    let asked_from: Option<bp.json.Value> = match bp.json.get(t, "asked_from") {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+    set_status(mut t, "needs", .Some("$question"), .None)
+    bp.json.set(mut t, "ask", .Bool(true))
+    if was == "needs" {
+        match move asked_from {
+            .Some(from) => if bp.json.truthy(from) {
+                bp.json.set(mut t, "asked_from", move from)
+            },
+            .None => {},
+        }
+    } else if !is_stopped(was) {
+        let obj: Vec<bp.json.Field> = []
+        bp.json.set(mut obj, "status", bp.json.text(was))
+        bp.json.set(mut obj, "why", move why)
+        bp.json.set(mut t, "asked_from", bp.json.dict(move obj))
+    }
+}
+
+/// Its coordinator saw to the task's stop: back to working, or to review for its
+/// reviewer's. ok: the idle agent isn't a stop again until its next turn.
+pub fn ok(mut t: Vec<bp.json.Field>) {
+    let status = if reviewers_stop(t) { "review" } else { "working" }
+    set_status(mut t, status, .None, .None)
+    bp.json.set(mut t, "ok", .Bool(true))
+}
+
+/// The task's worker is at it again, and has to run ready again. Its approval stays on
+/// record: that ready keeps it if the code didn't change (approval_kept). Whether there
+/// is anything to merge is said again by whatever makes it ready next.
+pub fn back_to_work(mut t: Vec<bp.json.Field>) {
+    let _ = bp.json.remove(mut t, "from_ready")
+    let _ = bp.json.remove(mut t, "nothing_to_merge")
+    set_status(mut t, "working", .None, .None)
+}
+
+/// Is the task's stop its reviewer's? (One that couldn't be continued after the usage
+/// limit is seen to as its worker's.)
+pub fn reviewers_stop(t: [bp.json.Field]) -> bool {
+    let stop = bp.json.obj(t, "stop")
+    bp.json.s(stop, "by") == "reviewer" && bp.json.s(stop, "kind") != "limit"
+}
+
+/// Is the record at key (stuck, limit) about the agent the task waits on now: its
+/// reviewer in review, its worker while working? One of the wrong shape (not an
+/// object) counts as none.
+pub fn on_waited(t: [bp.json.Field], key: str) -> bool {
+    let rec = bp.json.obj(t, key)
+    let waits = if bp.json.s(rec, "who") == "reviewer" { "review" } else { "working" }
+    rec.len() > 0 && bp.json.s(t, "status") == waits
+}
+
+/// Is the agent the task waits on stopped at the usage limit?
+pub fn is_limited(t: [bp.json.Field]) -> bool {
+    on_waited(t, "limit")
+}
+
+/// Is the task stopped on its reviewer (a prompt, or no verdict)?
+pub fn on_reviewer(t: [bp.json.Field]) -> bool {
+    is_waiting(bp.json.s(t, "status")) && reviewers_stop(t)
+}
+
+/// "reviewer" while the task is in review or its stop is the reviewer's (but not a
+/// usage-limit stop, seen to as its worker's), "worker" while it's working or stopped
+/// on anything else, else None. The usage limit makes no difference here. Its ⏎ and
+/// peek on the board open this agent's pane.
+pub fn whose_turn(t: [bp.json.Field]) -> Option<str> {
+    let st = bp.json.s(t, "status")
+    if st == "review" || on_reviewer(t) {
+        .Some("reviewer")
+    } else if st == "working" || is_waiting(st) {
+        .Some("worker")
+    } else {
+        .None
+    }
+}
+
+/// "worker" or "reviewer": the agent the task waits on now (whose_turn), or None when it
+/// waits on the usage limit, or on no agent.
+pub fn waits_on(t: [bp.json.Field]) -> Option<str> {
+    if is_limited(t) {
+        .None
+    } else {
+        whose_turn(t)
+    }
+}
+
+pub fn at_prompt(t: [bp.json.Field]) -> bool {
+    let stop = match bp.json.get(t, "stop") {
+        .Some(v) => v,
+        .None => return false,
+    }
+    match stop {
+        .Dict(o) => o.len() == 2 && bp.json.s(o, "by") == "worker" && bp.json.s(o, "kind") == "prompt",
+        _ => false,
+    }
+}
+
+/// Is the worker between turns, so a message typed into it lands as a new turn?
+/// Not when it's blocked on a prompt, or failed mid-turn.
+pub fn worker_idle(t: [bp.json.Field]) -> bool {
+    if !is_waiting(bp.json.s(t, "status")) {
+        return true
+    }
+    let kind = bp.json.s(bp.json.obj(t, "stop"), "kind")
+    !(at_prompt(t) || kind == "failed" || kind == "limit")
+}
+
+pub fn is_closed(status: str) -> bool {
+    for c in bp.settings.CLOSED {
+        if c == status { return true }
+    }
+    false
+}
+
+/// Waiting on its coordinator (triage) or the person (needs).
+pub fn is_waiting(status: str) -> bool {
+    for c in bp.settings.WAITING {
+        if c == status { return true }
+    }
+    false
+}
+
+/// Waiting, or stopped (its worker's pane is gone): a status with a stop.
+pub fn is_stopped(status: str) -> bool {
+    for c in bp.settings.STOPPED {
+        if c == status { return true }
+    }
+    false
+}
+
+/// Does a task in this status need you: it needs the person ("needs"), or its worker's
+/// pane is gone ("stopped")? The board's "Needs you" and mission control's inbox.
+pub fn needs_you(status: str) -> bool {
+    status == "needs" || status == "stopped"
+}
+
+/// Does a task in this status wait on your accept ("ready") or close ("finished")?
+pub fn awaits_accept(status: str) -> bool {
+    status == "ready" || status == "finished"
+}
+
+/// Is the task ready with nothing to merge (its branch had no commits at `ready`)?
+/// It needs no review, no tour and no merge: accepting it only cleans up. The step
+/// into ready records it ("nothing_to_merge"); a task made ready before that field
+/// has none, and its why says it instead (OLD_NOTHING_TO_MERGE).
+pub fn nothing_to_merge(t: [bp.json.Field]) -> bool {
+    if bp.json.s(t, "status") != "ready" {
+        return false
+    }
+    if bp.json.has(t, "nothing_to_merge") {
+        return match bp.json.at(t, "nothing_to_merge") {
+            .Some(v) => bp.json.truthy(v),
+            .None => false,
+        }
+    }
+    bp.json.s(t, "why").starts_with(OLD_NOTHING_TO_MERGE)
+}
+
+/// How a ready task's why starts when its branch has no commits, read only for a task
+/// from before the "nothing_to_merge" field.
+priv const OLD_NOTHING_TO_MERGE: str = "Nothing to merge"
+
+/// A task's number: 3 for BP-3 (0 when its ID has none).
+pub fn task_num(t: [bp.json.Field]) -> i64 {
+    let id = bp.json.s(t, "id")
+    let from: u64 = 0
+    for i in 0..id.len() {
+        if id.byte(i) == '-' { from = i + 1 }
+    }
+    std.num.parse_i64(id[from..]) ?? 0
+}
+
+/// When it entered its current status.
+pub fn stamp(t: [bp.json.Field]) -> Option<view str> from { t } {
+    if bp.json.at(t, "since") is .Some(since) && bp.json.truthy(since) {
+        return bp.json.as_str(since)
+    }
+    if bp.json.at(t, "updated") is .Some(updated) && bp.json.truthy(updated) {
+        return bp.json.as_str(updated)
+    }
+    .None
+}
+
+/// Of a repo's tasks, the ones `ls` lists: the open ones, or all with --all.
+pub fn listed(move tasks: Vec<Vec<bp.json.Field>>, all: bool) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for t in move tasks {
+        if all || !is_closed(bp.json.s(t, "status")) {
+            out.push(t)
+        }
+    }
+    out
+}
+
+/// The worker model a task chose for itself, if it isn't the config's (cfg: the repo's settings).
+pub fn own_model(cfg: [bp.json.Field], t: [bp.json.Field]) -> Option<view str> from { t } {
+    let m = match bp.json.at(t, "worker_model") {
+        .Some(v) => if bp.json.truthy(v) { v } else { return .None },
+        .None => return .None,
+    }
+    let same = match bp.json.at(cfg, "worker_model") {
+        .Some(c) => c == m,
+        .None => false,
+    }
+    if same { return .None }
+    bp.json.as_str(m)
+}
+
+/// The task's own auto-accept (on: true or false), over the config's; None leaves it.
+pub fn set_auto_accept(mut t: Vec<bp.json.Field>, on: Option<bool>) {
+    if on is .Some(on) {
+        bp.json.set(mut t, "auto_accept", .Bool(on))
+    }
+}
+
+/// Does the task get accepted by itself once review approves it? Never one made from an
+/// issue that isn't trusted, whatever the settings say.
+pub fn auto_accepts(repo: bp.repo.Repo, t: [bp.json.Field]) -> bool {
+    if from_untrusted_issue(t) {
+        return false
+    }
+    match bp.json.get(t, "auto_accept") {
+        .None => bp.json.yes(repo.cfg, "auto_accept"),
+        .Some(v) => bp.json.truthy(v),
+    }
+}
+
+/// Was the task made from a GitHub issue whose author bullpen doesn't trust (or that
+/// was never judged)?
+pub fn from_untrusted_issue(t: [bp.json.Field]) -> bool {
+    bp.json.s(t, "origin") == "issue" && !bp.json.yes(t, "issue_trusted")
+}
+
+/// Is the task finished with its branch to be kept (`finish --keep-branch`)? Its
+/// close keeps the branch (`close --keep-branch`), and auto-accept leaves it.
+pub fn keeps_branch(t: [bp.json.Field]) -> bool {
+    bp.json.s(t, "status") == "finished" && bp.json.yes(t, "keep_branch")
+}
+
+pub fn has_ended(t: [bp.json.Field]) -> bool {
+    is_closed(bp.json.s(t, "status")) || keeps_branch(t)
+}
+
+/// Which agent a command or a record runs (docs/antigravity.md, docs/opencode.md); a record's
+/// `agent` names it, with none for Claude Code.
+@derive(Copy, Eq, Hash)
+pub enum AgentKind {
+    Claude
+    Agy
+    OpenCode
+}
+
+pub const ALL_AGENTS: [AgentKind; 3] = [.Claude, .Agy, .OpenCode]
+
+pub fn AgentKind.name(k: AgentKind) -> str {
+    match k {
+        .Claude => "claude",
+        .Agy => "agy",
+        .OpenCode => "opencode",
+    }
+}
+
+pub fn AgentKind.title(k: AgentKind) -> str {
+    match k {
+        .Claude => "Claude Code",
+        .Agy => "Antigravity",
+        .OpenCode => "OpenCode",
+    }
+}
+
+pub fn AgentKind.named(name: str) -> Option<AgentKind> {
+    if name == "antigravity" { return .Some(.Agy) }
+    for k in ALL_AGENTS {
+        if k.name() == name { return .Some(k) }
+    }
+    .None
+}
+
+pub fn AgentKind.of_cmd(cmd: [str]) -> Option<AgentKind> {
+    if cmd.len() == 0 { return .None }
+    let program: view str = match std.path.file_name_view(cmd[0]) {
+        .Some(p) => p,
+        .None => return .None,
+    }
+    for k in ALL_AGENTS {
+        if k.name() == program { return .Some(k) }
+    }
+    .None
+}
+
+pub fn AgentKind.of(record: [bp.json.Field]) -> AgentKind {
+    let name = bp.json.s(record, "agent")
+    if name.is_empty() { return .Claude }
+    for k in ALL_AGENTS {
+        if k.name() == name { return k }
+    }
+    .Claude
+}
+
+pub fn AgentKind.runs(k: AgentKind, cmd: [str]) -> bool {
+    match AgentKind.of_cmd(cmd) {
+        .Some(got) => got == k,
+        .None => false,
+    }
+}
+
+pub fn AgentKind.note(mut record: Vec<bp.json.Field>, cmd: [str]) {
+    let k = match AgentKind.of_cmd(cmd) {
+        .Some(got) => got,
+        .None => AgentKind.Claude,
+    }
+    match k {
+        .Claude => {
+            let _ = bp.json.remove(mut record, "agent")
+        },
+        _ => {
+            let name = k.name()
+            bp.json.set(mut record, "agent", .Str(name))
+        },
+    }
+}
+
+pub fn is_claude(cmd: [str]) -> bool {
+    AgentKind.runs(.Claude, cmd)
+}
+
+/// Does the command run Antigravity CLI (`agy`)?
+pub fn is_antigravity(cmd: [str]) -> bool {
+    AgentKind.runs(.Agy, cmd)
+}
+
+pub fn is_opencode(cmd: [str]) -> bool {
+    AgentKind.runs(.OpenCode, cmd)
+}
+
+/// Does bullpen pass `--model` to this agent?
+pub fn supports_model(cmd: [str]) -> bool {
+    is_claude(cmd) || is_antigravity(cmd) || is_opencode(cmd)
+}
+
+priv fn runs_model(cmd: [str], model: str) -> bool {
+    match AgentKind.of_cmd(cmd) {
+        .Some(.Agy) => !is_claude_alias(model),
+        .Some(.OpenCode) => model == "default" || model.contains("/"),
+        _ => true,
+    }
+}
+
+/// Is model one of Claude Code's own aliases ("opus", "sonnet[1m]"), which isn't an
+/// Antigravity model's name?
+pub fn is_claude_alias(model: str) -> bool {
+    let cut = model.find("[") ?? model.len()
+    let name: view str = model[..cut]
+    name == "opus" || name == "sonnet" || name == "haiku" || name == "fable" || name == "best"
+        || name == "opusplan"
+}
+
+priv fn has_flag(cmd: [str], flag: str) -> bool {
+    for a in cmd {
+        if a == flag || (a.len() > flag.len() && a.starts_with(flag) && a.byte(flag.len()) == '=') {
+            return true
+        }
+    }
+    false
+}
+
+/// As an agent runs it in dir (docs/antigravity.md and docs/opencode.md, How it's started).
+pub fn for_folder(cmd: [str], dir: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in cmd { out.push("$a") }
+    if is_opencode(cmd) && !has_flag(cmd, "--standalone") && !has_flag(cmd, "--server") {
+        out.push("--standalone")
+    }
+    if !is_antigravity(cmd) || dir.is_empty() || has_flag(cmd, "--settings") {
+        return out
+    }
+    out.push("--settings")
+    out.push(bp.json.compact(agy_settings(dir)))
+    out
+}
+
+pub fn agy_settings(dir: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("trustedWorkspaces", .List([.Str("$dir")])),
+        bp.json.of("showFeedbackSurvey", .Bool(false)),
+    ])
+}
+
+/// The command with an interactive agent's name and first message, as Claude Code takes
+/// them; Antigravity and OpenCode take no name, and their message by a flag.
+pub fn launch_argv(cmd: [str], name: str, first: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in cmd { out.push("$a") }
+    match AgentKind.of_cmd(cmd) {
+        .Some(.Agy) => {
+            out.push("--prompt-interactive")
+            out.push("$first")
+        },
+        .Some(.OpenCode) => {
+            out.push("--prompt")
+            out.push("$first")
+        },
+        _ => {
+            out.push("-n")
+            out.push("$name")
+            out.push("$first")
+        },
+    }
+    out
+}
+
+/// The model a setting gives an agent with this command: one it runs.
+pub fn usable_model(cmd: [str], model: bp.json.Value) -> bool {
+    if !bp.json.truthy(model) { return false }
+    runs_model(cmd, bp.json.py_str(model))
+}
+
+pub fn model_in(cmd: [str]) -> Option<str> {
+    for i in 0..cmd.len() {
+        let a = cmd[i]
+        if a == "--model" && i + 1 < cmd.len() {
+            return .Some(cmd[i + 1].clone())
+        }
+        if a.starts_with("--model=") {
+            return .Some(a[8..].clone())
+        }
+    }
+    .None
+}
+
+/// cmd with `--model` set to model, replacing any it has (for Claude Code and Antigravity).
+/// No model: cmd as it is; "default": no `--model`, so the agent picks. Bare Claude aliases
+/// (`opus`, `sonnet`, `haiku`) are ignored for Antigravity, so Claude defaults or global
+/// settings don't break `agy`; OpenCode's are `provider/model`. Other agents are left alone.
+pub fn with_model(cmd: [str], model: Option<str>) -> Vec<str> {
+    let m: view str = match model {
+        .Some(m) => m,
+        .None => "",
+    }
+    if m.is_empty() || !supports_model(cmd) || !runs_model(cmd, m) {
+        let same: Vec<str> = []
+        for a in cmd { same.push("$a") }
+        return same
+    }
+    let out: Vec<str> = []
+    let skip: bool = false
+    for a in cmd {
+        if skip {
+            skip = false
+        } else if a == "--model" {
+            skip = true
+        } else if !a.starts_with("--model=") {
+            out.push("$a")
+        }
+    }
+    if m != "default" {
+        out.push("--model")
+        out.push(m.to_owned())
+    }
+    out
+}
+
+/// What model an agent with this command and setting runs, for `config`.
+pub fn model_phrase(cmd: [str], model: Option<str>) -> str {
+    if is_claude(cmd) {
+        let argv = with_model(cmd, model)
+        let got = model_in(argv)
+        match move got {
+            .Some(m) => return m,
+            .None => return "default (Claude Code picks)",
+        }
+    }
+    let kind = AgentKind.of_cmd(cmd)
+    if kind is .Some(k) && (k is .Agy || k is .OpenCode) {
+        let argv = with_model(cmd, model)
+        let got = model_in(argv)
+        match move got {
+            .Some(m) => return m,
+            .None => {
+                let title = k.title()
+                return "default ($title picks)"
+            },
+        }
+    }
+    let what: view str = if cmd.len() > 0 { cmd[0] } else { "empty" }
+    "not set by bullpen: the command is $what, not claude"
+}
+
+/// "PR #12" for a pull request's URL; anything else as it is.
+pub fn pr_short(url: str) -> str {
+    let from: u64 = 0
+    loop {
+        let i = std.text.find_from(url, "/pull/", from) ?? { return "$url" }
+        let at = i + 6
+        let end = at
+        while end < url.len() {
+            let b = url.byte(end)
+            if b < '0' || b > '9' { break }
+            end += 1
+        }
+        if end > at {
+            let n: view str = url[at..end]
+            return "PR #$n"
+        }
+        from = i + 1
+    }
+}
+
+/// What to call the task's work in news: its PR, else "" (a local branch, in a repo
+/// with no remote, goes without saying).
+pub fn where_(t: [bp.json.Field]) -> str {
+    if bp.json.yes(t, "pr") && !bp.json.yes(t, "local") {
+        pr_short(bp.json.s(t, "pr").to_owned())
+    } else {
+        ""
+    }
+}
+
+/// The board's group for each status, so `ls` uses the same words.
+pub const BOARD_WORDS: [(str, str); 10] = [
+    ("needs", "needs you"),
+    ("stopped", "needs you"),
+    ("triage", "coordinator on it"),
+    ("ready", "ready to accept"),
+    ("finished", "finished"),
+    ("review", "in review"),
+    ("working", "working"),
+    ("todo", "queued"),
+    ("done", "closed"),
+    ("dropped", "closed"),
+]
+
+/// The board's words for a status, with the status itself when they don't say it:
+/// "needs you", "needs you (stopped)", "coordinator on it (triage)".
+pub fn status_words(status: str) -> str {
+    let at: Option<u64> = .None
+    for i in 0..BOARD_WORDS.len() {
+        if BOARD_WORDS[i].0 == status {
+            at = .Some(i)
+            break
+        }
+    }
+    let words: view str = match at {
+        .Some(i) => BOARD_WORDS[i].1,
+        .None => status,
+    }
+    if words.contains(status) {
+        words.to_owned()
+    } else {
+        "$words ($status)"
+    }
+}
+
+/// "BP-3 is queued (todo)", "BP-3 needs you (stopped)": a task's status in the
+/// board's words, for errors.
+pub fn is_status(t: [bp.json.Field]) -> str {
+    let words = status_words(bp.json.s(t, "status"))
+    let id = bp.json.s(t, "id")
+    if words.starts_with("coordinator") {
+        let at = words.find(" on it") ?? words.len()
+        if at == words.len() {
+            "$id's $words"
+        } else {
+            let rest: str = ""
+            rest.push(words[..at])
+            rest.push(" is on it")
+            rest.push(words[at + 6..])
+            "$id's $rest"
+        }
+    } else if words.starts_with("needs") {
+        "$id $words"
+    } else {
+        "$id is $words"
+    }
+}
+
+/// Text on one line (runs of whitespace as one space), cut to n characters with "…".
+pub fn clip(text: str, n: u64) -> str {
+    let flat = bp.text.squash(text)
+    if std.text.char_count(flat) <= n {
+        return flat
+    }
+    let take = if n > 0 { n - 1 } else { 0 }
+    let end: u64 = 0
+    let taken: u64 = 0
+    while taken < take && end < flat.len() {
+        let d = std.text.decode_char(flat, end)
+        end += d.len
+        taken += 1
+    }
+    let out: str = flat[..end].clone()
+    out.push("…")
+    out
+}
+
+pub fn commits(n: i64) -> str {
+    let s = if n != 1 { "s" } else { "" }
+    "$n commit$s"
+}
+
+/// A title as a branch name: lower case, each run of other characters a "-", at most
+/// n characters ("task" when nothing is left).
+pub fn slug(title: str, n: u64) -> str {
+    let low: str = ""
+    for c in title.chars() {
+        if c == std.text.Char(0x130u32) {
+            low.push_scalar(105u32)
+            low.push_scalar(0x307u32)
+        } else {
+            low.push_char(std.text.lower_char(c))
+        }
+    }
+    let s: str = ""
+    for c in low.chars() {
+        if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') {
+            s.push_char(c)
+        } else if !s.ends_with("-") {
+            s.push("-")
+        }
+    }
+    let start: u64 = 0
+    while start < s.len() && s.byte(start) == '-' { start += 1 }
+    let end = s.len()
+    while end > start && s.byte(end - 1) == '-' { end -= 1 }
+    let trimmed: view str = s[start..end]
+    let take = if n < trimmed.len() { n } else { trimmed.len() }
+    let cut_end = take
+    while cut_end > 0 && trimmed.byte(cut_end - 1) == '-' { cut_end -= 1 }
+    if cut_end == 0 {
+        "task"
+    } else {
+        trimmed[..cut_end].clone()
+    }
+}

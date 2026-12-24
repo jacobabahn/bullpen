@@ -1,0 +1,144 @@
+/// News by `wake` with an Antigravity coordinator: Antigravity's hooks can't wait in the
+/// background, but it wakes an agent when a command it left running ends. So the
+/// coordinator runs `news --wait`, which ends with the next batch of its news, and starts
+/// it again; its Stop hook (`_agy_stop`, in `.agents/hooks.json`: agy_hooks.blood) has it go
+/// on when a turn ends with none running, and sends the chief its answer to a `Chief: `
+/// message (chief/waits.blood).
+namespace cmd.news.agy
+
+/// What the Stop hook runs. Its answer is JSON whatever happens to bullpen.
+pub fn command(repo: bp.repo.Repo) -> str needs { bp.Sys } {
+    "${bp.text.shell_join(cmd.news.hook.run_by(repo, [STOP]))} 2>/dev/null || echo '{}'"
+}
+
+/// What the coordinator runs to wait for its news.
+pub fn wait_command() -> str needs { bp.Sys } {
+    bp.text.shell_join(cmd.rex.with_state([bp.paths.self_bin(), "news", "--wait"]))
+}
+
+/// `news --wait`: wait for this pane's coordinators' next batch of news, print it and end.
+pub fn cmd_wait(every: f64, timeout: f64) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let repos = bp.repo.repos_of(block)?
+    let session = cmd.chat_ids.own() ?? ""
+    let stops = cmd.news.stops.hold()?
+    let ended = try wait_all(stops, repos, block, session, every, timeout)
+    cmd.news.stops.end(move stops)
+    if ended is .Err(e) { fail e.clone() }
+    0
+}
+
+/// `_agy_stop`: the coordinator's Stop hook. A turn that ended by itself with no wait for
+/// its news running goes on, once, to start one, a turn of its own in T3; any other ends.
+pub fn cmd_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let input = cmd.news.waiter.hook_input()
+    cmd.agy_resume.tell_rex(input)
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let session = bp.json.s(input, "conversationId").to_owned()
+    let transcript = bp.json.s(input, "transcriptPath").to_owned()
+    let go_on = false
+    for repo in bp.repo.repos_of(block)? {
+        let _ = try cmd.news.waiter.keep_chat(repo, block, session, transcript, bp.timeutil.now())
+        let _ = try cmd.chief.waits.turn_ended(repo, block, transcript, "")
+        if needs_a_wait(repo, block, input) is .Some(cid) {
+            go_on = true
+            cmd.acp.mirror.soon(repo, cid)
+        }
+    }
+    let answer: Vec<bp.json.Field> = []
+    if go_on {
+        let reason = "${bp.marks.NO_WAIT} Run `${wait_command()}` in the background (with a short WaitMsBeforeAsync, not as "
+            .concat("a daemon), then end your turn: it ends, and wakes you, when news comes.")
+        answer = [bp.json.of("decision", bp.json.text("continue")), bp.json.of("reason", .Str(reason))]
+    }
+    let _ = bp.wrote(bp.json.compact_obj(answer))
+    0
+}
+
+/// The internal command its Stop hook runs.
+priv const STOP: str = "_agy_stop"
+
+/// `cmd_wait`, the signals held.
+priv fn wait_all(
+    stops: cmd.news.stops.Stops,
+    repos: [bp.repo.Repo],
+    block: str,
+    session: str,
+    every: f64,
+    timeout: f64,
+) needs { bp.Sys } fails { bp.Fail } {
+    let waiters: Vec<cmd.news.waiter.Waiter> = []
+    for repo in repos {
+        if cmd.news.wake.by_wait(repo) {
+            let _ = try cmd.news.waiter.keep_chat(repo, block, session, "", bp.timeutil.now())
+        }
+        if cmd.news.waiter.Waiter.take_waited(repo, block, session, timeout)? is .Some(w) { waiters.push(w) }
+    }
+    let stopped = false
+    loop {
+        for i in 0..waiters.len() {
+            if !waiters[i].still_waits()? { waiters[i].leave()? }
+        }
+        let ended: Option<u8> = .Some(0)
+        if !waiters.is_empty() {
+            ended = cmd.news.waiter.look(
+                mut waiters,
+                bp.timeutil.now(),
+                { lines =>
+                    stopped = stopped || stops.came() is .Some(_)
+                    !stopped && bp.wrote(lines)
+                },
+            )?
+        }
+        if ended is .Some(code) {
+            if code == 0 { let _ = bp.wrote(bp.marks.from_bullpen(why_ended(block)?)) }
+            return
+        }
+        stopped = stopped || stops.came() is .Some(_)
+        if stopped || bp.reader_gone(1) {
+            cmd.news.waiter.leave_all(waiters)
+            return
+        }
+        stopped = stops.nap(every) is .Some(_)
+    }
+}
+
+/// Why a `news --wait` ended with no news, and whether to start it again.
+priv fn why_ended(block: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let again = "don't start `bullpen news --wait` again"
+    let repos = bp.repo.repos_of(block)?
+    if repos.is_empty() {
+        return "this pane isn't one of a repository's coordinators, so it doesn't read their news: $again"
+    }
+    let i: u64 = 0
+    while i < repos.len() && !cmd.news.wake.by_wait(repos[i]) { i += 1 }
+    if i == repos.len() {
+        return match repos[0].cfg_str("news") {
+            "wake" => "news wakes you by itself now: $again",
+            "monitor" => "news comes by monitor now: $again",
+            _ => "news is typed into your pane now: $again",
+        }
+    }
+    let c = cmd.coordinators.coordinator_at(repos[i], block, false)
+    let cid = if c is .Some(me) { bp.json.s(me, "id").to_owned() } else { "" }
+    if cmd.news.wake.paused(repos[i], cid) {
+        return "your news is paused: $again until `bullpen news --resume`"
+    }
+    if cmd.news.wake.has_waiter(repos[i], cid) {
+        return "another `bullpen news --wait` waits for your news now: leave that one running"
+    }
+    "the wait is over with no news: start `bullpen news --wait` again"
+}
+
+/// The coordinator in pane block, when it should start a wait for its news: its turn (as its Stop
+/// hook's input tells of it) ended by itself, and none runs.
+priv fn needs_a_wait(repo: bp.repo.Repo, block: str, input: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let c = cmd.coordinators.coordinator_at(repo, block, false) ?? { return .None }
+    let cid = bp.json.s(c, "id").to_owned()
+    let needs_one = cmd.news.wake.by_wait(repo)
+        && bp.json.s(input, "terminationReason") == "NO_TOOL_CALL"
+        && !bp.json.yes(input, "continuationActive")
+        && !cmd.news.wake.paused(repo, cid)
+        && !cmd.news.wake.has_waiter(repo, cid)
+    if needs_one { .Some(cid) } else { .None }
+}

@@ -39,17 +39,19 @@ def sh(*cmd, cwd=None):
     return subprocess.run(cmd, cwd=cwd, check=True, text=True, capture_output=True).stdout
 
 
+SHARED = ("blood/workspace.blood", "blood/package.lock", "blood/build")
+
+
 def cli_source_hash():
     """The hash of the command line's source that its build stamp (target/bullpen.json)
-    records: cli/src/build.rs's source_hash, for bullpen-cli."""
-    return source_hash(("Cargo.toml", "Cargo.lock", "core/Cargo.toml", "core/src", "draw/Cargo.toml", "draw/src",
-                        "cli/Cargo.toml", "cli/src"))
+    records: blood/cli/src/build.blood's source_hash, for bullpen."""
+    return source_hash((*SHARED, "blood/core", "blood/draw", "blood/cli"))
 
 
 def web_source_hash():
     """The hash of bullpen web's source that its build stamp (target/bullpen-web.json)
-    records: cli/src/build.rs's source_hash, for bullpen-web."""
-    return source_hash(("Cargo.toml", "Cargo.lock", "core/Cargo.toml", "core/src", "web/Cargo.toml", "web/src"))
+    records: blood/cli/src/build.blood's source_hash, for bullpen-web."""
+    return source_hash((*SHARED, "blood/core", "web/src/page", "blood/web"))
 
 
 def source_hash(rels):
@@ -106,7 +108,7 @@ def fakes_built():
 
 
 def check_build():
-    """The tests run bin/bullpen, which runs the Rust build, and the fake rex and gh: they
+    """The tests run bin/bullpen, which runs the build, and the fake rex and gh: they
     must be built from the source as it is (tests/run.py builds them first)."""
     if os.environ.get("BULLPEN_TESTS_BUILT"):
         return

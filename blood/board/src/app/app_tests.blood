@@ -1,0 +1,201 @@
+namespace board.app
+
+priv fn of(ids: [(str, str)]) -> board.app.App needs { bp.Sys } {
+    board.app.testing.board_of([board.model.testing.task(t.0, t.1) for t in ids])
+}
+
+priv fn press(mut a: App, c: u32) needs { bp.Sys } { board.app.testing.press(mut a, c) }
+
+priv fn sel(a: App) -> str { board.app.testing.sel(a) }
+
+test "selection and n skip the other coordinators tasks" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of([
+            board.app.testing.owned("BP-1", "needs", "c1"), board.app.testing.owned("BP-2", "needs", "c2"),
+            board.app.testing.owned("BP-3", "needs", "c1"),
+        ])
+        a.cfg.coordinators = ["c1", "c2"]
+        a.me = .Some("c1")
+        a.sel = .Some("BP-2")
+        a.settle()
+        assert sel(a) == "BP-1" // BP-2 isn't shown: off it
+        press(mut a, 'j')
+        assert sel(a) == "BP-3"
+        press(mut a, 'n')
+        assert sel(a) == "BP-1"
+        press(mut a, 'n')
+        assert sel(a) == "BP-3"
+        // o shows them: BP-2 comes between (the setting can't be saved here; it still toggles)
+        press(mut a, 'o')
+        assert a.cfg.shows_others(a.me)
+        assert [a.tasks[i].id.clone() for i in a.order()] == ["BP-1", "BP-2", "BP-3"]
+        press(mut a, 'k')
+        assert sel(a) == "BP-2"
+        press(mut a, 'o')
+        assert !a.cfg.shows_others(a.me)
+        a.settle()
+        assert sel(a) == "BP-1"
+    }
+}
+
+test "o with one coordinator says so" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of([board.app.testing.owned("BP-1", "needs", "c1")])
+        a.cfg.coordinators = ["c1"]
+        a.me = .Some("c1")
+        press(mut a, 'o')
+        assert a.cfg.board_others.is_empty()
+        assert a.msg.text == "One coordinator: every task is shown."
+    }
+}
+
+test "n goes to what needs you then to what is ready" {
+    provide { bp.Testing } {
+        let a = of(
+            [("BP-1", "working"), ("BP-2", "triage"), ("BP-3", "ready"), ("BP-4", "finished"), ("BP-5", "needs")]
+        )
+        a.settle()
+        assert sel(a) == "BP-5" // the board's first: needs you
+        press(mut a, 'n')
+        assert sel(a) == "BP-5" && a.msg.text == ""
+        // nothing needs you: ready, then finished, round again, saying why
+        a.tasks.truncate(4)
+        a.settle()
+        press(mut a, 'n')
+        assert sel(a) == "BP-3" && a.msg.text == "Nothing needs you: BP-3 is ready."
+        press(mut a, 'n')
+        assert sel(a) == "BP-4" && a.msg.text == "Nothing needs you: BP-4 is finished."
+        press(mut a, 'n')
+        assert sel(a) == "BP-3"
+        // a stopped task needs you too
+        a.tasks.push(board.model.testing.task("BP-6", "stopped"))
+        press(mut a, 'n')
+        assert sel(a) == "BP-6" && a.msg.text == ""
+        // nothing to do at all
+        let a = of([("BP-1", "working"), ("BP-2", "triage")])
+        a.settle()
+        press(mut a, 'n')
+        assert a.msg.text == "Nothing needs you."
+    }
+}
+
+test "go board selects a task through the select file" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let a = board.app.testing.board_of([
+            board.app.testing.owned("BP-1", "needs", "c1"), board.app.testing.owned("BP-2", "todo", "c1"),
+        ])
+        a.dir = "${env.dir}"
+        a.me = .Some("c1")
+        a.settle()
+        a.pending = .Some((.Accept, "BP-1"))
+        std.sys.Fs.make_dir_all("${env.dir}/select")?
+        let file = "${env.dir}/select/c1"
+        std.sys.write_text(file, "BP-2\n")?
+        a.take_select()
+        assert sel(a) == "BP-2"
+        assert a.pending is .None // the question was about BP-1
+        assert bp.files.stat(file) is .None // read once
+        std.sys.write_text(file, "BP-9\n")? // a task it doesn't have: stays put
+        a.take_select()
+        assert sel(a) == "BP-2"
+        std.sys.write_text(file, "BP-1\n")? // left over from long ago: dropped
+        let _ = bp.proc.run(["touch", "-d", "60 seconds ago", file.clone()], true)?
+        a.take_select()
+        assert sel(a) == "BP-2"
+        assert bp.files.stat(file) is .None
+        a.cfg.coordinators = ["c1", "c2"]
+        a.tasks.push(board.app.testing.owned("BP-3", "todo", "c2"))
+        std.sys.write_text(file, "BP-3\n")? // shown only with o: say so, and stay put
+        a.take_select()
+        assert sel(a) == "BP-2"
+        assert a.msg.text == "BP-3 is c2's: o shows it."
+        a.cfg.board_others = ["c1"]
+        std.sys.write_text(file, "BP-3\n")?
+        a.take_select()
+        assert sel(a) == "BP-3"
+        std.sys.write_text("${env.dir}/select/c2", "BP-1")? // another coordinator's board's
+        a.take_select()
+        assert sel(a) == "BP-3"
+    }
+}
+
+// The background commands and a prompt's reading (jobs.blood).
+
+test "a prompt that cant be read closes the answer" {
+    provide { bp.Testing } {
+        let a = board.app.testing.board_of([board.app.testing.needs_you("BP-1", false, "prompt")])
+        a.settle()
+        press(mut a, 'i')
+        a.prompted("BP-2", .None, "other") // another task's: ignored
+        assert a.mode is .Answer { .. }
+        a.prompted("BP-1", .None, "BP-1 isn't waiting at a prompt")
+        assert a.mode is .Normal
+        assert a.msg.text == "BP-1 isn't waiting at a prompt"
+        // a screen with no prompt now stays open, with nothing to press
+        press(mut a, 'i')
+        let p = board.app.testing.prompt([])
+        p.question = .None
+        a.prompted("BP-1", .Some(p), "")
+        press(mut a, '1')
+        assert a.mode is .Answer { .. }
+    }
+}
+
+test "after an accept the next task that needs you is selected" {
+    provide { bp.Testing } {
+        let a = of([("BP-1", "ready"), ("BP-2", "needs"), ("BP-3", "ready"), ("BP-4", "finished")])
+        a.sel = .Some("BP-3")
+        a.settle()
+        a.done("BP-3", .Accept, true, "")
+        assert a.msg.text == "Accepted BP-3."
+        assert sel(a) == "BP-2"
+        // with nothing needing you, the next one ready to accept, then a finished one,
+        // even past "Coordinator on it" and a task in review
+        let a = of([("BP-1", "ready"), ("BP-2", "triage"), ("BP-3", "ready"), ("BP-4", "finished"), ("BP-5", "review")])
+        a.sel = .Some("BP-1")
+        a.settle()
+        a.done("BP-1", .Accept, true, "")
+        assert sel(a) == "BP-3"
+        a.done("BP-3", .Accept, true, "")
+        assert sel(a) == "BP-4" // BP-1's still listed until the board reads again
+        // a closed one too; with nothing else to accept or close the selection stays
+        let a = of([("BP-4", "finished")])
+        a.sel = .Some("BP-4")
+        a.done("BP-4", .Close, true, "")
+        assert a.msg.text == "Closed BP-4." && sel(a) == "BP-4"
+        // a failed accept, or a selection already moved elsewhere, stays put
+        let a = of([("BP-1", "ready"), ("BP-2", "needs"), ("BP-3", "ready")])
+        a.sel = .Some("BP-1")
+        a.done("BP-1", .Accept, false, "merge refused")
+        assert sel(a) == "BP-1"
+        a.done("BP-3", .Accept, true, "")
+        assert sel(a) == "BP-1"
+    }
+}
+
+test "an accept that changed the keys says so in place of accepted" {
+    provide { bp.Testing } {
+        let a = of([("BP-1", "ready")])
+        a.done("BP-1", .Accept, true, "Keys changed: run `rex config reload`")
+        assert a.msg.text == "Keys changed: run `rex config reload`"
+        // any other last line is still "Accepted"
+        let a = of([("BP-1", "ready")])
+        a.done("BP-1", .Accept, true, "BP-1 done (merged into main: 0123456789ab)")
+        assert a.msg.text == "Accepted BP-1."
+    }
+}
+
+test "a failed peek says why without bullpens prefix" {
+    provide { bp.Testing } {
+        let a = of([("BP-3", "stopped")])
+        a.mode = .Overlay { title: "BP-3", lines: ["…"], peek: .Some("BP-3") }
+        a.peeked("BP-3", said(last_line("bullpen: BP-3's agent isn't running\n")), false)
+        assert a.peek_failed
+        assert a.mode is .Overlay { lines, .. } && lines == ["BP-3's agent isn't running."]
+        // once it reads the screen again, it's live
+        a.peeked("BP-3", "$$ cargo test", true)
+        assert !a.peek_failed
+    }
+}

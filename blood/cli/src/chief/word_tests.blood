@@ -1,0 +1,58 @@
+namespace cmd.chief.word
+
+test "a_chiefs_tasks_routine_news_rides_and_what_needs_the_person_still_wakes" {
+    let rides: [(cmd.news.kind.Kind, str); 7] = [
+        (cmd.news.kind.Kind.Started, "BP-4 started by c1, on the chief's word"),
+        (cmd.news.kind.Kind.Ready, "BP-4 is ready: Split the parser"),
+        (cmd.news.kind.Kind.Accepted, "BP-4 accepted (merged)"),
+        (cmd.news.kind.Kind.Closed, "BP-4 closed (finished, nothing to merge)"),
+        (cmd.news.kind.Kind.Dropped, "BP-4 dropped"),
+        (cmd.news.kind.Kind.Queue, "BP-4 can start, but the usage limit is reached"),
+        (cmd.news.kind.Kind.Working, "BP-4 is working again (was ready): ..."),
+    ]
+    for row in rides {
+        assert column(row.0, true, row.1) == cmd.news.kind.Chief.Rides
+    }
+    let wakes: [(cmd.news.kind.Kind, str); 5] = [
+        (cmd.news.kind.Kind.NeedsYou, "BP-4 is at a prompt (question): Which one?"),
+        (cmd.news.kind.Kind.Ask, "BP-4 needs the person: which?"),
+        (cmd.news.kind.Kind.Stopped, "BP-4 stopped before saying ready"),
+        (cmd.news.kind.Kind.Limit, "BP-4 stopped at the usage limit"),
+        (cmd.news.kind.Kind.AcceptFailed, "BP-4: ... The accept still counts: tell the person"),
+    ]
+    for row in wakes {
+        assert column(row.0, true, row.1) == cmd.news.kind.Chief.Wakes
+    }
+    assert column(cmd.news.kind.Kind.Quiet, true, "For the coordinator: BP-4 ended its turn") ==
+        cmd.news.kind.Chief.Never
+}
+
+test "a_task_the_chief_didnt_start_never_wakes_it" {
+    let kinds: [cmd.news.kind.Kind; 9] = [
+        cmd.news.kind.Kind.Ready,
+        cmd.news.kind.Kind.Finished,
+        cmd.news.kind.Kind.AutoAccepted,
+        cmd.news.kind.Kind.Started,
+        cmd.news.kind.Kind.Accepted,
+        cmd.news.kind.Kind.Later,
+        cmd.news.kind.Kind.NeedsYou,
+        cmd.news.kind.Kind.Ask,
+        cmd.news.kind.Kind.Stopped,
+    ]
+    for kind in kinds {
+        assert column(kind, false, "BP-4 ...") != cmd.news.kind.Chief.Wakes
+    }
+    assert column(cmd.news.kind.Kind.Ready, false, "BP-4 is ready: x") == cmd.news.kind.Chief.Rides
+}
+
+test "a_chiefs_task_is_marked_by_the_chief" {
+    let t: Vec<bp.json.Field> = []
+    assert !is_chiefs(t)
+    let job: bp.json.Value = .Dict([
+        bp.json.of("of", bp.json.text("c1")),
+        bp.json.of("at", bp.json.text("2026-12-04T14:02:00-06:00")),
+    ])
+    mark(mut t, move job)
+    assert is_chiefs(t)
+    assert bp.json.s(bp.json.obj(t, cmd.chief.jobs.KEY), "of") == "c1"
+}

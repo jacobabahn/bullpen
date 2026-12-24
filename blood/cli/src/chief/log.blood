@@ -1,0 +1,126 @@
+/// The chief's log, <state>/chief/log.jsonl: a line for each act and ask of the chief's,
+/// and each `say` it delegates with, never pruned. Each has its time, the act (`accept`,
+/// `say`, ...), its repository, task or coordinator, the command, the chief's reason
+/// (`why`), what came of it (`outcome`: done, failed, asked or refused, with `said`: the
+/// error or the ask's words), `ask` (its ask's ID) and `yes` (the person said yes to it,
+/// `chief yes`). `bullpen chief log` prints it.
+namespace cmd.chief.log
+
+priv const LOG: [cmd.args.Arg; 2] = [
+    cmd.args.flag("--json", "a JSON object a line, as the log keeps them"),
+    cmd.args.value("--since", "WHEN", "only from then on: a time, a date, or 30m, 2h or 7d back"),
+]
+
+pub fn path() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "log.jsonl") }
+
+pub fn add(move entry: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    let line: Vec<bp.json.Field> = [
+        bp.json.Field { key: "time", value: .Str(bp.timeutil.iso_now_micro()) },
+    ]
+    for f in move entry {
+        let key = f.key.clone()
+        bp.json.set(mut line, key, move f.value)
+    }
+    try { std.sys.Fs.make_dir_all(cmd.chief.folder())? } catch { e => fail bp.io(e) }
+    bp.files.append(path(), "${bp.json.dumps_line_obj(line)}\n")?
+}
+
+pub fn entries() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let text = try { std.sys.Fs.read_text(path())? } catch { _ => "" }
+    let out: Vec<Vec<bp.json.Field>> = []
+    for l in bp.rs.lines(text) {
+        match (try bp.json.parse(l)) {
+            .Ok(.Dict(o)) => out.push(o)
+            _ => {}
+        }
+    }
+    out
+}
+
+pub fn since(
+    move entries: Vec<Vec<bp.json.Field>>,
+    from: bp.timeutil.Stamp,
+) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for e in move entries {
+        if bp.timeutil.parse(bp.json.s(e, "time")) is .Some(t) && t.ns >= from.ns {
+            out.push(e)
+        }
+    }
+    out
+}
+
+pub fn cmd_log(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief log", argv, LOG)?
+    let all = entries()
+    if a.opt("--since") is .Some(w) {
+        let from = when(w, bp.timeutil.now()) ?? {
+            fail bp.said("--since $w: give a time, a date, or 30m, 2h or 7d back")
+        }
+        all = since(move all, from)
+    }
+    if all.is_empty() && !a.flag("--json") {
+        bp.println("the chief hasn't done anything yet")
+    }
+    for e in all {
+        if a.flag("--json") {
+            bp.println(bp.json.dumps_line(.Dict(e.clone())))
+        } else {
+            bp.println(line(e))
+        }
+    }
+    0
+}
+
+priv fn back(at: bp.timeutil.Stamp, n: i64, secs: i64) -> bp.timeutil.Stamp {
+    bp.timeutil.Stamp { ns: at.ns - n * secs * 1_000_000_000, offset: at.offset }
+}
+
+pub fn when(w: str, at: bp.timeutil.Stamp) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let t = bp.rs.trim(w)
+    if t.ends_with("m") {
+        let parsed: Option<i64> = try std.num.parse_i64(t[..t.len() - 1])
+        if parsed is .Some(n) { return .Some(back(at, n, 60)) }
+    }
+    if t.ends_with("h") {
+        let parsed: Option<i64> = try std.num.parse_i64(t[..t.len() - 1])
+        if parsed is .Some(n) { return .Some(back(at, n, 3600)) }
+    }
+    if t.ends_with("d") {
+        let parsed: Option<i64> = try std.num.parse_i64(t[..t.len() - 1])
+        if parsed is .Some(n) { return .Some(back(at, n, 86400)) }
+    }
+    if bp.timeutil.parse(t) is .Some(st) { return .Some(st) }
+    bp.timeutil.parse("${t}T00:00")
+}
+
+pub fn line(e: [bp.json.Field]) -> str needs { bp.Sys } {
+    let stamp = bp.json.s(e, "time")
+    let time: str = ""
+    let at: u64 = 0
+    let chars: u64 = 0
+    while at < stamp.len() {
+        let d = std.text.decode_char(stamp, at)
+        if chars >= 11 && chars < 16 { time.push_char(d.c) }
+        chars += 1
+        at += d.len
+    }
+    let on_words: Vec<str> = []
+    for key in ["repo", "task", "coordinator"] {
+        let w = bp.json.s(e, key)
+        if !w.is_empty() { on_words.push(w.to_owned()) }
+    }
+    let on = std.text.join(on_words, " ")
+    let out: str = "$time  $on  ${bp.json.s(e, "act")}: ${bp.json.s(e, "outcome")}"
+    if bp.json.at(e, "yes") is .Some(.Bool(true)) {
+        out.push(", the person said yes")
+    }
+    for (key, before) in [("ask", " "), ("said", ": "), ("why", " · why: ")] {
+        let v = bp.json.s(e, key)
+        if !v.is_empty() {
+            out.push(before)
+            out.push(v)
+        }
+    }
+    out
+}

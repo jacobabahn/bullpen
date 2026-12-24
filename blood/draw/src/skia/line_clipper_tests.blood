@@ -1,0 +1,52 @@
+/// Tests of line_clipper.blood.
+namespace draw.skia.line_clipper
+
+test "intersect keeps a segment inside and cuts one crossing" {
+    let clip = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let dst = [draw.skia.ZERO; 2]
+    let inside = [draw.skia.Point { x: 2.0, y: 2.0 }, draw.skia.Point { x: 8.0, y: 8.0 }]
+    assert intersect(inside, clip, mut dst)
+    assert dst[0] == inside[0] && dst[1] == inside[1]
+    let crossing = [draw.skia.Point { x: -5.0, y: 5.0 }, draw.skia.Point { x: 15.0, y: 5.0 }]
+    assert intersect(crossing, clip, mut dst)
+    assert dst[0].x == 0.0 && dst[0].y == 5.0
+    assert dst[1].x == 10.0 && dst[1].y == 5.0
+    let outside = [draw.skia.Point { x: -5.0, y: 2.0 }, draw.skia.Point { x: -1.0, y: 8.0 }]
+    assert !intersect(outside, clip, mut dst)
+}
+
+test "clip keeps wholly left and right lines as vertical border edges" {
+    let area = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let left = [draw.skia.Point { x: -5.0, y: 2.0 }, draw.skia.Point { x: -5.0, y: 8.0 }]
+    let right = [draw.skia.Point { x: 15.0, y: 2.0 }, draw.skia.Point { x: 15.0, y: 8.0 }]
+    let pts = [draw.skia.ZERO; 4]
+    let n = clip(left, area, false, mut pts)
+    assert n == 2
+    assert pts[0] == draw.skia.Point { x: 0.0, y: 2.0 }
+    assert pts[1] == draw.skia.Point { x: 0.0, y: 8.0 }
+    let n = clip(right, area, false, mut pts)
+    assert n == 2
+    assert pts[0] == draw.skia.Point { x: 10.0, y: 2.0 }
+    assert pts[1] == draw.skia.Point { x: 10.0, y: 8.0 }
+    let n = clip(right, area, true, mut pts)
+    assert n == 0
+    let n = clip(left, area, true, mut pts)
+    assert n == 2
+}
+
+test "clip cuts a crossing line into its inside parts" {
+    let area = draw.skia.Rect { left: 0.0, top: 0.0, right: 10.0, bottom: 10.0 }
+    let line = [draw.skia.Point { x: -5.0, y: 5.0 }, draw.skia.Point { x: 15.0, y: 5.0 }]
+    let pts = [draw.skia.ZERO; 4]
+    let n = clip(line, area, false, mut pts)
+    assert n == 4
+    assert pts[0] == draw.skia.Point { x: 0.0, y: 5.0 }
+    assert pts[1] == draw.skia.Point { x: 0.0, y: 5.0 }
+    assert pts[2] == draw.skia.Point { x: 10.0, y: 5.0 }
+    assert pts[3] == draw.skia.Point { x: 10.0, y: 5.0 }
+    let above = [draw.skia.Point { x: 2.0, y: -5.0 }, draw.skia.Point { x: 8.0, y: 15.0 }]
+    let n = clip(above, area, false, mut pts)
+    assert n == 2
+    assert pts[0].y == 0.0 && pts[1].y == 10.0
+    assert pts[0].x >= 0.0 && pts[0].x <= 10.0
+}

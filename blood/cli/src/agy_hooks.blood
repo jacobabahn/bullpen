@@ -1,0 +1,329 @@
+/// The hooks bullpen has Antigravity run when a turn ends, in a checkout's
+/// `.agents/hooks.json`: each under a name of its own (`NEWS` in a repo's root, `WORKER` in
+/// a task's worktree), so nothing else in the file is touched. Each has a SessionStart too,
+/// which tells Rex how to resume it after a restart (agy_resume.blood), and a PreInvocation,
+/// which tells the T3 mirror a turn began (acp/agy_turn.blood). A file git tracks, or one
+/// behind a link, is never written. The file is the checkout's own, so `.git/info/exclude`
+/// has it while one of bullpen's is there: a repo may want to commit its own later, so the
+/// line goes with the last of them. OpenCode's plugin file is kept the same way
+/// (opencode_plugin.blood): `Hooks` is either file, by its own reading and writing.
+namespace cmd.agy_hooks
+
+/// Whose hooks file it is: Antigravity's, or OpenCode's plugin (opencode_plugin.blood).
+@derive(Copy, Eq)
+pub enum Hooks {
+    Agy
+    OpenCode
+}
+
+/// The file, from a checkout's top.
+pub const FILE: str = ".agents/hooks.json"
+/// The coordinator's: it keeps a wait for news running (news/agy.blood).
+pub const NEWS: str = "bullpen-news-wake"
+/// A worker's: what it waits on when its turn ends (stop_hook/).
+pub const WORKER: str = "bullpen-worker-stop"
+
+/// Seconds Antigravity gives one; it takes a few milliseconds.
+priv const TIMEOUT: u64 = 10
+/// The line over bullpen's own in `.git/info/exclude`.
+priv const MARK: str = "# bullpen's hooks for Antigravity; goes when they do"
+
+priv fn dir(h: Hooks) -> str {
+    match h {
+        .Agy => ".agents",
+        .OpenCode => ".opencode",
+    }
+}
+
+priv fn mark(h: Hooks) -> str {
+    match h {
+        .Agy => MARK,
+        .OpenCode => cmd.opencode_plugin.MARK,
+    }
+}
+
+priv fn read(
+    h: Hooks,
+    path: str,
+    name: str,
+) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    match h {
+        .Agy => cmd.news.hook.read_named(path, name)?,
+        .OpenCode => cmd.opencode_plugin.read(path, name)?,
+    }
+}
+
+priv fn write(h: Hooks, path: str, hooks: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    match h {
+        .Agy => cmd.news.hook.write(path, hooks)?,
+        .OpenCode => cmd.opencode_plugin.write(path, hooks)?,
+    }
+}
+
+priv fn entry(h: Hooks, command: str) -> bp.json.Value needs { bp.Sys } {
+    match h {
+        .Agy => {
+            let argv: Vec<str> = [bp.paths.self_bin(), cmd.acp.agy_turn.COMMAND.clone()]
+            let turn_argv = cmd.rex.with_state(argv)
+            let joined = bp.text.shell_join(turn_argv)
+            let turn = "$joined 2>/dev/null || echo '{}'"
+            .Dict([
+                bp.json.Field {
+                    key: "Stop",
+                    value: .List([.Dict([
+                        bp.json.of("type", .Str("command")),
+                        bp.json.of("command", .Str(command.clone())),
+                        bp.json.of("timeout", .Int(TIMEOUT.to_i64())),
+                    ])]),
+                },
+                bp.json.Field {
+                    key: "SessionStart",
+                    value: .List([.Dict([
+                        bp.json.of("type", .Str("command")),
+                        bp.json.of("command", .Str(started())),
+                        bp.json.of("timeout", .Int(TIMEOUT.to_i64())),
+                    ])]),
+                },
+                bp.json.Field {
+                    key: "PreInvocation",
+                    value: .List([.Dict([
+                        bp.json.of("type", .Str("command")),
+                        bp.json.of("command", .Str(turn)),
+                        bp.json.of("timeout", .Int(TIMEOUT.to_i64())),
+                    ])]),
+                },
+            ])
+        },
+        .OpenCode => cmd.opencode_plugin.entry(command),
+    }
+}
+
+/// The file, from a checkout's top.
+pub fn Hooks.file(h: Hooks) -> str {
+    match h {
+        .Agy => FILE,
+        .OpenCode => cmd.opencode_plugin.FILE,
+    }
+}
+
+/// A task's `stop_hook` when its worker's hook is in this file.
+pub fn Hooks.stop_hook(h: Hooks) -> str {
+    match h {
+        .Agy => "agy",
+        .OpenCode => "opencode",
+    }
+}
+
+pub fn Hooks.path(h: Hooks, top: str) -> str { std.path.join(top, h.file()) }
+
+priv fn is_symlink(path: str) -> bool needs { bp.Sys } {
+    let st = try { std.sys.Fs.stat(path)? } catch { _ => return false }
+    st.kind is .Symlink
+}
+
+/// Why bullpen doesn't change the file in this checkout, if it doesn't.
+pub fn Hooks.refusal(h: Hooks, top: str) -> Option<str> needs { bp.Sys } {
+    let name = h.file()
+    let dir_path = std.path.join(top, dir(h))
+    let file_path = std.path.join(top, name)
+    if is_symlink(dir_path) || is_symlink(file_path) {
+        return .Some("$name is behind a link, so bullpen doesn't change it")
+    }
+    let res: Result<bp.proc.Done, bp.Fail> = try bp.proc.git(top, ["ls-files", "--error-unmatch", name.clone()], false)
+    let tracked = match res {
+        .Ok(p) => p.ok(),
+        .Err(_) => false,
+    }
+    if tracked {
+        .Some("git tracks $name, so bullpen doesn't change it")
+    } else {
+        .None
+    }
+}
+
+/// Put the hook called name in, or bring it up to date. True if the file changed.
+pub fn Hooks.put(
+    h: Hooks,
+    repo: bp.repo.Repo,
+    top: str,
+    name: str,
+    command: str,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let why = h.refusal(top)
+    if why is .Some(w) { fail bp.said(w) }
+    let path = h.path(top)
+    let got = read(h, path, h.file())?
+    let hooks: Vec<bp.json.Field> = got ?? []
+    h.ignore(repo)?
+    let want = entry(h, command)
+    let same = match value_at(hooks, name) {
+        .Some(v) => v == want,
+        .None => false,
+    }
+    if same { return false }
+    bp.json.set(mut hooks, name, want)
+    write(h, path, hooks)?
+    true
+}
+
+/// Take the hook called name out; the file and its folder go when that leaves them empty.
+/// True if it was there. Refused, changing nothing, where the file isn't bullpen's to
+/// change or `.git/info/exclude` can't be read (its line couldn't go with the last hook).
+pub fn Hooks.take(h: Hooks, repo: bp.repo.Repo, top: str, name: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let path = h.path(top)
+    let got = read(h, path, h.file())?
+    let hooks: Vec<bp.json.Field> = match got {
+        .Some(v) => v,
+        .None => return false,
+    }
+    let removed = bp.json.remove(mut hooks, name)
+    if removed is .None { return false }
+    let why = h.refusal(top)
+    if why is .Some(w) { fail bp.said("$w: take $name out of it yourself") }
+    let _ = lines_of(exclude(repo)?)? // read first: with no hook left, nothing would take its line out
+    if hooks.is_empty() {
+        try { std.sys.Fs.remove(path)? } catch { e => fail bp.io(e) }
+        let parent = std.path.parent(path) ?? ""
+        if !parent.is_empty() {
+            let _ = try std.sys.Fs.remove(parent) // only when it's empty
+        }
+        let _ = try std.sys.Fs.remove(std.path.join(top, dir(h)))
+    } else {
+        write(h, path, hooks)?
+    }
+    h.unignore(repo)?
+    true
+}
+
+/// The hook called name, if the file has it.
+pub fn Hooks.found(h: Hooks, top: str, name: str) -> Option<bp.json.Value> needs { bp.Sys } fails { bp.Fail } {
+    let got = read(h, h.path(top), h.file())?
+    match got {
+        .Some(o) => value_at(o, name),
+        .None => .None,
+    }
+}
+
+/// Is the hook called name there, for this command?
+pub fn Hooks.current(h: Hooks, top: str, name: str, command: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    h.found(top, name)? == .Some(entry(h, command))
+}
+
+pub fn Hooks.ignored(h: Hooks, top: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let done = bp.proc.git(top, ["check-ignore", "-q", h.file()], false)?
+    done.ok()
+}
+
+priv fn Hooks.ignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let path = exclude(repo)?
+    let lines = lines_of(path)?
+    let line = "/${h.file()}"
+    let line_bytes = std.bytes.of_str(line)
+    let file_bytes = std.bytes.of_str(h.file())
+    let has = false
+    for i in 0..lines.len() {
+        let t = std.bytes.trim_ascii(lines[i])
+        if t.eq(line_bytes) || t.eq(file_bytes) { has = true }
+    }
+    if has { return }
+    let parent = std.path.parent(path) ?? ""
+    if !parent.is_empty() {
+        bp.files.make_dirs(parent)?
+    }
+    if lines.len() > 0 {
+        let last = lines.len() - 1
+        let n = lines[last].len()
+        if n == 0 || lines[last][n - 1] != '\n' { lines[last].push('\n') }
+    }
+    lines.push(std.bytes.of_str("${mark(h)}\n$line\n"))
+    let out = std.bytes.Bytes.new()
+    for i in 0..lines.len() { out.push_bytes(lines[i]) }
+    bp.files.write_bytes(path, out)?
+}
+
+priv fn value_at(o: [bp.json.Field], key: str) -> Option<bp.json.Value> {
+    for i in 0..o.len() {
+        if o[i].key == key { return .Some(o[i].value.clone()) }
+    }
+    .None
+}
+
+/// Take bullpen's line out of `.git/info/exclude`, once no checkout has a hook of its.
+pub fn Hooks.unignore(h: Hooks, repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let found_res: Result<Option<bp.json.Value>, bp.Fail> = try h.found(repo.root, NEWS)
+    let has_news = match found_res {
+        .Ok(v) => v is .Some(_),
+        .Err(_) => false,
+    }
+    if has_news { return }
+    let tasks = repo.tasks()?
+    let used = false
+    for i in 0..tasks.len() {
+        if task_uses_hook(tasks[i], h.stop_hook()) { used = true }
+    }
+    if used { return }
+    let path = exclude(repo)?
+    let lines = lines_of(path)?
+    let line = "/${h.file()}"
+    let mark_bytes = std.bytes.of_str(mark(h))
+    let line_bytes = std.bytes.of_str(line)
+    let at: Option<u64> = .None
+    if lines.len() >= 2 {
+        for i in 0..lines.len() - 1 {
+            let a = std.bytes.trim_ascii(lines[i])
+            let b = std.bytes.trim_ascii(lines[i + 1])
+            if a.eq(mark_bytes) && b.eq(line_bytes) {
+                at = .Some(i)
+                break
+            }
+        }
+    }
+    if at is .Some(i) {
+        let _ = try lines.remove(i)
+        let _ = try lines.remove(i)
+        let out = std.bytes.Bytes.new()
+        for j in 0..lines.len() { out.push_bytes(lines[j]) }
+        bp.files.write_bytes(path, out)?
+    }
+}
+
+priv fn task_uses_hook(t: [bp.json.Field], stop: str) -> bool {
+    bp.json.s(t, "stop_hook") == stop
+        && !bp.task.is_closed(bp.json.s(t, "status"))
+        && !bp.json.s(t, "worktree").is_empty()
+}
+
+priv fn exclude(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    let said = bp.proc.git(repo.root, ["rev-parse", "--git-path", "info/exclude"], true)?
+    std.path.join(repo.root, bp.rs.trim(said.stdout).to_owned())
+}
+
+/// The file's lines as they are (it may not be text), none when there's no file.
+priv fn lines_of(path: str) -> Vec<Vec<u8>> needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { std.sys.Fs.read(path)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return [],
+        e => fail bp.said("$path can't be read (${bp.io_text(e)})"),
+    }
+    let out: Vec<Vec<u8>> = []
+    let start: u64 = 0
+    for i in 0..raw.len() {
+        if raw[i] == '\n' {
+            out.push(raw.slice(start, i + 1))
+            start = i + 1
+        }
+    }
+    if start < raw.len() { out.push(raw.slice(start, raw.len())) }
+    out
+}
+
+pub fn started() -> str needs { bp.Sys } {
+    let me: Vec<str> = [bp.paths.self_bin(), "_agy_started"]
+    let argv = cmd.rex.with_state(me)
+    let run = bp.text.shell_join(argv)
+    "$run 2>/dev/null || echo '{}'"
+}
+
+pub fn refusal(top: str) -> Option<str> needs { bp.Sys } {
+    let h: Hooks = .Agy
+    h.refusal(top)
+}

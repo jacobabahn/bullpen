@@ -1,0 +1,177 @@
+/// The marks render.rs's `Draw` draws: each status's own shape in its colour (a disc, a
+/// rounded square, rings, a check, a diamond, a dotted ring), the marks that turn at a
+/// turn of their way round and one settling in at its size (sprite.rs draws their
+/// frames), the backlog's small circling arrow, and the list's scroll marks, small
+/// chevrons in its last column. A child of render.rs, so it draws with `Draw`'s own
+/// parts.
+namespace board.image.render
+
+priv const PI: f32 = 3.14159265358979323846
+
+/// The scroll marks in the last column: ↑ at the top when rows are above, ↓ at the
+/// bottom of an image `height` high when rows are below.
+pub fn Draw.scroll_marks(mut d: Draw, marks: Marks, height: f32) {
+    let cx = d.g.c.grid.width().to_f32() - 0.28 * d.g.c.c()
+    let half = 0.5 * d.g.c.m.line.min(d.g.c.grid.cell_h.to_f32())
+    if marks.up {
+        d.chevron(cx, half, -1.0)
+    }
+    if marks.down {
+        d.chevron(cx, height - half, 1.0)
+    }
+}
+
+/// A small chevron at (cx, cy), pointing down (dir 1) or up (-1).
+priv fn Draw.chevron(mut d: Draw, cx: f32, cy: f32, dir: f32) {
+    let r = 0.2 * d.g.c.c()
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(cx - r, cy - dir * r / 2.0)
+    pb.line_to(cx, cy + dir * r / 2.0)
+    pb.line_to(cx + r, cy - dir * r / 2.0)
+    if pb.finish() is .Some(p) {
+        let dim = d.theme.dim()
+        let lw = (0.12 * d.g.c.c()).max(1.2)
+        d.stroke(p, lw, dim)
+    }
+}
+
+pub fn Draw.mark_r(d: Draw) -> f32 { d.g.mark_r() * d.scale }
+
+/// A mark as one frame of a sprite (sprite.blood): turned `turn` of the way round, at
+/// `scale` of its size.
+pub fn Draw.mark_frame(mut d: Draw, mark: board.ui.rows.Mark, cx: f32, cy: f32, turn: f32, scale: f32) {
+    d.scale = scale
+    d.mark(mark, cx, cy, turn)
+    d.scale = 1.0
+}
+
+pub fn Draw.line(d: Draw) -> f32 { (d.mark_r() * 0.3).max(1.2) }
+
+/// A task's mark: each status's own shape in its colour. The marks that turn are
+/// drawn `turn` of the way round (0: as they stand still).
+pub fn Draw.mark(mut d: Draw, mark: board.ui.rows.Mark, cx: f32, cy: f32, turn: f32) {
+    let r = d.mark_r()
+    let lw = d.line()
+    let (fg, dim) = (d.theme.text(), d.theme.dim())
+    let a0 = -0.5 * PI + 2.0 * PI * turn
+    match mark {
+        // a command running, or a tour being written: an arc half the way round
+        .Job => d.arc(cx, cy, r, a0, 1.0 * PI, lw * 1.2, fg),
+        .Tour { status } => {
+            let c = d.theme.shape(status) ?? dim
+            d.arc(cx, cy, r, a0, 1.0 * PI, lw * 1.2, c)
+        }
+        .Stuck { status } => d.status_mark(status, cx, cy, d.theme.shape("needs"), 0.0),
+        // working: a faint ring with a quarter of it drawn
+        .Working => {
+            d.arc(cx, cy, r, 0.0, 2.0 * PI, lw, d.theme.tint_strong())
+            d.arc(cx, cy, r, a0, 0.5 * PI, lw, fg)
+        }
+        .Review => d.status_mark("review", cx, cy, .None, turn),
+        .Still { status } => d.status_mark(status, cx, cy, .None, 0.0),
+    }
+}
+
+/// A status's mark, in its colour or `over` it; review's half turned `turn` round.
+priv fn Draw.status_mark(mut d: Draw, st: str, cx: f32, cy: f32, over: Option<[u8; 4]>, turn: f32) {
+    let r = d.mark_r()
+    let lw = d.line()
+    let dim = d.theme.dim()
+    // (the coordinator's, the status bar's violet)
+    let own: Option<[u8; 4]> = if st == "triage" {
+        .Some(draw.theme.solid(d.theme.between()))
+    } else {
+        d.theme.shape(st)
+    }
+    let color = match over {
+        .Some(c) => c,
+        .None => own ?? dim,
+    }
+    let ink = draw.theme.solid(d.theme.bg)
+    match st {
+        "needs" => d.disc(cx, cy, r * 0.88, color),
+        "stopped" => {
+            if draw.shape.rounded(cx - r * 0.9, cy - r * 0.9, r * 1.8, r * 1.8, r * 0.35) is .Some(p) {
+                d.fill(p, color)
+            }
+        }
+        "triage" => {
+            d.arc(cx, cy, r, 0.0, 2.0 * PI, lw, color)
+            d.disc(cx, cy, r * 0.38, color)
+        }
+        "ready" => {
+            d.disc(cx, cy, r, color)
+            d.check(cx, cy, r * 0.62, lw * 1.1, ink)
+        }
+        "finished" => {
+            if draw.shape.diamond(cx, cy, r) is .Some(p) {
+                d.fill(p, color)
+            }
+        }
+        "done" => d.check(cx, cy, r * 0.8, lw, color),
+        "review" => {
+            d.arc(cx, cy, r, 0.0, 2.0 * PI, lw, color)
+            if draw.shape.half(cx, cy, r, 0.5 * PI + 2.0 * PI * turn) is .Some(p) {
+                d.fill(p, color)
+            }
+        }
+        "working" => d.arc(cx, cy, r, 0.0, 2.0 * PI, lw, color),
+        "todo" => {
+            // a dotted ring: not started yet
+            for k in 0..8 {
+                let a = k.to_f32() * PI / 4.0
+                d.disc(cx + r * draw.skia.cos(a), cy + r * draw.skia.sin(a), lw * 0.62, color)
+            }
+        }
+        "dropped" => {
+            let pb = draw.skia.PathBuilder.new()
+            pb.move_to(cx - r * 0.7, cy)
+            pb.line_to(cx + r * 0.7, cy)
+            if pb.finish() is .Some(p) {
+                d.stroke(p, lw, color)
+            }
+        }
+        _ => {}
+    }
+}
+
+/// A task that came from the backlog: a small circling arrow.
+pub fn Draw.backlog_mark(mut d: Draw, cx: f32, cy: f32, r: f32) {
+    let dim = d.theme.dim()
+    let lw = (r * 0.35).max(1.0)
+    d.arc(cx, cy, r, -0.3 * PI, 1.25 * PI, lw, dim)
+    let (ax, ay) = (cx + r * draw.skia.cos(-0.3 * PI), cy + r * draw.skia.sin(-0.3 * PI))
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(ax - lw * 1.6, ay - lw * 0.6)
+    pb.line_to(ax + lw * 0.4, ay + lw * 0.4)
+    pb.line_to(ax + lw * 0.2, ay - lw * 1.8)
+    pb.close()
+    if pb.finish() is .Some(p) {
+        d.fill(p, dim)
+    }
+}
+
+priv fn Draw.disc(mut d: Draw, cx: f32, cy: f32, r: f32, color: [u8; 4]) {
+    let pb = draw.skia.PathBuilder.new()
+    draw.skia.geometry.push_circle(mut pb, cx, cy, r)
+    if pb.finish() is .Some(p) {
+        d.fill(p, color)
+    }
+}
+
+priv fn Draw.check(mut d: Draw, cx: f32, cy: f32, r: f32, lw: f32, color: [u8; 4]) {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(cx - r * 0.75, cy + r * 0.02)
+    pb.line_to(cx - r * 0.2, cy + r * 0.55)
+    pb.line_to(cx + r * 0.8, cy - r * 0.55)
+    if pb.finish() is .Some(p) {
+        d.stroke(p, lw, color)
+    }
+}
+
+/// An arc from angle a0 sweeping `sweep` radians (clockwise on screen).
+priv fn Draw.arc(mut d: Draw, cx: f32, cy: f32, r: f32, a0: f32, sweep: f32, lw: f32, color: [u8; 4]) {
+    if draw.shape.arc_path(cx, cy, r, a0, sweep) is .Some(p) {
+        d.stroke(p, lw, color)
+    }
+}

@@ -1,0 +1,229 @@
+namespace cmd.limit
+
+priv fn stamp(text: str) -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    bp.timeutil.parse(text) ?? { fail NotFound {} }
+}
+
+/// dt.datetime(2026, 11, d, h, m).astimezone(): local time.
+priv fn day(d: u32, h: u32, m: u32) -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    let text = "2026-11-"
+    if d < 10 { text.push("0") }
+    text.push_u64(d.to_u64())
+    text.push("T")
+    if h < 10 { text.push("0") }
+    text.push_u64(h.to_u64())
+    text.push(":")
+    if m < 10 { text.push("0") }
+    text.push_u64(m.to_u64())
+    text.push(":00")
+    stamp(text)?
+}
+
+/// h o'clock on another day at the clock of day(11, 13, 0)'s offset, told in local time.
+priv fn on_at(y: i32, mo: u32, d: u32, h: u32) -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    let at_stamp = day(11, 13, 0)?
+    let date = std.time.date(y, std.time.Month(mo.to_u8()), std.time.Day(d.to_u8())) ?? {
+        fail NotFound {}
+    }
+    let secs = std.time.days_from_civil(date) * 86400 + h.to_i64() * 3600 - at_stamp.offset
+    bp.timeutil.Stamp { ns: secs * 1_000_000_000, offset: at_stamp.offset }
+}
+
+priv fn when(text: str, at: bp.timeutil.Stamp) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    limit_reset(text, .Some(at))
+}
+
+/// limit_reset at a stamp, told in UTC ("" for None).
+priv fn utc_at(text: str, at: str) -> str needs { bp.Sys } {
+    let got = limit_reset(text, bp.timeutil.parse(at))
+    match got {
+        .Some(w) => {
+            let utc = bp.timeutil.Stamp { ns: w.ns, offset: 0 }
+            bp.timeutil.iso_seconds(utc)
+        },
+        .None => "",
+    }
+}
+
+priv fn task_with(status: str, lim: [bp.json.Field]) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("status", .Str(status.clone())),
+        bp.json.of("limit", .Dict(lim.to_vec())),
+    ]
+}
+
+test "limit_phrase_says_when_it_resets" {
+    provide { bp.Testing } {
+        let at = stamp("2026-05-04T10:00:00+00:00")?
+        assert limit_phrase(.None, .Some(at)) == "reset time unknown"
+        let null: bp.json.Value = .Null
+        assert limit_phrase(.Some(null), .Some(at)) == "reset time unknown"
+        let resets: bp.json.Value = .Str("2026-05-04T15:00:00+00:00")
+        assert limit_phrase(.Some(resets), .Some(at)).starts_with("resets ")
+    }
+}
+
+test "test only the agent a task waits on is stuck or limited" {
+    provide { bp.Testing } {
+        let at = day(11, 13, 0)?
+        let lim: Vec<bp.json.Field> = [
+            bp.json.of("who", .Str("worker")),
+            bp.json.of("resets", .Str(bp.timeutil.iso_seconds(day(11, 15, 0)?))),
+            bp.json.of("text", .Str("x")),
+        ]
+        let working = task_with("working", lim)
+        assert bp.task.is_limited(working)
+        let ready = task_with("ready", lim)
+        assert !bp.task.is_limited(ready)
+        assert limited(working, "worker")
+        assert !limited(working, "reviewer")
+        assert limit_why(lim, .Some(at)) == "Usage limit, resets 3:00 PM"
+    }
+}
+
+test "test reset times are read" {
+    provide { bp.Testing } {
+        let at = day(11, 13, 0)?
+        assert when("You've hit your 5-hour limit · resets 3pm", at) == .Some(day(11, 15, 0)?)
+        assert when("You've hit your session limit · resets 3:45pm", at) == .Some(day(11, 15, 45)?)
+        assert when("Resets at 3:10 PM", at) == .Some(day(11, 15, 10)?)
+        assert when("resets 15:00", at) == .Some(day(11, 15, 0)?)
+        assert when("You've hit your Opus limit · resets 9am", at) == .Some(day(12, 9, 0)?)
+        assert when("resets 12:58pm", at) == .Some(day(11, 12, 58)?)
+        assert when("You've hit your weekly limit · resets Mon 12:00am", at) == .Some(day(16, 0, 0)?)
+        assert when("weekly limit · resets Nov 14, 3pm · progress saved", at) == .Some(day(14, 15, 0)?)
+        let unix = bp.timeutil.local(std.time.Timestamp { ns: 1794430800 * 1_000_000_000 })
+        assert when("Claude AI usage limit reached|1794430800", at) == .Some(unix)
+        let .Some(ny) = when(
+            "Claude usage limit reached. Your limit will reset at 3pm (America/New_York).",
+            at,
+        ) else {
+            assert false
+            return
+        }
+        let ny_utc = std.time.utc(std.time.Timestamp { ns: ny.ns })
+        assert ny.offset == at.offset && ny_utc.time.hour == 20
+        let none_texts: [str; 6] = [
+            "Usage limit reached",
+            "spend limit reached · resets Aug 8",
+            "resets in 8 minutes",
+            "resets 3",
+            "resets 13pm",
+            "resets 3pm (Nowhere/Land)",
+        ]
+        for text in none_texts { assert when(text, at) is .None }
+        assert bp.timeutil.clock(day(11, 15, 0)?, .Some(at)) == "3:00 PM"
+        assert bp.timeutil.clock(day(16, 0, 0)?, .Some(at)) == "Mon 12:00 AM"
+        assert bp.timeutil.clock(day(30, 9, 5)?, .Some(at)) == "Nov 30 9:05 AM"
+    }
+}
+
+test "reset times are read as re reads them" {
+    provide { bp.Testing } {
+        let at = day(11, 13, 0)?
+        assert when("RESETS 3 P.M.", at) == .Some(day(11, 15, 0)?)
+        assert when("resets 3p.m", at) == .Some(day(11, 15, 0)?)
+        assert when("resets 9 a.m. tomorrow", at) == .Some(day(12, 9, 0)?)
+        assert when("resets 12am", at) == .Some(day(12, 0, 0)?)
+        assert when("resets 12pm", at) == .Some(day(12, 12, 0)?)
+        assert when("resets 3pmx", at) is .None
+        assert when("resets 3:30pmx", at) == .Some(day(12, 3, 30)?)
+        assert when("resets 3 pm_", at) is .None
+        assert when("Your limit will reset at 4:15 pm", at) == .Some(day(11, 16, 15)?)
+        assert when("resets Monday 9am", at) == .Some(day(16, 9, 0)?)
+        assert when("resets Wednesday, 9am", at) == .Some(day(18, 9, 0)?)
+        assert when("resets wed 1:30pm", at) == .Some(day(11, 13, 30)?)
+        assert when("resets Sept. 3 at 3pm", at) == .Some(on_at(2027, 9, 3, 15)?)
+        assert when("resets November 30 3pm", at) == .Some(day(30, 15, 0)?)
+        assert when("resets nov 10, 3pm", at) == .Some(day(10, 15, 0)?)
+        assert when("resets Nov 9, 3pm", at) == .Some(on_at(2027, 11, 9, 15)?)
+        assert when("resets Feb 30, 3pm", at) is .None
+        assert when("resets Nov 3pm", at) is .None
+        assert when("reset soon, resets 4pm", at) == .Some(day(11, 16, 0)?)
+        assert when("resets 123pm", at) is .None
+        assert when("resets 3:4pm", at) is .None
+        assert when("resetsx 3pm", at) is .None
+        let none_texts: [str; 4] = [
+            "resets 0am",
+            "resets 24:00",
+            "resets 9:60",
+            "resets 3:00 (Nowhere)",
+        ]
+        for text in none_texts { assert when(text, at) is .None }
+        assert when("resets 3pm (America/New York)", at) == .Some(day(11, 15, 0)?)
+        assert when("resets 3pm (leapseconds)", at) is .None
+        assert when("resets 3pm (America)", at) is .None
+        assert when("resets ٣pm", at) == .Some(day(11, 15, 0)?)
+        assert when("limit reached|17944308001", at) is .None
+        assert when("Limit Reached|1794430800", at) is .None
+    }
+}
+
+test "a named zone keeps its own clock" {
+    provide { bp.Testing } {
+        let at = "2026-03-08T05:00:00+00:00"
+        assert utc_at("resets 3pm (America/New_York)", at) == "2026-03-08T19:00:00+00:00"
+        assert utc_at("resets 2:30am (America/New_York)", at) == "2026-03-08T07:30:00+00:00"
+        let at = "2026-11-01T04:00:00+00:00"
+        assert utc_at("resets 1:30am (America/New_York)", at) == "2026-11-01T05:30:00+00:00"
+        assert utc_at("resets 3pm (UTC)", at) == "2026-11-01T15:00:00+00:00"
+        let at = "2026-11-01T06:10:00+00:00"
+        assert utc_at("resets 1:45am (America/New_York)", at) == "2026-11-01T06:45:00+00:00"
+        assert utc_at("resets Mar 14, 2:30am (America/New_York)", at) == "2027-03-14T06:30:00+00:00"
+    }
+}
+
+test "limit messages are found as re finds them" {
+    let yes: [str; 13] = [
+        "You've hit your 5-hour limit · resets 3pm",
+        "you\u{2019}ve hit your weekly limit",
+        "YOU'VE HIT YOUR LIMIT",
+        "You've hit your Opus 4 limit",
+        "You've hit your Claude's-weekly limit",
+        "Claude usage limit reached",
+        "Your limit will reset at 3pm",
+        "You're out of usage credits",
+        "You've hit your session limits",
+        "You've hit your limit.",
+        "you\u{2019}ve hit your l\u{130}mit",
+        "you've hit your L\u{131}MIT",
+        "u\u{17f}age limit reached",
+    ]
+    for text in yes { assert bp.limit.says_limit(text) }
+    let no: [str; 6] = [
+        "You have hit your limit",
+        "You`ve hit your limit",
+        "You've hit your 5-hour · limit",
+        "Usage  limit reached",
+        "spend limit reached",
+        "",
+    ]
+    for text in no { assert !bp.limit.says_limit(text) }
+}
+
+test "digits are unicode decimals" {
+    assert digit('7') == .Some(7)
+    assert digit(0x663) == .Some(3)
+    assert digit(0xff19) == .Some(9)
+    assert digit(0xb2) is .None
+    assert digit('a') is .None
+    assert digit('/') is .None
+}
+
+test "a turn that finished says its limit in its msg only" {
+    provide { bp.Testing } {
+        let msg = "You've hit your 5-hour limit · resets 3pm"
+        let got = limit_text("", "b1", "done", msg, .None)?
+        let ok = match got {
+            .Some(t) => t == msg,
+            .None => false,
+        }
+        assert ok
+        let got = limit_text("", "b1", "done", "all done", .None)?
+        assert got is .None
+        let got = limit_text("", "b1", "blocked", msg, .None)?
+        assert got is .None
+        let got = limit_text("", "b1", "working", msg, .None)?
+        assert got is .None
+    }
+}

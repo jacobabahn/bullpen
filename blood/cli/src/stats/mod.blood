@@ -1,0 +1,834 @@
+/// `stats`: where tasks' time went, from their timelines (bullpen_core::timeline). With
+/// an ID, one task's timeline and totals; without, the totals across closed tasks, with
+/// medians, the slowest tasks in each phase and how often tasks went back. In words, or
+/// with `--json` as JSON (docs/stats.md).
+namespace cmd.stats
+
+const NANOS_PER_DAY: i64 = 86_400_000_000_000
+
+const STATS: [cmd.args.Arg; 4] = [
+    cmd.args.pos(
+        "id",
+        .Maybe,
+        "a task, like BP-3: its timeline and totals (none: closed tasks')",
+    ),
+    cmd.args.value(
+        "--since",
+        "WHEN",
+        "closed tasks closed since then: a date (2026-11-01), a stamp, or days back (7d)",
+    ),
+    cmd.args.value("--last", "N", "the N closed tasks closed last"),
+    cmd.args.flag("--json", "as JSON"),
+]
+
+priv fn parse_u64_opt(s: view str) -> Option<u64> {
+    let parsed: Option<u64> = try {
+        .Some(std.num.parse_u64(s)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    parsed
+}
+
+priv fn parse_i64_opt(s: view str) -> Option<i64> {
+    let parsed: Option<i64> = try {
+        .Some(std.num.parse_i64(s)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    parsed
+}
+
+priv fn int_of(o: [bp.json.Field], key: str) -> Option<i64> {
+    match bp.json.get(o, key) {
+        .Some(.Int(n)) => .Some(n),
+        _ => .None,
+    }
+}
+
+priv fn view_text(v: view bp.json.Value) -> str {
+    match v {
+        .Int(n) => "${n}",
+        .Null => "null",
+        .Bool(b) => if b { "true" } else { "false" },
+        _ => bp.json.compact(v.clone()),
+    }
+}
+
+/// `stats [ID] [--since WHEN] [--last N] [--json]`.
+pub fn cmd_stats(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("stats", argv, STATS)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let at = bp.timeutil.now()
+    let news = cmd.stats.old.news_by_task(repo.dir)
+    let id: view str = a.arg("id") ?? ""
+    if !id.is_empty() {
+        let t = repo.task(id)?
+        let st = if news.get_view_str(bp.json.s(t, "id")) is .Some(items) {
+            task_stats(repo, t, items.view_of(), at, true)
+        } else {
+            task_stats(repo, t, [], at, true)
+        }
+        let said: str = ""
+        if a.flag("--json") {
+            said = bp.json.dumps_obj(st)
+        } else {
+            said = task_text(st)
+        }
+        print(said)
+        return 0
+    }
+    let since_arg = a.opt("--since")
+    let since_at: Option<bp.timeutil.Stamp> = .None
+    if since_arg is .Some(w) {
+        if since(w, at) is .Some(stamp) {
+            since_at = .Some(stamp)
+        } else {
+            fail bp.said("--since $w: give a date (2026-11-01), a stamp, or days back (7d)")
+        }
+    }
+    let last_arg = a.opt("--last")
+    let last: Option<u64> = .None
+    if last_arg is .Some(raw) {
+        let trimmed = bp.rs.trim(raw)
+        if parse_u64_opt(trimmed) is .Some(n) {
+            last = .Some(n)
+        } else {
+            fail bp.said("--last $raw: give a number")
+        }
+    }
+    let ts = repo.tasks()?
+    let closed: Vec<(bp.timeutil.Stamp, Vec<bp.json.Field>)> = []
+    for t in move ts {
+        if !bp.task.is_closed(bp.json.s(t, "status")) { continue }
+        let .Some(c) = cmd.stats.totals.closed_at(t) else { continue }
+        if since_at is .Some(w) && c < w { continue }
+        closed.push((c, t))
+    }
+    closed.sort_by_key { p => (p.0, bp.task.task_num(p.1)) }
+    let start: u64 = match last {
+        .Some(n) => if closed.len() > n { closed.len() - n } else { 0 },
+        .None => 0,
+    }
+    let tasks: Vec<Vec<bp.json.Field>> = []
+    for i in start..closed.len() {
+        let t = closed[i].1.view_of()
+        let st = if news.get_view_str(bp.json.s(t, "id")) is .Some(items) {
+            task_stats(repo, t, items.view_of(), at, false)
+        } else {
+            task_stats(repo, t, [], at, false)
+        }
+        tasks.push(st)
+    }
+    let all = across(move tasks)
+    let what: str = ""
+    if since_arg is .Some(w) {
+        if last is .Some(n) {
+            what = " (the last $n since $w)"
+        } else {
+            what = " (since $w)"
+        }
+    } else if last is .Some(n) {
+        what = " (the last $n)"
+    }
+    let said = if a.flag("--json") {
+        bp.json.dumps_obj(all)
+    } else {
+        across_text(all, what)
+    }
+    print(said)
+    0
+}
+
+priv fn print(text: str) needs { bp.Sys } {
+    let _ = bp.wrote(text)
+}
+
+/// --since: "2026-11-01", a stamp, or "7d" (days back from at).
+priv fn since(w: str, at: bp.timeutil.Stamp) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let t = bp.rs.trim(w)
+    if t.ends_with("d") {
+        let digits: view str = t[..t.len() - 1]
+        if parse_i64_opt(digits) is .Some(days) {
+            return .Some(bp.timeutil.Stamp {
+                ns: at.ns - days * NANOS_PER_DAY,
+                offset: at.offset,
+            })
+        }
+    }
+    if bp.timeutil.parse(t) is .Some(stamp) {
+        return .Some(stamp)
+    }
+    let midnight = "${t}T00:00"
+    bp.timeutil.parse(midnight)
+}
+
+priv fn rfc3339(t: bp.timeutil.Stamp) -> str {
+    let ts = std.time.Timestamp { ns: t.ns }
+    let dt = std.time.at_offset(ts, t.offset)
+    let out = std.time.format_civil(dt, "%Y-%m-%dT%H:%M:%S")
+    let nano = dt.time.nano.to_u64()
+    let zero: std.text.Char = std.text.Char('0')
+    if nano != 0 {
+        if nano % 1_000_000 == 0 {
+            out.push(".")
+            std.text.push_u64_pad_start(mut out, nano / 1_000_000, 3, zero)
+        } else if nano % 1_000 == 0 {
+            out.push(".")
+            std.text.push_u64_pad_start(mut out, nano / 1_000, 6, zero)
+        } else {
+            out.push(".")
+            std.text.push_u64_pad_start(mut out, nano, 9, zero)
+        }
+    }
+    let off = if t.offset < 0 { -t.offset } else { t.offset }
+    let sign = if t.offset < 0 { "-" } else { "+" }
+    let minutes = (off + 30) / 60
+    let mins = minutes % 60
+    let hours = minutes / 60
+    out.push(sign)
+    std.text.push_u64_pad_start(mut out, hours.to_u64(), 2, zero)
+    out.push(":")
+    std.text.push_u64_pad_start(mut out, mins.to_u64(), 2, zero)
+    out
+}
+
+/// A task's stats: what it is, its times, its totals, and (with events) its timeline.
+/// One with no timeline of its own (from before them) has its news for one, and its
+/// phases unknown (null).
+pub fn task_stats(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    news: [Vec<bp.json.Field>],
+    at: bp.timeutil.Stamp,
+    events: bool,
+) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let id = bp.json.s(t, "id")
+    let recorded: Vec<Vec<bp.json.Field>> = bp.timeline.read(repo.dir, id) ?? []
+    let whole = recorded.len() > 0 && bp.json.s(recorded[0], "event") == "added"
+    let kind: str = if recorded.is_empty() { "none" } else if whole { "whole" } else { "partial" }
+    // a whole timeline says when the task was added and closed; else the task does
+    let ended: Option<bp.timeutil.Stamp> = .None
+    let ri = recorded.len()
+    while ri > 0 {
+        ri -= 1
+        let e = recorded[ri]
+        if bp.json.s(e, "event") == "status" && bp.task.is_closed(bp.json.s(e, "to")) {
+            ended = bp.timeutil.parse(bp.json.s(e, "at"))
+            break
+        }
+    }
+    let first: Option<bp.timeutil.Stamp> = .None
+    if recorded.len() > 0 {
+        first = bp.timeutil.parse(bp.json.s(recorded[0], "at"))
+    }
+    let added: Option<bp.timeutil.Stamp> = .None
+    let closed: Option<bp.timeutil.Stamp> = .None
+    if first is .Some(f) && whole
+        && (ended is .Some(_) || !bp.task.is_closed(bp.json.s(t, "status"))) {
+        added = .Some(f)
+        closed = ended
+    } else {
+        added = bp.timeutil.parse(bp.json.s(t, "created"))
+        closed = cmd.stats.totals.closed_at(t)
+    }
+    let st: Vec<bp.json.Field> = []
+    bp.json.set(mut st, "id", .Str(id.to_owned()))
+    bp.json.set(mut st, "title", .Str(bp.json.s(t, "title").to_owned()))
+    bp.json.set(mut st, "status", .Str(bp.json.s(t, "status").to_owned()))
+    let outcome_v: bp.json.Value = match cmd.stats.totals.outcome(t) {
+        .Some(o) => .Str(o),
+        .None => .Null,
+    }
+    bp.json.set(mut st, "outcome", outcome_v)
+    bp.json.set(mut st, "timeline", .Str(kind.clone()))
+    let added_v: bp.json.Value = match added {
+        .Some(a) => .Str(rfc3339(a)),
+        .None => .Null,
+    }
+    bp.json.set(mut st, "added", added_v)
+    let closed_v: bp.json.Value = match closed {
+        .Some(c) => .Str(rfc3339(c)),
+        .None => .Null,
+    }
+    bp.json.set(mut st, "closed", closed_v)
+    let end = match closed {
+        .Some(c) => c,
+        .None => at,
+    }
+    let elapsed_v: bp.json.Value = match added {
+        .Some(a) => {
+            let n = (end.ns - a.ns) / 1_000_000_000
+            .Int(if n > 0 { n } else { 0 })
+        },
+        .None => .Null,
+    }
+    bp.json.set(mut st, "elapsed", elapsed_v)
+    if recorded.is_empty() {
+        let time: Vec<bp.json.Field> = []
+        for i in 0..cmd.stats.totals.PHASES.len() {
+            bp.json.set(mut time, cmd.stats.totals.PHASES[i].0, .Null)
+        }
+        bp.json.set(mut st, "time", .Dict(time))
+        bp.json.set(mut st, "turns", .Null)
+        bp.json.set(mut st, "questions", .Null)
+        let review = bp.json.obj(t, "review")
+        let round: bp.json.Value = match int_of(review, "round") {
+            .Some(n) => .Int(n),
+            .None => .Null,
+        }
+        bp.json.set(mut st, "review_rounds", round) // the task says how many rounds it had
+        bp.json.set(mut st, "reviews", .Null)
+        bp.json.set(mut st, "trips_back", .Null)
+        bp.json.set(mut st, "stalls", .Null)
+        bp.json.set(mut st, "accept_refused", .Null)
+    } else {
+        let tr = cmd.stats.totals.totals(recorded, at)
+        for f in move tr {
+            st.push(f)
+        }
+    }
+    let commits_v: bp.json.Value = match int_of(t, "commits") {
+        .Some(n) => .Int(n),
+        .None => .Null,
+    }
+    bp.json.set(mut st, "commits", commits_v)
+    let lines_v: bp.json.Value = match cmd.stats.totals.lines(t) {
+        .Some(p) => .Dict([
+            bp.json.of("added", .Int(p.0)),
+            bp.json.of("removed", .Int(p.1)),
+        ]),
+        .None => .Null,
+    }
+    bp.json.set(mut st, "lines", lines_v)
+    if events {
+        let events_list: Vec<bp.json.Value> = []
+        for i in 0..news.len() {
+            let e = news[i]
+            let keep = match first {
+                .Some(f) => if bp.timeutil.parse(bp.json.s(e, "at")) is .Some(a) {
+                    a < f
+                } else {
+                    false
+                },
+                .None => true,
+            }
+            if keep { events_list.push(.Dict(e.clone())) }
+        }
+        for e in move recorded {
+            events_list.push(.Dict(e))
+        }
+        bp.json.set(mut st, "events", .List(events_list))
+    }
+    st
+}
+
+/// A span of time in words: "2h 05m", "14m", "40s", "3d 2h".
+pub fn span(secs: i64) -> str {
+    let d = secs / 86400
+    let h = secs % 86400 / 3600
+    let m = secs % 3600 / 60
+    if d > 0 {
+        "${d}d ${h}h"
+    } else if h > 0 {
+        let out = "${h}h "
+        let zero: std.text.Char = std.text.Char('0')
+        std.text.push_u64_pad_start(mut out, m.to_u64(), 2, zero)
+        out.push("m")
+        out
+    } else if m > 0 {
+        "${m}m"
+    } else {
+        "${secs}s"
+    }
+}
+
+priv fn span_of(v: Option<view bp.json.Value>) -> str {
+    match v {
+        .Some(.Int(n)) => span(n),
+        _ => "unknown",
+    }
+}
+
+priv fn clock(stamp: str) -> str needs { bp.Sys } {
+    let .Some(t) = bp.timeutil.parse(stamp) else { return stamp.clone() }
+    let ts = std.time.Timestamp { ns: t.ns }
+    let dt: std.time.DateTime = try { std.time.local(ts)? } catch {
+        std.sys.IoError { .. } => std.time.at_offset(ts, t.offset),
+    }
+    std.time.format_civil(dt, "%b %d %H:%M")
+}
+
+/// "review 2, rebase 1" from counts; "none" for none.
+priv fn counts(v: Option<view bp.json.Value>) -> str {
+    if v is .Some(.Dict(fields)) {
+        let o: [bp.json.Field] = fields.view_of()
+        if o.is_empty() { return "none" }
+        let out: str = ""
+        for i in 0..o.len() {
+            if i > 0 { out.push(", ") }
+            out.push(o[i].key)
+            out.push(" ")
+            out.push(view_text(o[i].value))
+        }
+        return out
+    }
+    "unknown"
+}
+
+priv fn num(v: Option<view bp.json.Value>) -> str {
+    match v {
+        .Some(.Int(n)) => "${n}",
+        _ => "unknown",
+    }
+}
+
+priv fn why_of(e: [bp.json.Field]) -> str {
+    let w = bp.json.s(e, "why")
+    if w.is_empty() { "" } else { ": $w" }
+}
+
+priv fn risk_of(e: [bp.json.Field]) -> str {
+    let r = bp.json.obj(e, "risk")
+    let level = bp.json.s(r, "level")
+    if level.is_empty() { "" } else { " (${bp.risk.label(level, bp.json.s(r, "why"))})" }
+}
+
+priv fn kind_of(e: [bp.json.Field]) -> str {
+    cmd.review.review_kind([
+        bp.json.of("kind", .Str(bp.json.s(e, "kind").to_owned())),
+    ])
+}
+
+priv fn outcome_of(e: [bp.json.Field]) -> str {
+    match bp.json.s(e, "outcome") {
+        "kept" => "closed, branch kept",
+        "closed" => "closed (nothing to merge)",
+        _ => "accepted",
+    }
+}
+
+pub fn describe(e: [bp.json.Field]) -> str {
+    match bp.json.s(e, "event") {
+        "added" => "added",
+        "turn_ended" => "its worker ended a turn",
+        "review_started" => "${kind_of(e)} started (round ${num(bp.json.get(e, "round"))})",
+        "review_finished" => match bp.json.s(e, "verdict") {
+            "approved" => "${kind_of(e)} approved it",
+            _ => "${kind_of(e)} asked for changes",
+        },
+        "accept_refused" => "auto-accept refused (${bp.json.s(e, "reason")})${why_of(e)}",
+        "news" => "news, ${bp.json.s(e, "kind")}: ${bp.json.s(e, "text")}",
+        "status" => {
+            let from = bp.json.s(e, "from")
+            let to = bp.json.s(e, "to")
+            match to {
+                "working" if from == "todo" => "started",
+                "working" => match bp.json.s(e, "back") {
+                    "" if from == "needs" => "working again (answered)",
+                    "" => "working again (was $from)",
+                    "limit" => "carried on after the usage limit",
+                    back => "sent back to work ($back)",
+                },
+                "review" if from == "working" => "ready: in review",
+                "review" => "in review again (was $from)",
+                "ready" => "ready to accept${why_of(e)}${risk_of(e)}",
+                "needs" => "needs the person${why_of(e)}",
+                "triage" => "coordinator on it${why_of(e)}",
+                "done" => outcome_of(e),
+                other => "$other${why_of(e)}",
+            }
+        },
+        other => "$other",
+    }
+}
+
+priv fn task_text(st: [bp.json.Field]) -> str needs { bp.Sys } {
+    let out: Vec<str> = ["${bp.json.s(st, "id")} ${bp.json.s(st, "title")}"]
+    let state: view str = match bp.json.get(st, "outcome") {
+        .Some(.Str(v)) => v,
+        _ => bp.json.s(st, "status"),
+    }
+    let to = if bp.json.get(st, "outcome") is .Some(_) { "to closed" } else { "so far" }
+    out.push("${state}, ${span_of(bp.json.get(st, "elapsed"))} from added $to")
+    match bp.json.s(st, "timeline") {
+        "none" => out.push("No timeline: it's from before they were recorded (its news below)."),
+        "partial" => out.push("Its timeline starts partway: the time before it is unknown."),
+        _ => {},
+    }
+    out.push("")
+    out.push("Timeline")
+    if bp.json.list(st, "events") is .Some(items) {
+        for i in 0..items.len() {
+            if items[i] is .Dict(fields) {
+                let at_text: str = bp.json.s(fields, "at").to_owned()
+                out.push("  ${clock(at_text)}  ${describe(fields)}")
+            }
+        }
+    }
+    out.push("")
+    out.push("Time")
+    let time = bp.json.obj(st, "time")
+    let space: std.text.Char = std.text.Char(' ')
+    for i in 0..cmd.stats.totals.PHASES.len() {
+        let k = cmd.stats.totals.PHASES[i].0
+        let words = cmd.stats.totals.PHASES[i].1
+        let line: str = "  "
+        std.text.push_pad_end(mut line, words, 28, space)
+        line.push(" ")
+        std.text.push_pad_start(mut line, span_of(bp.json.get(time, k)), 8, space)
+        out.push(line)
+    }
+    out.push("")
+    let rounds = num(bp.json.get(st, "review_rounds"))
+    let revs = counts(bp.json.get(st, "reviews"))
+    let trips = counts(bp.json.get(st, "trips_back"))
+    let stalls = num(bp.json.get(st, "stalls"))
+    let questions = num(bp.json.get(st, "questions"))
+    let turns = num(bp.json.get(st, "turns"))
+    let review_line: str = "Review rounds $rounds (reviews: $revs); trips back: $trips; stalls $stalls; "
+    review_line.push("questions $questions; turns $turns")
+    out.push(review_line)
+    if bp.json.obj(st, "accept_refused").len() > 0 {
+        out.push("Auto-accept refused: ${counts(bp.json.get(st, "accept_refused"))}")
+    }
+    out.push("Changes: ${changes(st)}")
+    std.text.join(out, "\n")
+}
+
+priv fn changes(st: [bp.json.Field]) -> str {
+    let lines = bp.json.obj(st, "lines")
+    let commits = match bp.json.at(st, "commits") {
+        .Some(.Int(n)) => bp.task.commits(n),
+        _ => "commits unknown",
+    }
+    let added = bp.json.at(lines, "added")
+    let removed = bp.json.at(lines, "removed")
+    if added is .Some(a) {
+        if removed is .Some(r) {
+            return "$commits, +${view_text(a)} −${view_text(r)}"
+        }
+    }
+    "$commits, lines unknown"
+}
+
+priv fn median(mut v: Vec<i64>) -> Option<i64> {
+    if v.is_empty() {
+        return .None
+    }
+    v.sort_unstable()
+    let n = v.len()
+    .Some(if n % 2 == 1 {
+        v[n / 2]
+    } else {
+        (v[n / 2 - 1] + v[n / 2]) / 2
+    })
+}
+
+priv fn ints_of(tasks: [Vec<bp.json.Field>], key: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..tasks.len() {
+        if int_of(tasks[i], key) is .Some(n) { out.push(n) }
+    }
+    out
+}
+
+priv fn ints_timed(tasks: [Vec<bp.json.Field>], timed: [u64], key: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for j in 0..timed.len() {
+        if int_of(tasks[timed[j]], key) is .Some(n) { out.push(n) }
+    }
+    out
+}
+
+priv fn line_ints(tasks: [Vec<bp.json.Field>], key: str) -> Vec<i64> {
+    let out: Vec<i64> = []
+    for i in 0..tasks.len() {
+        let lines = bp.json.obj(tasks[i], "lines")
+        if int_of(lines, key) is .Some(n) { out.push(n) }
+    }
+    out
+}
+
+priv fn add_counts(mut sum: Vec<bp.json.Field>, v: Option<view bp.json.Value>) {
+    if v is .Some(.Dict(fields)) {
+        let o: [bp.json.Field] = fields.view_of()
+        for i in 0..o.len() {
+            let key: str = o[i].key.clone()
+            let was = int_of(sum, key) ?? 0
+            let val = o[i].value
+            let add: i64 = if val is .Int(n) { n } else { 0 }
+            bp.json.set(mut sum, key, .Int(was + add))
+        }
+    }
+}
+
+priv fn stat(mut v: Vec<i64>) -> bp.json.Value {
+    let total: i64 = 0
+    for i in 0..v.len() {
+        total += v[i]
+    }
+    let med = median(mut v)
+    let med_v: bp.json.Value = match med {
+        .Some(n) => .Int(n),
+        .None => .Null,
+    }
+    .Dict([bp.json.of("median", med_v), bp.json.of("total", .Int(total))])
+}
+
+/// The totals across tasks (task_stats without events, closed ones), and the tasks.
+pub fn across(move tasks: Vec<Vec<bp.json.Field>>) -> Vec<bp.json.Field> {
+    let timed: Vec<u64> = []
+    for i in 0..tasks.len() {
+        if bp.json.s(tasks[i], "timeline") == "whole" { timed.push(i) }
+    }
+    let outcomes: Vec<bp.json.Field> = []
+    for i in 0..tasks.len() {
+        let t = tasks[i]
+        let o: str = match bp.json.at(t, "outcome") {
+            .Some(.Str(v)) => v.clone(),
+            _ => "open".clone(),
+        }
+        let n = int_of(outcomes, o) ?? 0
+        bp.json.set(mut outcomes, o, .Int(n + 1))
+    }
+    let phases: Vec<bp.json.Field> = []
+    let all_time: i64 = 0
+    for j in 0..timed.len() {
+        let time = bp.json.obj(tasks[timed[j]], "time")
+        for i in 0..time.len() {
+            if time[i].value is .Int(n) { all_time += n }
+        }
+    }
+    for pi in 0..cmd.stats.totals.PHASES.len() {
+        let k = cmd.stats.totals.PHASES[pi].0
+        let vals: Vec<i64> = []
+        for j in 0..timed.len() {
+            let time = bp.json.obj(tasks[timed[j]], "time")
+            if int_of(time, k) is .Some(n) { vals.push(n) }
+        }
+        let total: i64 = 0
+        for j in 0..vals.len() { total += vals[j] }
+        let slow: Vec<(i64, u64)> = []
+        for j in 0..timed.len() {
+            let idx = timed[j]
+            let time = bp.json.obj(tasks[idx], "time")
+            if int_of(time, k) is .Some(n) {
+                if n > 0 { slow.push((n, idx)) }
+            }
+        }
+        slow.sort_by { a, b => b.0.cmp(a.0) }
+        let slowest: Vec<bp.json.Value> = []
+        let take = if slow.len() > 3 { 3 } else { slow.len() }
+        for j in 0..take {
+            let n = slow[j].0
+            let idx = slow[j].1
+            slowest.push(.Dict([
+                bp.json.of("id", .Str(bp.json.s(tasks[idx], "id").to_owned())),
+                bp.json.of("seconds", .Int(n)),
+            ]))
+        }
+        let share: i64 = if all_time > 0 { total * 100 / all_time } else { 0 }
+        let med = median(mut vals)
+        let med_v: bp.json.Value = match med {
+            .Some(n) => .Int(n),
+            .None => .Null,
+        }
+        bp.json.set(mut phases, k, .Dict([
+            bp.json.of("median", med_v),
+            bp.json.of("total", .Int(total)),
+            bp.json.of("share", .Int(share)),
+            bp.json.of("slowest", .List(slowest)),
+        ]))
+    }
+    let trips: Vec<bp.json.Field> = []
+    let refused: Vec<bp.json.Field> = []
+    let reviews: Vec<bp.json.Field> = []
+    for j in 0..timed.len() {
+        let t = tasks[timed[j]]
+        add_counts(mut trips, bp.json.get(t, "trips_back"))
+        add_counts(mut refused, bp.json.get(t, "accept_refused"))
+        add_counts(mut reviews, bp.json.get(t, "reviews"))
+    }
+    let sent_back: i64 = 0
+    for j in 0..timed.len() {
+        if !bp.json.obj(tasks[timed[j]], "trips_back").is_empty() { sent_back += 1 }
+    }
+    let out: Vec<bp.json.Field> = []
+    bp.json.set(mut out, "count", .Int(tasks.len().to_i64()))
+    bp.json.set(mut out, "outcomes", .Dict(outcomes))
+    bp.json.set(mut out, "with_timeline", .Int(timed.len().to_i64()))
+    bp.json.set(mut out, "phases", .Dict(phases))
+    let elapsed_vals = ints_of(tasks, "elapsed")
+    bp.json.set(mut out, "elapsed", stat(mut elapsed_vals))
+    let rounds_vals = ints_of(tasks, "review_rounds")
+    bp.json.set(mut out, "review_rounds", stat(mut rounds_vals))
+    bp.json.set(mut out, "reviews", .Dict(reviews))
+    bp.json.set(mut out, "trips_back", .Dict(trips))
+    bp.json.set(mut out, "tasks_sent_back", .Int(sent_back))
+    let stalls_vals = ints_timed(tasks, timed, "stalls")
+    bp.json.set(mut out, "stalls", stat(mut stalls_vals))
+    let questions_vals = ints_timed(tasks, timed, "questions")
+    bp.json.set(mut out, "questions", stat(mut questions_vals))
+    bp.json.set(mut out, "accept_refused", .Dict(refused))
+    let commits_vals = ints_of(tasks, "commits")
+    bp.json.set(mut out, "commits", stat(mut commits_vals))
+    let added_vals = line_ints(tasks, "added")
+    let removed_vals = line_ints(tasks, "removed")
+    let lines: Vec<bp.json.Field> = []
+    bp.json.set(mut lines, "added", stat(mut added_vals))
+    bp.json.set(mut lines, "removed", stat(mut removed_vals))
+    bp.json.set(mut out, "lines", .Dict(lines))
+    for i in 0..tasks.len() {
+        let _ = bp.json.remove(mut tasks[i], "events")
+    }
+    let items: Vec<bp.json.Value> = []
+    for t in move tasks {
+        items.push(.Dict(t))
+    }
+    bp.json.set(mut out, "tasks", .List(items))
+    out
+}
+
+@derive(Copy, Eq)
+priv enum CountFmt {
+    Span
+    Plain
+}
+
+priv fn format_count(kind: CountFmt, n: i64) -> str {
+    match kind {
+        .Span => span(n),
+        .Plain => "${n}",
+    }
+}
+
+/// "median 14m, 2h 05m in all".
+priv fn med_total(v: Option<view bp.json.Value>, kind: CountFmt) -> str {
+    let median_val: Option<i64> = .None
+    let total: i64 = 0
+    if v is .Some(.Dict(fields)) {
+        let o: [bp.json.Field] = fields.view_of()
+        median_val = int_of(o, "median")
+        total = int_of(o, "total") ?? 0
+    }
+    let m: str = match median_val {
+        .Some(n) => format_count(kind, n),
+        .None => "unknown",
+    }
+    "median $m, ${format_count(kind, total)} in all"
+}
+
+/// The totals across tasks as stats prints them. what: the filter, in words.
+priv fn across_text(all: [bp.json.Field], what: str) -> str {
+    let n = int_of(all, "count") ?? 0
+    if n == 0 {
+        return "No closed tasks$what."
+    }
+    let timed = int_of(all, "with_timeline") ?? 0
+    let out: Vec<str> = []
+    let plural = if n == 1 { "" } else { "s" }
+    out.push("$n closed task$plural$what: ${counts(bp.json.get(all, "outcomes"))}.")
+    let without: Vec<str> = []
+    if bp.json.list(all, "tasks") is .Some(items) {
+        for i in 0..items.len() {
+            if items[i] is .Dict(fields) {
+                if bp.json.s(fields, "timeline") != "whole" {
+                    without.push(bp.json.s(fields, "id").to_owned())
+                }
+            }
+        }
+    }
+    if !without.is_empty() {
+        let line: str = "$timed with a whole timeline; ${without.len()} without one "
+        line.push("(from before they were recorded, or started before): ")
+        for i in 0..without.len() {
+            if i > 0 { line.push(", ") }
+            line.push(without[i])
+        }
+        line.push(". Their phases are unknown and left out.")
+        out.push(line)
+    }
+    out.push("")
+    if timed > 0 {
+        out.push("Time per task, over the $timed with a timeline (share: of all their time)")
+        let space: std.text.Char = std.text.Char(' ')
+        let head: str = "  "
+        std.text.push_pad_end(mut head, "", 28, space)
+        head.push(" ")
+        std.text.push_pad_start(mut head, "median", 8, space)
+        head.push(" ")
+        std.text.push_pad_start(mut head, "total", 8, space)
+        head.push(" ")
+        std.text.push_pad_start(mut head, "share", 6, space)
+        head.push("  slowest")
+        out.push(head)
+        let phases = bp.json.obj(all, "phases")
+        for pi in 0..cmd.stats.totals.PHASES.len() {
+            let k = cmd.stats.totals.PHASES[pi].0
+            let words = cmd.stats.totals.PHASES[pi].1
+            let p = bp.json.obj(phases, k)
+            let slow_ids: Vec<str> = []
+            if bp.json.list(p, "slowest") is .Some(items) {
+                for i in 0..items.len() {
+                    if items[i] is .Dict(fields) {
+                        let x: [bp.json.Field] = fields.view_of()
+                        let secs = int_of(x, "seconds") ?? 0
+                        slow_ids.push("${bp.json.s(x, "id")} ${span(secs)}")
+                    }
+                }
+            }
+            let total = int_of(p, "total") ?? 0
+            let share = int_of(p, "share") ?? 0
+            let med_txt = span_of_opt(bp.json.at(p, "median"))
+            let line: str = "  "
+            std.text.push_pad_end(mut line, words, 28, space)
+            line.push(" ")
+            std.text.push_pad_start(mut line, med_txt, 8, space)
+            line.push(" ")
+            std.text.push_pad_start(mut line, span(total), 8, space)
+            line.push(" ")
+            std.text.push_pad_start(mut line, "${share}", 5, space)
+            line.push("%  ")
+            line.push(std.text.join(slow_ids, ", "))
+            out.push(line)
+        }
+        out.push("")
+    }
+    out.push("From added to closed: ${med_total(bp.json.at(all, "elapsed"), .Span)}")
+    let rounds = med_total(bp.json.at(all, "review_rounds"), .Plain)
+    if timed == 0 {
+        out.push("Review rounds: $rounds")
+    } else {
+        out.push("Review rounds: $rounds (reviews: ${counts(bp.json.get(all, "reviews"))})")
+    }
+    if timed > 0 {
+        let sent = match bp.json.at(all, "tasks_sent_back") {
+            .Some(v) => view_text(v),
+            .None => "missing",
+        }
+        let line: str = "Trips back: ${counts(bp.json.get(all, "trips_back"))} "
+        line.push("($sent of $timed tasks went back at least once)")
+        out.push(line)
+        out.push("Stalls: ${med_total(bp.json.at(all, "stalls"), .Plain)}")
+        out.push("Questions to the person: ${med_total(bp.json.at(all, "questions"), .Plain)}")
+        out.push("Auto-accept refused: ${counts(bp.json.get(all, "accept_refused"))}")
+    }
+    let lines = bp.json.obj(all, "lines")
+    let added_stat = bp.json.obj(lines, "added")
+    let removed_stat = bp.json.obj(lines, "removed")
+    let added_total = int_of(added_stat, "total") ?? 0
+    let removed_total = int_of(removed_stat, "total") ?? 0
+    let commits_txt = med_total(bp.json.at(all, "commits"), .Plain)
+    out.push("Changes: commits $commits_txt; lines +$added_total −$removed_total in all")
+    std.text.join(out, "\n")
+}
+
+priv fn span_of_opt(v: Option<view bp.json.Value>) -> str {
+    match v {
+        .Some(.Int(n)) => span(n),
+        _ => "-",
+    }
+}

@@ -1,0 +1,71 @@
+namespace board.screen
+
+priv fn term(w: u16, h: u16) -> Term {
+    let t = Term.new()
+    let out = std.bytes.Bytes.new()
+    t.fit(w, h, mut out)
+    t
+}
+
+priv fn shown(mut t: Term) -> str {
+    let out = std.bytes.Bytes.new()
+    t.present(mut out)
+    out.to_str() ?? "?"
+}
+
+test "text is cut at its room and at the row's end, control characters left out" {
+    let b = Buffer.empty(rect(0, 0, 6, 2))
+    assert b.set_string(1, 0, "abcdefgh", 100, Style.new()) == 6
+    assert b.set_string(0, 1, "a\tb\x1bc", 2, Style.new()) == 2
+    assert b.row(0) == " abcde"
+    assert b.row(1) == "ab    "
+}
+
+test "a line's style is under its spans', and a colour not named stays" {
+    let b = Buffer.empty(rect(0, 0, 8, 1))
+    b.set_style(rect(0, 0, 8, 1), Style.new().on(.DarkGray))
+    let l = Line { spans: [span("a", Style.new().plus(BOLD)), raw("b")], style: Style.new().ink(.Yellow) }
+    assert b.set_line(0, 0, l, 8) == 2
+    assert b.cell(0, 0).fg == .Yellow && b.cell(0, 0).bg == .DarkGray && b.cell(0, 0).mods == BOLD
+    assert b.cell(1, 0).mods == 0 && b.cell(2, 0).fg == .Reset
+}
+
+test "patching keeps what the other doesn't name" {
+    let s = Style.new().ink(.Red).plus(BOLD | DIM)
+    assert s.patch(Style.new().minus(DIM)) == Style { fg: .Some(.Red), bg: .None, add: BOLD, sub: DIM }
+    assert s.patch(Style.reset()).add == 0
+}
+
+test "only the cells that changed are written" {
+    let t = term(10, 2)
+    let _ = t.frame.buf.set_string(0, 0, "hello", 10, Style.new())
+    assert shown(mut t) == "\x1b[1;1Hhello\x1b[?25l"
+    let _ = t.frame.buf.set_string(0, 0, "hexlo", 10, Style.new())
+    assert shown(mut t) == "\x1b[1;3Hx"
+    assert shown(mut t) == "\x1b[1;1H     "
+}
+
+test "styles are written once, a dim after a bold is dim alone" {
+    let t = term(10, 1)
+    let _ = t.frame.buf.set_string(0, 0, "ab", 10, Style.new().plus(BOLD).ink(.Yellow))
+    let _ = t.frame.buf.set_string(2, 0, "c", 10, Style.new().plus(DIM))
+    assert shown(mut t) == "\x1b[1;1H\x1b[1;38;5;3mab\x1b[22;2;39mc\x1b[0m\x1b[?25l"
+}
+
+test "the cursor shows where it's put, and is told of again only when it changes" {
+    let t = term(4, 1)
+    t.frame.cursor = .Some((2, 0))
+    assert shown(mut t) == "\x1b[?25h\x1b[1;3H"
+    t.frame.cursor = .Some((3, 0))
+    assert shown(mut t) == "\x1b[1;4H"
+    assert shown(mut t) == "\x1b[?25l"
+}
+
+test "a wide character blanks the cell after it" {
+    let t = term(6, 1)
+    let _ = t.frame.buf.set_string(0, 0, "abcd", 6, Style.new())
+    let _ = shown(mut t)
+    let _ = t.frame.buf.set_string(0, 0, "コcd", 6, Style.new())
+    assert t.frame.buf.row(0) == "コ cd  "
+    assert shown(mut t) == "\x1b[1;1Hコ"
+}

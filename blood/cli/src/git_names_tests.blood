@@ -1,0 +1,29 @@
+namespace cmd.git_names
+
+test "numstat reads each name as it is" {
+    let out = "1\t0\tprompts/café \"x\".md\u{0}-\t-\timg.png\u{0}2\t3\ta\tb\nc.rs\u{0}"
+    assert numstat_of(out) == [
+        Changed { lines: .Some(1), path: "prompts/café \"x\".md" },
+        Changed { lines: .None, path: "img.png" },
+        Changed { lines: .Some(5), path: "a\tb\nc.rs" },
+    ]
+    assert numstat_of("").is_empty()
+}
+
+test "names are split at nul" {
+    assert names_of("a b.md\u{0}c\nd\u{0}\u{0}") == ["a b.md", "c\nd"]
+    assert names_of("").is_empty()
+}
+
+test "a name shown escapes what isnt printable" {
+    assert shown("docs/café \"x\" \\.md") == "docs/café \"x\" \\.md"
+    assert shown("a\tb\nc\u{1b}d") == "a\\tb\\nc\\u{1b}d"
+    assert listed(["a\nb", "c d"]) == "a\\nb, c d"
+}
+
+test "unquote decodes gits c style quoting" {
+    let (plain, plain_rest) = unquote("a/plain b/plain")
+    assert plain == "a/plain b/plain" && plain_rest == ""
+    let (path, rest) = unquote("\"a/caf\\303\\251 \\\"q\\\"\\\\\\t\\n.md\" \"b/x\"")
+    assert path == "a/café \"q\"\\\t\n.md" && rest == " \"b/x\""
+}

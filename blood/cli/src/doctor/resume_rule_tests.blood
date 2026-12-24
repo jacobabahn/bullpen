@@ -1,0 +1,93 @@
+/// rex_config_check.json is `rex config check --json`'s rules for a config with the rule in
+/// docs/opencode.md (A Rex restart), Rex's built-in opencode rule beside it.
+namespace cmd.doctor.resume_rule
+
+priv fn rules() -> Vec<bp.json.Value> needs { bp.Sys } {
+    let text = std.sys.Fs.read_text("../cli/src/doctor/tests/rex_config_check.json") ?? ""
+    let v = bp.json.parse(text) ?? .Null
+    let .Some(.List(items)) = bp.json.in_(v, "resume_rules") else { return [] }
+    let out: Vec<bp.json.Value> = []
+    for x in items { out.push(x.clone()) }
+    out
+}
+
+priv fn cfg(words: [str]) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("coordinator_cmd", bp.json.of_strs(words)),
+        bp.json.of("worker", bp.json.of_strs(words)),
+        bp.json.of("reviewer", bp.json.of_strs(["claude"])),
+    ]
+}
+
+test "the documented rule brings back what bullpen starts" {
+    provide { bp.Testing } {
+        let all = started(cfg(["opencode", "--standalone", "--auto"]))
+        let keys: Vec<str> = []
+        for item in all { keys.push(item.0.clone()) }
+        assert keys == ["coordinator_cmd", "worker"]
+        let rs = rules()
+        assert brings_back(rs[0], all[0].1) is .None // the built-in rule detects nothing
+        assert brings_back(rs[1], all[0].1) == .Some(("opencode-bullpen", true))
+        assert said(rs, all)
+            == ("ok", "Rex brings them back after a restart, by your rule opencode-bullpen")
+        let path: Vec<str> = ["/home/u/.opencode/bin/opencode", "--session", "ses_a"]
+        assert brings_back(rs[1], path) is .Some(_) // found by its name
+    }
+}
+
+test "a command with a flag the rule doesnt list or no rule is missing it" {
+    provide { bp.Testing } {
+        let rs = rules()
+        let all = started(cfg(["opencode", "--standalone", "--auto", "--print-logs"]))
+        let (state, text) = said(rs, all)
+        assert state == "warn"
+        assert text.starts_with("a Rex restart won't bring OpenCode agents back")
+        assert text.ends_with("none matches config.json's coordinator_cmd")
+        let none = said(rs[..1], started(cfg(["opencode"])))
+        assert none.0 == "warn"
+        assert started(cfg(["claude"])).is_empty()
+    }
+}
+
+priv fn rule_with_prompt_keep(move rule: bp.json.Value) -> bp.json.Value {
+    match move rule {
+        .Dict(top) => {
+            let .Some(inner) = bp.json.take_obj(mut top, "rule") else { return .Dict(top) }
+            let .Some(flags) = bp.json.take_obj(mut inner, "flags") else { return .Dict(top) }
+            bp.json.set(mut flags, "--prompt", bp.json.dict([
+                bp.json.of("1", .Str("keep")),
+                bp.json.of("values", .Int(1)),
+            ]))
+            bp.json.set(mut inner, "flags", .Dict(flags))
+            bp.json.set(mut top, "rule", .Dict(inner))
+            .Dict(top)
+        },
+        other => other,
+    }
+}
+
+test "a rule that keeps its first message would send it again" {
+    provide { bp.Testing } {
+        let rs = rules()
+        let rule = rule_with_prompt_keep(move rs[1].clone())
+        let all = started(cfg(["opencode", "--auto"]))
+        assert brings_back(rule, all[0].1) == .Some(("opencode-bullpen", false))
+        let one: Vec<bp.json.Value> = [rule]
+        let (state, text) = said(one, all)
+        assert state == "warn"
+        assert text.contains("would send config.json's coordinator_cmd its first message again")
+    }
+}
+
+test "words match as rex matches them" {
+    provide { bp.Testing } {
+        let rs = rules()
+        let rule = rs[1].clone()
+        assert brings_back(rule, ["opencode", "--auto", "--session", "ses_a"]) is .Some(_)
+        assert brings_back(rule, ["opencode", "--session", "ses_a", "extra"]) is .None
+        assert brings_back(rule, ["opencode", "--session"]) is .None
+        assert brings_back(rule, ["opencode", "--session", "--auto"]) is .None
+        assert brings_back(rule, ["agy", "--session", "ses_a"]) is .None
+        assert brings_back(rule, ["opencode", "--prompt=hi", "--session", "ses_a"]) is .Some(_)
+    }
+}

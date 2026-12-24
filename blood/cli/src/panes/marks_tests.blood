@@ -1,0 +1,16 @@
+namespace cmd.panes.marks
+
+priv fn mark(status: str, agents: u64) -> Option<cmd.rex.labels.Mark> {
+    mark_of([bp.json.of("id", .Str("BP-3")), bp.json.of("status", bp.json.text(status))], agents)
+}
+
+test "needs you then ready then sub-agents while working" {
+    assert mark("needs", 2) == .Some(.Needs)
+    assert mark("stopped", 0) == .Some(.Needs)
+    assert mark("ready", 0) == .Some(.Ready)
+    assert mark("finished", 0) == .Some(.Ready)
+    assert mark("working", 2) == .Some(.Agents(2))
+    assert mark("working", 0) is .None
+    assert mark("review", 1) is .None
+    assert mark("triage", 0) is .None
+}

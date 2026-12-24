@@ -1,0 +1,123 @@
+/// The workers tab (Tab): a capsule in its coordinator's workers tab (`bullpen: <repo>
+/// workers`), one tab per coordinator, made without taking focus the first time a pane
+/// goes there and found again by its label. Shown and hidden as any capsule: `go`
+/// switches to the tab, the hide key minimizes it and goes back to the board's tab. Rex
+/// keeps one pane up in a tab that has only floating ones, so the last one up there
+/// stays up. Rex closes the tab when its last pane closes.
+namespace cmd.panes.tab
+
+/// Where a pane floats in a workers tab: nearly all of it, as the tab holds nothing else.
+const TAB_BOUNDS: [f64; 4] = [0.02, 0.02, 0.96, 0.9]
+
+/// The label of coordinator c's workers tab: the first coordinator's has no ID in it.
+pub fn tab_label(repo: bp.repo.Repo, c: [bp.json.Field]) -> str {
+    let cid = if bp.json.yes(c, "id") { bp.json.py_str(bp.json.cloned(c, "id")) } else { "" }
+    "bullpen: ${repo.name()} workers${if cid.is_empty() || cid == "c1" { "" } else { " $cid" }}"
+}
+
+/// The window ID of coordinator c's workers tab, or None.
+priv fn workers_tab(repo: bp.repo.Repo, seen: cmd.panes.View, c: [bp.json.Field]) -> Option<str> {
+    let label = tab_label(repo, c)
+    let .Some(v) = seen.rex else { return .None }
+    if bp.json.yes(seen.tabs, label) { return .Some(bp.json.py_str(bp.json.cloned(seen.tabs, label))) }
+    for w in cmd.rex.dicts(v, "windows") {
+        if bp.json.has(w, "label") && bp.json.s(w, "label") == label {
+            return .Some(bp.json.py_str(bp.json.cloned(w, "window_id")))
+        }
+    }
+    .None
+}
+
+/// What asks for a block of spec, on a layer of its own in window w.
+priv fn in_tab(w: str, spec: bp.json.Value) -> bp.json.Value {
+    .Dict([
+        bp.json.of("window_id", bp.json.text(w)),
+        bp.json.of("bounds", cmd.panes.bounds(TAB_BOUNDS)),
+        bp.json.of("layout", .Dict([bp.json.of("block", spec.clone())])),
+    ])
+}
+
+/// What asks for a block of spec in a new tab, without taking focus.
+priv fn new_tab(label: str, spec: bp.json.Value) -> bp.json.Value {
+    .Dict([
+        bp.json.of("focus", .Bool(false)),
+        bp.json.of("window_label", bp.json.text(label)),
+        bp.json.of("layout", .Dict([bp.json.of("block", spec.clone())])),
+    ])
+}
+
+pub fn place(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    spec: bp.json.Value,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let seen = cmd.panes.View { rex: cmd.rex.rex_view(session)? }
+    let c = cmd.coordinators.home_of(repo, t)?
+    if workers_tab(repo, seen, c) is .Some(w) {
+        let r = cmd.panes.float.call(session, "session.new_layer", in_tab(w, spec))?
+        let _ = cmd.rex.set_layer(session, cmd.panes.float.key(r, "layer_id")?, "minimized", false)?
+        return cmd.panes.float.first_block(r)?
+    }
+    let made = cmd.panes.float.call(session, "session.new_window", new_tab(tab_label(repo, c), spec))?
+    let block = cmd.panes.float.first_block(made)?
+    let _ = cmd.panes.float.float(session, block, cmd.panes.bounds(TAB_BOUNDS))?
+    block // the tab's only pane: it stays up
+}
+
+pub fn keep_home(
+    repo: bp.repo.Repo,
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    c: [bp.json.Field],
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let w = workers_tab(repo, seen, c)
+    let .Some(at) = cmd.rex.find_pane(cmd.rex.lent(seen.rex), block, "") else { return .None }
+    if at.window == w { return .None }
+    if into_tab(repo, session, mut seen, block, c, w)? { at.window.clone() } else { .None }
+}
+
+/// Move block, a pane, into coordinator c's workers tab (w, or a new one), floating. Rex
+/// places a block only beside another, and one placed beside a floating block joins its
+/// layer: so it's placed beside a stand-in, on a layer (or in a tab) of its own, which
+/// then closes. Did it move?
+priv fn into_tab(
+    repo: bp.repo.Repo,
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    c: [bp.json.Field],
+    w: Option<str>,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let sleep: bp.json.Value = .Dict([bp.json.of("command", .List([.Str("sleep"), .Str("60")]))])
+    let spec: bp.json.Value = .Dict([
+        bp.json.of("flavor", .Str(bp.settings.TERMINAL)),
+        bp.json.of("label", .Str("bullpen: stand-in")),
+        bp.json.of("options", sleep),
+    ])
+    let label = tab_label(repo, c)
+    let made = match w {
+        .Some(id) => cmd.rex.rex_api(session, "session.new_layer", in_tab(id, spec), false)?,
+        .None => cmd.rex.rex_api(session, "session.new_window", new_tab(label, spec), false)?,
+    }
+    let .Some(r) = made else { return false }
+    if !bp.json.truthy(r) { return false }
+    if w.is_none() && seen.rex.is_some() {
+        // later panes go there too
+        let id: bp.json.Value = if bp.json.in_(r, "window_id") is .Some(v) { v.to_owned() } else { .Null }
+        bp.json.set(mut seen.tabs, label, id)
+    }
+    let stand_in = cmd.panes.float.first_block(r)?
+    let to: bp.json.Value = .Dict([
+        bp.json.of("block_id", bp.json.text(block)),
+        bp.json.of("anchor_block_id", bp.json.text(stand_in)),
+    ])
+    let moved = cmd.rex.rex_api(session, "session.move_block", to, false)?.is_some()
+    if moved && w.is_none() { let _ = cmd.panes.float.float(session, block, cmd.panes.bounds(TAB_BOUNDS))? }
+    cmd.rex.rex_close(session, stand_in)?
+    if moved && w.is_some() {
+        let _ = cmd.rex.set_layer(session, cmd.panes.float.key(r, "layer_id")?, "minimized", false)?
+    }
+    moved
+}

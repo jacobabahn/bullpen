@@ -1,0 +1,34 @@
+/// The font files built in, out of the binary (`fonts.c` embeds them).
+namespace draw.fonts
+
+@derive(Copy, Eq)
+pub enum File {
+    /// Inter, regular
+    Regular
+    /// Inter, semibold
+    Semibold
+    /// JetBrains Mono NL, regular: the tour's code (SIL Open Font License,
+    /// fonts/JetBrainsMono-LICENSE.txt)
+    Mono
+}
+
+/// The file's bytes, a copy.
+pub fn bytes(f: File) -> Vec<u8> needs { bp.Sys } {
+    let which: u32 = match f {
+        .Regular => 0,
+        .Semibold => 1,
+        .Mono => 2,
+    }
+    let out = std.bytes.Bytes.zeroed(bp.LibC.font_len(which).to_u64()).into_vec()
+    bp.LibC.font_copy(which, mut out)
+    out
+}
+
+test "the built-in fonts are TrueType files, whole" {
+    provide { bp.Sys } {
+        assert bytes(.Regular).len() == 411640
+        assert bytes(.Semibold).len() == 419744
+        let f = bytes(.Mono)
+        assert f.len() == 208576 && f[0] == 0 && f[1] == 1 && f[2] == 0 && f[3] == 0
+    }
+}

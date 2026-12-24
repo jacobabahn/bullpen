@@ -1,0 +1,888 @@
+/// A path's stroke as a path to fill (tiny-skia-path's stroker.rs), for butt and round ends and
+/// mitred corners.
+namespace draw.skia.stroker
+
+const QUAD_RECURSIVE_LIMIT: u64 = 3
+const RECURSIVE_LIMITS: [i32; 4] = [5 * 3, 26 * 3, 11 * 3, 11 * 3]
+
+@derive(Copy, Eq)
+priv enum ReductionType {
+    Point
+    Line
+    Quad
+    Degenerate
+    Degenerate2
+    Degenerate3
+}
+
+@derive(Copy, Eq)
+priv enum StrokeType {
+    Outer
+    Inner
+}
+
+@derive(Copy, Eq)
+priv enum ResultType {
+    Split
+    Degenerate
+    Quad
+}
+
+@derive(Copy, Eq)
+priv enum IntersectRayType {
+    CtrlPt
+    ResultType
+}
+
+@derive(Copy, Eq)
+priv enum AngleType {
+    Nearly180
+    Sharp
+    Shallow
+    NearlyLine
+}
+
+@derive(Copy, Eq)
+priv enum Cap {
+    Butt
+    Round
+}
+
+@derive(Copy, Eq)
+priv enum Join {
+    Miter
+    Bevel
+    Round
+}
+
+@derive(Copy)
+priv enum PathSegment {
+    MoveTo(draw.skia.Point)
+    LineTo(draw.skia.Point)
+    QuadTo(draw.skia.Point, draw.skia.Point)
+    CubicTo(draw.skia.Point, draw.skia.Point, draw.skia.Point)
+    Close
+}
+
+@derive(Copy)
+priv struct SegIter {
+    verb_index: u64
+    points_index: u64
+    is_auto_close: bool
+    last_move_to: draw.skia.Point
+    last_point: draw.skia.Point
+}
+
+priv struct PathStroker {
+    radius: f32
+    inv_miter_limit: f32
+    res_scale: f32
+    inv_res_scale: f32
+    inv_res_scale_squared: f32
+
+    first_normal: draw.skia.Point
+    prev_normal: draw.skia.Point
+    first_unit_normal: draw.skia.Point
+    prev_unit_normal: draw.skia.Point
+
+    first_pt: draw.skia.Point
+    prev_pt: draw.skia.Point
+
+    first_outer_pt: draw.skia.Point
+    first_outer_pt_index_in_contour: u64
+    segment_count: i32
+    prev_is_line: bool
+
+    capper: Cap
+    joiner: Join
+
+    inner: draw.skia.PathBuilder
+    outer: draw.skia.PathBuilder
+    cusper: draw.skia.PathBuilder
+
+    stroke_type: StrokeType
+
+    recursion_depth: i32
+    found_tangents: bool
+    join_completed: bool
+}
+
+priv fn new_stroker() -> PathStroker {
+    PathStroker {
+        radius: 0.0,
+        inv_miter_limit: 0.0,
+        res_scale: 1.0,
+        inv_res_scale: 1.0,
+        inv_res_scale_squared: 1.0,
+
+        first_normal: draw.skia.ZERO,
+        prev_normal: draw.skia.ZERO,
+        first_unit_normal: draw.skia.ZERO,
+        prev_unit_normal: draw.skia.ZERO,
+
+        first_pt: draw.skia.ZERO,
+        prev_pt: draw.skia.ZERO,
+
+        first_outer_pt: draw.skia.ZERO,
+        first_outer_pt_index_in_contour: 0,
+        segment_count: -1,
+        prev_is_line: false,
+
+        capper: .Butt,
+        joiner: .Miter,
+
+        inner: draw.skia.PathBuilder.new(),
+        outer: draw.skia.PathBuilder.new(),
+        cusper: draw.skia.PathBuilder.new(),
+
+        stroke_type: .Outer,
+
+        recursion_depth: 0,
+        found_tangents: false,
+        join_completed: false,
+    }
+}
+
+priv fn clear_builder(mut b: draw.skia.PathBuilder) {
+    b.verbs.clear()
+    b.points.clear()
+    b.last_move_to_index = 0
+    b.move_to_required = true
+}
+
+priv fn nonzero_positive_f32(n: f32) -> Option<f32> {
+    if n.is_finite() && n > 0.0 { .Some(n) } else { .None }
+}
+
+/// The outline of `path` stroked. `res_scale` is how much what's drawn is scaled up: 1 here.
+pub fn stroke(path: draw.skia.Path, how: draw.skia.Stroke, res_scale: f32) -> Option<draw.skia.Path> {
+    let .Some(width) = nonzero_positive_f32(how.width) else { return .None }
+    let s = new_stroker()
+    stroke_inner(mut s, path, width, draw.skia.MITER_LIMIT, how.line_cap, .Miter, res_scale)
+}
+
+priv fn stroke_inner(
+    mut s: PathStroker,
+    path: draw.skia.Path,
+    width: f32,
+    miter_limit: f32,
+    line_cap: draw.skia.LineCap,
+    line_join0: Join,
+    res_scale: f32,
+) -> Option<draw.skia.Path> {
+    let line_join = line_join0
+    let inv_miter_limit = 0.0
+
+    if line_join == .Miter {
+        if miter_limit <= 1.0 {
+            line_join = .Bevel
+        } else {
+            inv_miter_limit = draw.skia.geometry.invert(miter_limit)
+        }
+    }
+
+    s.res_scale = res_scale
+    s.inv_res_scale = draw.skia.geometry.invert(res_scale * 4.0)
+    s.inv_res_scale_squared = draw.skia.geometry.sqr(s.inv_res_scale)
+
+    s.radius = draw.skia.geometry.half(width)
+    s.inv_miter_limit = inv_miter_limit
+
+    s.first_normal = draw.skia.ZERO
+    s.prev_normal = draw.skia.ZERO
+    s.first_unit_normal = draw.skia.ZERO
+    s.prev_unit_normal = draw.skia.ZERO
+
+    s.first_pt = draw.skia.ZERO
+    s.prev_pt = draw.skia.ZERO
+
+    s.first_outer_pt = draw.skia.ZERO
+    s.first_outer_pt_index_in_contour = 0
+    s.segment_count = -1
+    s.prev_is_line = false
+
+    s.capper = cap_factory(line_cap)
+    s.joiner = join_factory(line_join)
+
+    clear_builder(mut s.inner)
+    s.inner.verbs.reserve(path.verbs.len())
+    s.inner.points.reserve(path.points.len())
+
+    clear_builder(mut s.outer)
+    s.outer.verbs.reserve(path.verbs.len() * 3)
+    s.outer.points.reserve(path.points.len() * 3)
+
+    clear_builder(mut s.cusper)
+
+    s.stroke_type = .Outer
+
+    s.recursion_depth = 0
+    s.found_tangents = false
+    s.join_completed = false
+
+    let last_segment_is_line = false
+    let it = SegIter {
+        verb_index: 0,
+        points_index: 0,
+        is_auto_close: true,
+        last_move_to: draw.skia.ZERO,
+        last_point: draw.skia.ZERO,
+    }
+    while next_segment(path, it) is .Some((next, segment)) {
+        it = next
+        match segment {
+            .MoveTo(p) => {
+                move_to(mut s, p)
+            },
+            .LineTo(p) => {
+                line_to(mut s, path, p, .Some(it))
+                last_segment_is_line = true
+            },
+            .QuadTo(p1, p2) => {
+                quad_to(mut s, path, p1, p2)
+                last_segment_is_line = false
+            },
+            .CubicTo(p1, p2, p3) => {
+                cubic_to(mut s, path, p1, p2, p3)
+                last_segment_is_line = false
+            },
+            .Close => {
+                if line_cap != .Butt {
+                    if has_only_move_to(s) {
+                        line_to(mut s, path, move_to_pt(s), .None)
+                        last_segment_is_line = true
+                        continue
+                    }
+
+                    if is_current_contour_empty(s) {
+                        last_segment_is_line = true
+                        continue
+                    }
+                }
+
+                close(mut s, last_segment_is_line)
+            },
+        }
+    }
+
+    finish(mut s, last_segment_is_line)
+}
+
+priv fn move_to_pt(s: PathStroker) -> draw.skia.Point { s.first_pt }
+
+priv fn move_to(mut s: PathStroker, p: draw.skia.Point) {
+    if s.segment_count > 0 {
+        finish_contour(mut s, false, false)
+    }
+
+    s.segment_count = 0
+    s.first_pt = p
+    s.prev_pt = p
+    s.join_completed = false
+}
+
+priv fn line_to(
+    mut s: PathStroker,
+    path: draw.skia.Path,
+    p: draw.skia.Point,
+    iter: Option<SegIter>,
+) {
+    let teeny_line = s.prev_pt.equals_within_tolerance(
+        p,
+        draw.skia.geometry.SCALAR_NEARLY_ZERO * s.inv_res_scale,
+    )
+    if s.capper == .Butt && teeny_line { return }
+
+    if teeny_line {
+        let stop = s.join_completed
+        if !stop {
+            if iter is .Some(it) {
+                stop = has_valid_tangent(path, it)
+            }
+        }
+        if stop { return }
+    }
+
+    let normal = draw.skia.ZERO
+    let unit_normal = draw.skia.ZERO
+    if !pre_join_to(mut s, p, true, mut normal, mut unit_normal) { return }
+
+    s.outer.line_to(p.x + normal.x, p.y + normal.y)
+    s.inner.line_to(p.x - normal.x, p.y - normal.y)
+
+    post_join_to(mut s, p, normal, unit_normal)
+}
+
+priv fn quad_to(
+    mut s: PathStroker,
+    path: draw.skia.Path,
+    p1: draw.skia.Point,
+    p2: draw.skia.Point,
+) {
+    let quad = [s.prev_pt, p1, p2]
+    let (reduction, reduction_type) = check_quad_linear(quad)
+    if reduction_type == .Point {
+        line_to(mut s, path, p2, .None)
+        return
+    }
+
+    if reduction_type == .Line {
+        line_to(mut s, path, p2, .None)
+        return
+    }
+
+    if reduction_type == .Degenerate {
+        line_to(mut s, path, reduction, .None)
+        let save_joiner = s.joiner
+        s.joiner = .Round
+        line_to(mut s, path, p2, .None)
+        s.joiner = save_joiner
+        return
+    }
+
+    let normal_ab = draw.skia.ZERO
+    let unit_ab = draw.skia.ZERO
+    let normal_bc = draw.skia.ZERO
+    let unit_bc = draw.skia.ZERO
+    if !pre_join_to(mut s, p1, false, mut normal_ab, mut unit_ab) {
+        line_to(mut s, path, p2, .None)
+        return
+    }
+
+    let quad_points = quad_construct_default()
+    init_quad(mut s, .Outer, 0.0, 1.0, mut quad_points)
+    let _ = quad_stroke(mut s, quad, mut quad_points)
+    init_quad(mut s, .Inner, 0.0, 1.0, mut quad_points)
+    let _ = quad_stroke(mut s, quad, mut quad_points)
+
+    let ok = set_normal_unit_normal(
+        quad[1],
+        quad[2],
+        s.res_scale,
+        s.radius,
+        mut normal_bc,
+        mut unit_bc,
+    )
+    if !ok {
+        normal_bc = normal_ab
+        unit_bc = unit_ab
+    }
+
+    post_join_to(mut s, p2, normal_bc, unit_bc)
+}
+
+priv fn cubic_to(
+    mut s: PathStroker,
+    path: draw.skia.Path,
+    pt1: draw.skia.Point,
+    pt2: draw.skia.Point,
+    pt3: draw.skia.Point,
+) {
+    let cubic = [s.prev_pt, pt1, pt2, pt3]
+    let reduction: [draw.skia.Point; 3] = [draw.skia.ZERO, draw.skia.ZERO, draw.skia.ZERO]
+    let tangent_pt = draw.skia.ZERO
+    let reduction_type = check_cubic_linear(cubic, mut reduction, mut tangent_pt)
+    if reduction_type == .Point {
+        line_to(mut s, path, pt3, .None)
+        return
+    }
+
+    if reduction_type == .Line {
+        line_to(mut s, path, pt3, .None)
+        return
+    }
+
+    if reduction_type == .Degenerate
+        || reduction_type == .Degenerate2
+        || reduction_type == .Degenerate3
+    {
+        line_to(mut s, path, reduction[0], .None)
+        let save_joiner = s.joiner
+        s.joiner = .Round
+        if reduction_type == .Degenerate2 || reduction_type == .Degenerate3 {
+            line_to(mut s, path, reduction[1], .None)
+        }
+
+        if reduction_type == .Degenerate3 {
+            line_to(mut s, path, reduction[2], .None)
+        }
+
+        line_to(mut s, path, pt3, .None)
+        s.joiner = save_joiner
+        return
+    }
+
+    let normal_ab = draw.skia.ZERO
+    let unit_ab = draw.skia.ZERO
+    let normal_cd = draw.skia.ZERO
+    let unit_cd = draw.skia.ZERO
+    if !pre_join_to(mut s, tangent_pt, false, mut normal_ab, mut unit_ab) {
+        line_to(mut s, path, pt3, .None)
+        return
+    }
+
+    let t_values = draw.skia.geometry.new_t_values()
+    let t_count = draw.skia.geometry.find_cubic_inflections(cubic, mut t_values)
+    let last_t = 0.0
+    for index in 0..=t_count {
+        let next_t = if index < t_count { t_values[index] } else { 1.0 }
+
+        let quad_points = quad_construct_default()
+        init_quad(mut s, .Outer, last_t, next_t, mut quad_points)
+        let _ = cubic_stroke(mut s, cubic, mut quad_points)
+        init_quad(mut s, .Inner, last_t, next_t, mut quad_points)
+        let _ = cubic_stroke(mut s, cubic, mut quad_points)
+        last_t = next_t
+    }
+
+    if draw.skia.geometry.find_cubic_cusp(cubic) is .Some(cusp) {
+        let cusp_loc = draw.skia.geometry.eval_cubic_pos_at(cubic, cusp)
+        draw.skia.geometry.push_circle(mut s.cusper, cusp_loc.x, cusp_loc.y, s.radius)
+    }
+
+    set_cubic_end_normal(s, cubic, normal_ab, unit_ab, mut normal_cd, mut unit_cd)
+
+    post_join_to(mut s, pt3, normal_cd, unit_cd)
+}
+
+priv fn close(mut s: PathStroker, is_line: bool) {
+    finish_contour(mut s, true, is_line)
+}
+
+priv fn finish_contour(mut s: PathStroker, close_flag: bool, curr_is_line: bool) {
+    if s.segment_count > 0 {
+        if close_flag {
+            apply_joiner(
+                mut s,
+                s.prev_unit_normal,
+                s.prev_pt,
+                s.first_unit_normal,
+                s.prev_is_line,
+                curr_is_line,
+            )
+            s.outer.close()
+
+            let p = s.inner.last_point().unwrap_or(draw.skia.ZERO)
+            s.outer.move_to(p.x, p.y)
+            s.outer.reverse_path_to(s.inner)
+            s.outer.close()
+        } else {
+            let p = s.inner.last_point().unwrap_or(draw.skia.ZERO)
+            apply_capper(mut s, s.prev_pt, s.prev_normal, p)
+            s.outer.reverse_path_to(s.inner)
+
+            apply_capper(mut s, s.first_pt, s.first_normal.neg(), s.first_outer_pt)
+            s.outer.close()
+        }
+
+        if !s.cusper.is_empty() {
+            s.outer.push_path_builder(s.cusper)
+            clear_builder(mut s.cusper)
+        }
+    }
+
+    clear_builder(mut s.inner)
+    s.segment_count = -1
+    s.first_outer_pt_index_in_contour = s.outer.points.len()
+}
+
+priv fn pre_join_to(
+    mut s: PathStroker,
+    p: draw.skia.Point,
+    curr_is_line: bool,
+    mut normal: draw.skia.Point,
+    mut unit_normal: draw.skia.Point,
+) -> bool {
+    let prev_x = s.prev_pt.x
+    let prev_y = s.prev_pt.y
+
+    let normal_set = set_normal_unit_normal(
+        s.prev_pt,
+        p,
+        s.res_scale,
+        s.radius,
+        mut normal,
+        mut unit_normal,
+    )
+    if !normal_set {
+        if s.capper == .Butt {
+            return false
+        }
+
+        normal = draw.skia.pt(s.radius, 0.0)
+        unit_normal = draw.skia.pt(1.0, 0.0)
+    }
+
+    if s.segment_count == 0 {
+        s.first_normal = normal
+        s.first_unit_normal = unit_normal
+        s.first_outer_pt = draw.skia.pt(prev_x + normal.x, prev_y + normal.y)
+
+        s.outer.move_to(s.first_outer_pt.x, s.first_outer_pt.y)
+        s.inner.move_to(prev_x - normal.x, prev_y - normal.y)
+    } else {
+        apply_joiner(mut s, s.prev_unit_normal, s.prev_pt, unit_normal, s.prev_is_line, curr_is_line)
+    }
+    s.prev_is_line = curr_is_line
+    true
+}
+
+priv fn post_join_to(
+    mut s: PathStroker,
+    p: draw.skia.Point,
+    normal: draw.skia.Point,
+    unit_normal: draw.skia.Point,
+) {
+    s.join_completed = true
+    s.prev_pt = p
+    s.prev_unit_normal = unit_normal
+    s.prev_normal = normal
+    s.segment_count += 1
+}
+
+priv fn init_quad(
+    mut s: PathStroker,
+    stroke_type: StrokeType,
+    start: f32,
+    end: f32,
+    mut quad_points: QuadConstruct,
+) {
+    s.stroke_type = stroke_type
+    s.found_tangents = false
+    let _ = qc_init(mut quad_points, start, end)
+}
+
+priv fn finish(mut s: PathStroker, is_line: bool) -> Option<draw.skia.Path> {
+    finish_contour(mut s, false, is_line)
+
+    let buf = draw.skia.PathBuilder.new()
+    std.mem.swap(mut s.outer, mut buf)
+
+    buf.finish()
+}
+
+priv fn has_only_move_to(s: PathStroker) -> bool { s.segment_count == 0 }
+
+priv fn is_current_contour_empty(s: PathStroker) -> bool {
+    s.inner.is_zero_length_since_point(0)
+        && s.outer.is_zero_length_since_point(s.first_outer_pt_index_in_contour)
+}
+
+
+priv fn apply_capper(mut s: PathStroker, pivot: draw.skia.Point, normal: draw.skia.Point, stop: draw.skia.Point) {
+    match s.capper {
+        .Butt => butt_capper(pivot, normal, stop, mut s.outer),
+        .Round => round_capper(pivot, normal, stop, mut s.outer),
+    }
+}
+
+
+priv fn apply_joiner(
+    mut s: PathStroker,
+    before_unit_normal: draw.skia.Point,
+    pivot: draw.skia.Point,
+    after_unit_normal: draw.skia.Point,
+    prev_is_line: bool,
+    curr_is_line: bool,
+) {
+    let radius = s.radius
+    let inv_miter_limit = s.inv_miter_limit
+    match s.joiner {
+        .Miter => miter_joiner(
+            before_unit_normal,
+            pivot,
+            after_unit_normal,
+            radius,
+            inv_miter_limit,
+            prev_is_line,
+            curr_is_line,
+            mut s.inner,
+            mut s.outer,
+        ),
+        .Bevel => bevel_joiner(
+            before_unit_normal,
+            pivot,
+            after_unit_normal,
+            radius,
+            inv_miter_limit,
+            prev_is_line,
+            curr_is_line,
+            mut s.inner,
+            mut s.outer,
+        ),
+        .Round => round_joiner(
+            before_unit_normal,
+            pivot,
+            after_unit_normal,
+            radius,
+            inv_miter_limit,
+            prev_is_line,
+            curr_is_line,
+            mut s.inner,
+            mut s.outer,
+        ),
+    }
+}
+
+priv fn is_clockwise(before: draw.skia.Point, after: draw.skia.Point) -> bool {
+    before.x * after.y > before.y * after.x
+}
+
+priv fn dot_to_angle_type(dot: f32) -> AngleType {
+    if dot >= 0.0 {
+        if draw.skia.geometry.is_nearly_zero(1.0 - dot) {
+            .NearlyLine
+        } else {
+            .Shallow
+        }
+    } else {
+        if draw.skia.geometry.is_nearly_zero(1.0 + dot) {
+            .Nearly180
+        } else {
+            .Sharp
+        }
+    }
+}
+
+priv fn handle_inner_join(pivot: draw.skia.Point, after: draw.skia.Point, mut inner: draw.skia.PathBuilder) {
+    inner.line_to(pivot.x, pivot.y)
+    inner.line_to(pivot.x - after.x, pivot.y - after.y)
+}
+
+priv fn bevel_joiner(
+    before_unit_normal: draw.skia.Point,
+    pivot: draw.skia.Point,
+    after_unit_normal: draw.skia.Point,
+    radius: f32,
+    inv_miter_limit: f32,
+    prev_is_line: bool,
+    curr_is_line: bool,
+    mut inner: draw.skia.PathBuilder,
+    mut outer: draw.skia.PathBuilder,
+) {
+    let after0 = after_unit_normal.scaled(radius)
+
+    if !is_clockwise(before_unit_normal, after_unit_normal) {
+        let after = after0.neg()
+        inner.line_to(pivot.x + after.x, pivot.y + after.y)
+        handle_inner_join(pivot, after, mut outer)
+    } else {
+        outer.line_to(pivot.x + after0.x, pivot.y + after0.y)
+        handle_inner_join(pivot, after0, mut inner)
+    }
+}
+
+priv fn round_joiner(
+    before_unit_normal: draw.skia.Point,
+    pivot: draw.skia.Point,
+    after_unit_normal: draw.skia.Point,
+    radius: f32,
+    inv_miter_limit: f32,
+    prev_is_line: bool,
+    curr_is_line: bool,
+    mut inner: draw.skia.PathBuilder,
+    mut outer: draw.skia.PathBuilder,
+) {
+    let dot_prod = before_unit_normal.dot(after_unit_normal)
+    let angle_type = dot_to_angle_type(dot_prod)
+
+    if angle_type == .NearlyLine {
+        return
+    }
+
+    let before = before_unit_normal
+    let after = after_unit_normal
+    let dir = draw.skia.geometry.PathDirection.CW
+    let swapped = false
+
+    if !is_clockwise(before, after) {
+        swapped = true
+        before = before.neg()
+        after = after.neg()
+        dir = draw.skia.geometry.PathDirection.CCW
+    }
+
+    let ts = draw.skia.geometry.Transform.from_row(radius, 0.0, 0.0, radius, pivot.x, pivot.y)
+
+    let conics = [draw.skia.geometry.Conic.empty(); 5]
+    let conics_opt = draw.skia.geometry.Conic.build_unit_arc(before, after, dir, ts, mut conics)
+    if conics_opt is .Some(conic_count) {
+        for i in 0..conic_count {
+            let conic = conics[i]
+            if swapped {
+                draw.skia.geometry.conic_points_to(
+                    mut inner,
+                    conic.points[1],
+                    conic.points[2],
+                    conic.weight,
+                )
+            } else {
+                draw.skia.geometry.conic_points_to(
+                    mut outer,
+                    conic.points[1],
+                    conic.points[2],
+                    conic.weight,
+                )
+            }
+        }
+
+        let after_s = after.scaled(radius)
+        if swapped {
+            handle_inner_join(pivot, after_s, mut outer)
+        } else {
+            handle_inner_join(pivot, after_s, mut inner)
+        }
+    }
+}
+
+priv fn miter_joiner(
+    before_unit_normal: draw.skia.Point,
+    pivot: draw.skia.Point,
+    after_unit_normal: draw.skia.Point,
+    radius: f32,
+    inv_miter_limit: f32,
+    prev_is_line: bool,
+    curr_is_line: bool,
+    mut inner: draw.skia.PathBuilder,
+    mut outer: draw.skia.PathBuilder,
+) {
+    let dot_prod = before_unit_normal.dot(after_unit_normal)
+    let angle_type = dot_to_angle_type(dot_prod)
+    let before = before_unit_normal
+    let after = after_unit_normal
+    let curr_line = curr_is_line
+    let mid = draw.skia.ZERO
+
+    if angle_type == .NearlyLine {
+        return
+    }
+
+    if angle_type == .Nearly180 {
+        curr_line = false
+        mid = after.sub(before).scaled(radius / 2.0)
+        do_blunt(mut inner, mut outer, false, pivot, radius, curr_line, after)
+        return
+    }
+
+    let ccw = !is_clockwise(before, after)
+    let swapped = false
+    if ccw {
+        swapped = true
+        before = before.neg()
+        after = after.neg()
+    }
+
+    if dot_prod == 0.0 && inv_miter_limit <= draw.skia.geometry.SCALAR_ROOT_2_OVER_2 {
+        mid = before.add(after).scaled(radius)
+        do_miter(
+            mut inner,
+            mut outer,
+            swapped,
+            pivot,
+            radius,
+            prev_is_line,
+            curr_line,
+            mid,
+            after,
+        )
+        return
+    }
+
+    if angle_type == .Sharp {
+        mid = draw.skia.pt(after.y - before.y, before.x - after.x)
+        if ccw {
+            mid = mid.neg()
+        }
+    } else {
+        mid = draw.skia.pt(before.x + after.x, before.y + after.y)
+    }
+
+    let sin_half_angle = draw.skia.geometry.half(1.0 + dot_prod).sqrt()
+    if sin_half_angle < inv_miter_limit {
+        curr_line = false
+        do_blunt(mut inner, mut outer, swapped, pivot, radius, curr_line, after)
+        return
+    }
+
+    let _ = mid.set_length(radius / sin_half_angle)
+    do_miter(
+        mut inner,
+        mut outer,
+        swapped,
+        pivot,
+        radius,
+        prev_is_line,
+        curr_line,
+        mid,
+        after,
+    )
+}
+
+priv fn do_blunt(
+    mut inner: draw.skia.PathBuilder,
+    mut outer: draw.skia.PathBuilder,
+    swapped: bool,
+    pivot: draw.skia.Point,
+    radius: f32,
+    curr_is_line: bool,
+    after: draw.skia.Point,
+) {
+    let after_s = after.scaled(radius)
+
+    if !curr_is_line {
+        if swapped {
+            inner.line_to(pivot.x + after_s.x, pivot.y + after_s.y)
+        } else {
+            outer.line_to(pivot.x + after_s.x, pivot.y + after_s.y)
+        }
+    }
+
+    if swapped {
+        handle_inner_join(pivot, after_s, mut outer)
+    } else {
+        handle_inner_join(pivot, after_s, mut inner)
+    }
+}
+
+priv fn do_miter(
+    mut inner: draw.skia.PathBuilder,
+    mut outer: draw.skia.PathBuilder,
+    swapped: bool,
+    pivot: draw.skia.Point,
+    radius: f32,
+    prev_is_line: bool,
+    curr_is_line: bool,
+    mid: draw.skia.Point,
+    after: draw.skia.Point,
+) {
+    let after_s = after.scaled(radius)
+
+    if prev_is_line {
+        if swapped {
+            inner.set_last_point(draw.skia.pt(pivot.x + mid.x, pivot.y + mid.y))
+        } else {
+            outer.set_last_point(draw.skia.pt(pivot.x + mid.x, pivot.y + mid.y))
+        }
+    } else {
+        if swapped {
+            inner.line_to(pivot.x + mid.x, pivot.y + mid.y)
+        } else {
+            outer.line_to(pivot.x + mid.x, pivot.y + mid.y)
+        }
+    }
+
+    if !curr_is_line {
+        if swapped {
+            inner.line_to(pivot.x + after_s.x, pivot.y + after_s.y)
+        } else {
+            outer.line_to(pivot.x + after_s.x, pivot.y + after_s.y)
+        }
+    }
+
+    if swapped {
+        handle_inner_join(pivot, after_s, mut outer)
+    } else {
+        handle_inner_join(pivot, after_s, mut inner)
+    }
+}
+

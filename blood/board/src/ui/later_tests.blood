@@ -1,0 +1,84 @@
+namespace board.ui.testing
+
+priv fn item(id: str, state: str, brief: bool) -> board.model.Item {
+    board.model.Item { id: "$id", title: "Idea $id", state: "$state", by: "BP-9", brief }
+}
+
+priv fn queued(id: str) -> board.model.Task { board.model.testing.task_with(id, "todo", "{\"title\": \"Task $id\"}") }
+
+test "the later group is one line under queued" {
+    provide { bp.Testing } {
+        let a = app([queued("BP-1"), task("BP-2", "done")], 0, .Grouped)
+        a.later = [item("L1", "kept", true), item("L2", "kept", false)]
+        a.closed = true
+        a.settle()
+        let s = screen(mut a, 50, 20)
+        assert s[at(s, "Later ·")] == " Later · 2 · next: Idea L1"
+        // after the open groups, before Closed, with a blank row on each side
+        assert at(s, "Queued") < at(s, "Later ·") && at(s, "Later ·") < at(s, "Closed")
+        assert s[at(s, "Later ·") - 1] == ""
+        assert tone_of(mut a, 50, 20, "Later ·") == .Some(.Reset)
+        // something there asks for a yes: it says so, in amber
+        a.later.push(item("L5", "asks", false))
+        let s = screen(mut a, 50, 20)
+        assert has(s, " Later · 3 · 1 to decide (L5)")
+        assert tone_of(mut a, 50, 20, "Later ·") == .Some(board.ui.AMBER)
+        // an empty backlog has no line
+        a.later.clear()
+        let s = screen(mut a, 50, 20)
+        assert !has(s, "Later")
+    }
+}
+
+test "expanded each item has a row and the selected one its keys" {
+    provide { bp.Testing } {
+        let a = app([queued("BP-10")], 0, .Grouped)
+        a.later = [item("L1", "kept", true), item("L2", "asks", false)]
+        a.later_open = true
+        a.sel = .Some("L2")
+        let s = screen(mut a, 60, 20)
+        assert s[at(s, "Later  2")] == " Later  2"
+        // IDs share the tasks' column
+        assert s[at(s, "Idea L1")] == " ◇ L1     Idea L1"
+        assert s[at(s, "Idea L2")].starts_with(" ? L2     Idea L2")
+        assert s[at(s, "Idea L2") + 1] == "   Asks for a yes (from BP-9): y keeps it, n drops it. No"
+        assert s[at(s, "Idea L2") + 2] == "   brief: s asks the coordinator for one."
+        assert tone_of(mut a, 60, 20, "? L2") == .Some(board.ui.AMBER)
+        assert row(s, 0) == " y keep  n drop  s start  J K move                   ? keys"
+        // n asks before it drops: the question above the keys, red, as a task's drop is
+        a.pending = .Some((.DropItem, "L2"))
+        let s = screen(mut a, 60, 20)
+        assert row(s, 1) == " Drop L2 \"Idea L2\"?"
+        assert row(s, 0) == " y drop   any other key cancels"
+        assert tone_of(mut a, 60, 20, "Drop L2") == .Some(.Red)
+        assert tone_of(mut a, 60, 20, "Idea L2") == .Some(.Red)
+        a.pending = .None
+        // the compact layout has the rows too
+        a.cfg.layout = .Compact
+        let s = screen(mut a, 60, 20)
+        assert (s.any { r => r.starts_with(" ? L2     Idea L2") })
+    }
+}
+
+test "a task from the backlog has a dim arrow after its mark" {
+    provide { bp.Testing } {
+        let from = queued("BP-3").with(json(r#"{"from": "L7", "origin": "backlog", "started_by": "c1"}"#))
+        let a = app([from, queued("BP-4")], 0, .Grouped)
+        a.sel = .Some("BP-4")
+        let s = screen(mut a, 60, 20)
+        assert (s.any { r => r.starts_with(" ◌↻BP-3  Task BP-3") })
+        assert (s.any { r => r.starts_with(" ◌ BP-4  Task BP-4") })
+        assert has(s, "From the backlog (L7).")
+    }
+}
+
+test "a board with no tasks still shows the later line" {
+    provide { bp.Testing } {
+        let a = app([], 0, .Grouped)
+        a.later = [item("L1", "kept", false)]
+        let s = screen(mut a, 50, 20)
+        assert s[2..6] == [
+            " No tasks yet.", " Tell the coordinator what you want done.", "", " Later · 1 · next: Idea L1"
+        ]
+    }
+}

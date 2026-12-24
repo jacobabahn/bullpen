@@ -1,0 +1,128 @@
+namespace cmd.stepper.look.ink
+
+test "code spans are words and punctuation after them is glued" {
+    let ws = words("`Score` gains `worth` (`yes`, `no`), then more")
+    let want: Vec<Word> = [
+        Word { text: "Score", code: true, glued: false },
+        Word { text: "gains", code: false, glued: false },
+        Word { text: "worth", code: true, glued: false },
+        Word { text: "(", code: false, glued: false },
+        Word { text: "yes", code: true, glued: true },
+        Word { text: ",", code: false, glued: true },
+        Word { text: "no", code: true, glued: false },
+        Word { text: "),", code: false, glued: true },
+        Word { text: "then", code: false, glued: false },
+        Word { text: "more", code: false, glued: false },
+    ]
+    assert ws == want
+}
+
+test "a long code span breaks at its spaces and a stray backtick is text" {
+    let ws = words("run `bullpen tour BP-3 --view --step 2 --json` now")
+    let codes: u64 = 0
+    for w in ws {
+        if w.code { codes += 1 }
+    }
+    assert codes > 1
+    let ws = words("a ` b")
+    let want: Vec<Word> = [
+        Word { text: "a", code: false, glued: false },
+        Word { text: "b", code: false, glued: false },
+    ]
+    assert ws == want
+}
+
+test "prose wraps to its room and glued words stay on their line" {
+    provide { bp.Testing } {
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let sz = Sizes.of(draw.cut.Cell { w: 16, h: 34 }, ty)
+        let ink = Ink.new(move ty, draw.theme.Theme.dark(), sz)
+        assert ink.start(400, 10, 0.0)
+        let lines = ink.lines("one two three four five six seven eight nine ten `x`, eleven", false, 24.0, 200.0)
+        assert lines.len() > 2
+        for line in lines {
+            assert !line[0].glued
+        }
+        let h = ink.prose_height("one\ntwo", false, 24.0, 200.0, 38.0)
+        assert h == 76.0
+    }
+}
+
+test "a row of keys is as wide as its caps and words" {
+    provide { bp.Testing } {
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let one = keys_width(ty, [Key { key: "n", what: "next" }], 20.0)
+        let two = keys_width(ty, [Key { key: "n", what: "next" }, Key { key: "p", what: "back" }], 20.0)
+        assert one > 40.0 && two > 2.0 * one
+    }
+}
+
+test "codes advance is a cell and prose is the boards medium at least" {
+    provide { bp.Testing } {
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let cells: [draw.cut.Cell; 3] = [
+            draw.cut.Cell { w: 19, h: 37 },
+            draw.cut.Cell { w: 8, h: 17 },
+            draw.cut.Cell { w: 16, h: 34 },
+        ]
+        for cell in cells {
+            let sz = Sizes.of(cell, ty)
+            let advance = ty.width("0", Face.Mono, sz.code)
+            assert (advance - cell.w.to_f32()).abs() < 0.01
+            assert sz.body == 0.8 * cell.h.to_f32()
+        }
+        // a cell too short for its width: the code fits the row, its pitch still the cell
+        let sz = Sizes.of(draw.cut.Cell { w: 20, h: 17 }, ty)
+        assert sz.code <= 0.9 * 17.0
+        ty.large = true
+        assert Sizes.of(draw.cut.Cell { w: 19, h: 37 }, ty).body > 0.9 * 37.0
+    }
+}
+
+priv fn inked(pm: draw.skia.Pixmap) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in 0..pm.w {
+        let any = false
+        for y in 0..pm.h {
+            if pm.pixel(x, y)[3] > 0 { any = true }
+        }
+        if any { out.push(x) }
+    }
+    out
+}
+
+test "code is a character a cell each on whole pixels" {
+    provide { bp.Testing } {
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let sz = Sizes.of(draw.cut.Cell { w: 19, h: 37 }, ty)
+        let one = Ink.new(move ty, draw.theme.Theme.dark(), sz)
+        assert one.start(19 * 4, 37, 0.0)
+        assert one.cells("M", Face.Mono, 19.0, 0.0, 9, [255; 4]) == 1
+        let first = inked(one.pm)
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let two = Ink.new(move ty, draw.theme.Theme.dark(), sz)
+        assert two.start(19 * 4, 37, 0.0)
+        assert two.cells("MM", Face.Mono, 19.0, 0.0, 9, [255; 4]) == 2
+        // the second M is the first, a cell (19 pixels) on: the same pixels
+        let second: Vec<u32> = []
+        for x in inked(two.pm) {
+            if x >= 38 { second.push(x) }
+        }
+        let want: Vec<u32> = []
+        for x in first {
+            want.push(x + 19)
+        }
+        assert second == want
+        for y in 0..37u32 {
+            for x in first {
+                assert one.pm.pixel(x, y) == two.pm.pixel(x + 19, y)
+            }
+        }
+        // a wide character takes two cells; past `most` nothing is drawn
+        let ty = Type.new(draw.font.Fonts.builtin())
+        let ink = Ink.new(move ty, draw.theme.Theme.dark(), sz)
+        assert ink.start(19 * 4, 37, 0.0)
+        assert ink.cells("日a", Face.Mono, 0.0, 0.0, 3, [255; 4]) == 3
+        assert ink.cells("日a", Face.Mono, 0.0, 0.0, 1, [255; 4]) == 0
+    }
+}

@@ -1,0 +1,66 @@
+/// Tests of png.blood: chunks, filtering, the checksum and translucent pixels.
+namespace draw.png
+
+test "an image is written as png and reads back the same" {
+    let pm = draw.skia.Pixmap.new(3, 2).get()?
+    pm.fill([10, 20, 30, 255])
+    let png = encode(pm)
+    let pv: [u8] = png.view_of()
+    assert std.bytes.eq(pv[0..8], b"\x89PNG\r\n\x1a\n")
+    assert std.bytes.eq(pv[12..16], b"IHDR")
+    assert std.bytes.load_u32_be(pv, 16) == 3
+    assert std.bytes.load_u32_be(pv, 20) == 2
+    assert std.bytes.eq(pv[pv.len() - 12..], b"\x00\x00\x00\x00IEND\xae\x42\x60\x82")
+    // the IDAT's rows, unfiltered, are the pixels
+    let idat_len = std.bytes.load_u32_be(pv, 33).to_u64()
+    assert std.bytes.eq(pv[37..41], b"IDAT")
+    let raw = std.compress.deflate.inflate_zlib(
+        pv[41..41 + idat_len], std.compress.deflate.Options.default(),
+    )?
+    let rv: [u8] = raw.view_of()
+    assert rv.len() == 2 * (1 + 3 * 4)
+    // the first row by Sub (the pixel, then each less the one before), the second by Up
+    assert std.bytes.eq(rv[0..9], b"\x01\x0a\x14\x1e\xff\x00\x00\x00\x00")
+    assert std.bytes.eq(rv[13..18], b"\x02\x00\x00\x00\x00")
+}
+
+test "the checksum is pngs" {
+    assert std.hash.crc32(b"IEND") == 0xAE426082
+    assert std.hash.crc32(b"123456789") == 0xCBF43926
+}
+
+test "a translucent pixel is written straight as tiny skia makes it" {
+    let data: Vec<u8> = Vec.with_capacity_u8(256 * 4)
+    for x in 0..256u64 {
+        let a = x.to_u8()
+        data.push_byte(a / 3)
+        data.push_byte(a / 2)
+        data.push_byte(a)
+        data.push_byte(a)
+    }
+    let pm = draw.skia.Pixmap { w: 256, h: 1, data }
+    let png = encode(pm)
+    let pv: [u8] = png.view_of()
+    let idat_len = std.bytes.load_u32_be(pv, 33).to_u64()
+    let raw = std.compress.deflate.inflate_zlib(
+        pv[41..41 + idat_len], std.compress.deflate.Options.default(),
+    )?
+    // one row: undo its filter
+    let row: Vec<u8> = raw.slice(1, raw.len())
+    if raw[0] == 1 {
+        for i in 4..row.len() {
+            row[i] = row[i].wrapping_add(row[i - 4])
+        }
+    }
+    for x in 0..256u64 {
+        let px = pm.pixel(x.to_u32(), 0)
+        let c: [u8; 4] = if px[3] == 0 {
+            [0, 0, 0, 0]
+        } else {
+            draw.skia.demultiply(px)
+        }
+        let o = x * 4
+        assert row[o] == c[0] && row[o + 1] == c[1]
+        assert row[o + 2] == c[2] && row[o + 3] == c[3]
+    }
+}

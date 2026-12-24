@@ -1,0 +1,62 @@
+/// Drawing the list's base image on a thread of its own, for drawing ahead (ahead.rs).
+/// A window of the list is the board's biggest image (a few hundred milliseconds to
+/// draw and make a PNG at a 2x cell), and a key that comes meanwhile mustn't wait for
+/// it. The thread has its own fonts; what it draws comes back to the board's loop as a
+/// message (`Msg::Ready`), and is sent then, unplaced. A key that wants the image
+/// before it's back draws it itself, and what comes back after is dropped.
+namespace board.image.worker
+
+/// A base image to draw: the rows and their layout, the part of them it shows, the canvas and the
+/// font.
+pub struct Job {
+    pub key: u64
+    pub rows: board.ui.rows.Rows
+    pub laid: board.image.render.Laid
+    pub cut: board.image.render.Cut
+    pub canvas: board.image.render.Canvas
+    pub font: Option<str> = .None
+}
+
+/// A base image drawn, as PNGs (pieces, over the terminal's limit), or why it couldn't be.
+pub struct Ready {
+    pub key: u64
+    pub png: Result<draw.cut.Pngs, str>
+}
+
+/// The jobs asked for: `jobs` for the loop to hand to the thread, and the keys of those that
+/// aren't back.
+pub struct Worker {
+    /// There's a thread to draw them (a test's picture has none).
+    pub on: bool = false
+    pub jobs: Vec<Job> = []
+    pub pending: Vec<u64> = []
+}
+
+pub fn Worker.draw(mut w: Worker, move j: Job) {
+    if !w.pending.contains(j.key) {
+        w.pending.push(j.key)
+        w.jobs.push(j)
+    }
+}
+
+/// An image came back: was it still wanted?
+pub fn Worker.done(mut w: Worker, key: u64) -> bool {
+    let n = w.pending.len()
+    w.pending.retain(|k| k != key)
+    w.pending.len() < n
+}
+
+pub fn Worker.busy(w: Worker) -> bool { !w.pending.is_empty() }
+
+/// Whatever comes back now is dropped (the images were deleted, or the cell changed).
+pub fn Worker.drop_all(mut w: Worker) { w.pending.clear() }
+
+/// Draw a job's image as PNGs, with the font it names (loaded once, into `fonts`).
+pub fn draw_job(j: Job, mut fonts: board.image.Loaded) -> Ready needs { bp.Sys } {
+    let png: Result<draw.cut.Pngs, str> = try {
+        fonts.load(j.font)?
+        let sheet = board.image.render.render(j.rows, j.laid, j.cut, j.canvas, mut fonts.fonts)?
+        .Ok(draw.cut.encode(sheet.pixmap, draw.cut.Cell { w: j.canvas.grid.cell_w, h: j.canvas.grid.cell_h })?)
+    } catch { e => .Err("$e") }
+    Ready { key: j.key, png }
+}

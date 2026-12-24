@@ -1,0 +1,20 @@
+namespace cmd.build
+
+test "a program's subject starts a sentence" {
+    assert Program.Board.subject() == "The board"
+    assert Program.Cli.subject() == "bullpen's command line"
+    assert names([Program.Cli, Program.Board]) == "bullpen's command line and the board"
+}
+
+test "the source hash is the tests" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        // tests/run.py writes the stamp of the command line it builds with its own copy
+        let py = "import sys; sys.path.insert(0, sys.argv[1]); import support; print(support.cli_source_hash())"
+        let tests = std.path.join(bp.paths.home(), "tests")
+        let out = bp.proc.run(["python3", "-c", py, tests], false)?
+        let text = out.stdout
+        assert bp.rs.trim(text) == Program.Cli.source_hash()?
+    }
+}

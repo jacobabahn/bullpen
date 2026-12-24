@@ -1,0 +1,424 @@
+/// The list's rows as values: what each row of the board's list says and how it should
+/// look, worked out once from the board's state. The text list (list.rs, later.rs) and
+/// the image (image/) both draw from these, so they never read the tasks two ways.
+namespace board.ui.rows
+
+@derive(Eq, Hash, Show)
+pub enum Row {
+    /// A group's heading and how many it has.
+    Head { name: str, count: u64 }
+    Task(TaskRow)
+    /// A line under a task.
+    Detail(DetailRow)
+    Agent(AgentRow)
+    Gap
+    /// What a board with no tasks to show says instead; the first line bold.
+    Empty { text: str, first: bool }
+    /// The Later group folded to one line; amber when something there waits on you.
+    Later { text: str, amber: bool }
+    /// An item of the Later group, expanded.
+    Item(ItemRow)
+    /// A line under an item, the most lines it takes (detail_lines), and whether the
+    /// item is selected (the text list's: the selected item's; the image's: any item's
+    /// with something to know).
+    ItemDetail { text: str, lines: u64, selected: bool }
+    /// A repository's heading in mission control's image look: its name, where it is,
+    /// its coordinators (never on a board).
+    Repo(RepoRow)
+}
+
+/// A repository's heading (mission control's): its name, its folder and how many tasks
+/// are open, and each coordinator's ID and state; a blocked one's question under it.
+@derive(Eq, Hash, Show)
+pub struct RepoRow {
+    pub name: str
+    /// "~/dev/bullpen · 5 open"
+    pub place: str
+    /// Each coordinator's words ("c4 working", or "no coordinator") and its state's word
+    /// (working, blocked, idle, gone, unknown: core's `Coordinator::word`).
+    pub coordinators: Vec<(str, str)>
+    /// What a blocked coordinator asks, under the heading: it waits on you.
+    pub question: Option<str>
+}
+
+/// A task's mark: still, or one the text board turns.
+@derive(Eq, Hash, Ord, Show)
+pub enum Mark {
+    /// A command running on it (accept, drop, start, resume): the spinner.
+    Job
+    /// Its tour being written: the spinner, in its status's colour.
+    Tour { status: str }
+    /// An agent gone quiet: its status's mark, in the colour of one that needs you.
+    Stuck { status: str }
+    /// Working: turns on the text board.
+    Working
+    /// In review: turns on the text board.
+    Review
+    /// Its status's mark, in its colour (one at the usage limit too).
+    Still { status: str }
+}
+
+/// The bar beside a task that needs you (amber), or whose agent stopped (red).
+@derive(Copy, Eq, Hash, Show)
+pub enum Flag { Needs, Stopped }
+
+@derive(Eq, Hash, Show)
+pub struct TaskRow {
+    pub id: str
+    /// As the board shows it (another coordinator's starts with whose), not cut to fit.
+    pub title: str
+    pub mark: Mark
+    /// It came from the backlog (↻).
+    pub from_backlog: bool = false
+    pub flag: Option<Flag> = .None
+    /// Its age; "y / n" while it's asked about; empty when its detail line has it.
+    pub age: str = ""
+    /// A ready task's risk level.
+    pub risk: Option<str> = .None
+    /// It has needed you STALE seconds: its age is red.
+    pub stale: bool = false
+    pub selected: bool = false
+    /// Asked y/n about: Some(true) when what's asked is risky (red), else green.
+    pub asked: Option<bool> = .None
+    /// Its title is dim: closed, its coordinator's, or another coordinator's.
+    pub quiet: bool = false
+    /// It waits on you (it needs you, stopped, or is ready) and isn't another
+    /// coordinator's: the image board draws its title in the foreground.
+    pub yours: bool = false
+    /// Mission control's selected task (not asked about): what ⏎ does, which the
+    /// image look puts in a cap at its card's lower right (the board's key row says
+    /// its tasks' keys).
+    pub key: Option<(str, str)> = .None
+    /// The repository it's in, before its title, dim: mission control's inbox, which
+    /// lists every repository's; empty on a board.
+    pub repo: str = ""
+    /// On mission control, the state folder of the repository it's in (IDs repeat across
+    /// repositories); empty on a board.
+    pub dir: str = ""
+    pub agents: Option<u64> = .None
+}
+
+/// What tells this task from every other on the screen: its ID, and on mission
+/// control its repository's.
+pub fn TaskRow.who(t: TaskRow) -> str { if t.dir.is_empty() { t.id.clone() } else { "${t.dir}\n${t.id}" } }
+
+/// A line under a task.
+@derive(Eq, Hash, Show)
+pub struct DetailRow {
+    pub text: str
+    /// The most lines it takes: the text list's are wrapped already (1), the image's
+    /// whole, for it to wrap by pixels (detail_lines).
+    pub lines: u64
+    /// At normal weight: it says what the task needs from you.
+    pub loud: bool = false
+    /// Its first columns are the task's age (a narrow board's).
+    pub lead: u64 = 0
+    /// Its task is selected.
+    pub selected: bool = false
+    /// Its task's age is red.
+    pub stale: bool = false
+    pub flag: Option<Flag> = .None
+    /// On a task's last line, its risk: the image board puts its chip at its end (the
+    /// text list has it on the task's row).
+    pub risk: Option<str> = .None
+    /// It's the task's stat line ("14 files, +612 −148 · Not toured yet"): facts, which
+    /// the image board sets apart from the words over it.
+    pub stat: bool = false
+}
+
+@derive(Eq, Hash, Show)
+pub struct AgentRow {
+    pub role: str = ""
+    pub doing: str = ""
+    pub age: str = ""
+    pub selected: bool = false
+    pub flag: Option<Flag> = .None
+}
+
+pub fn AgentRow.is_room(a: AgentRow) -> bool { a.role.is_empty() && a.doing.is_empty() && a.age.is_empty() }
+
+@derive(Copy, Eq, Show)
+pub enum Subs { Closed, Open, Room }
+
+/// An item of the Later group.
+@derive(Eq, Hash, Show)
+pub struct ItemRow {
+    pub id: str
+    pub title: str
+    /// `bullpen later` running on it: the spinner.
+    pub job: bool = false
+    /// It asks for a yes (amber), else it's an idea on the list (dim).
+    pub asks: bool = false
+    /// Its mark as text: `?` for one that asks, `◇` for an idea.
+    pub mark: str = ""
+    pub selected: bool = false
+    /// Its drop is asked about (red).
+    pub asked: bool = false
+}
+
+/// A line under a task or an item: scrolling keeps them with it.
+pub fn Row.is_detail(r: Row) -> bool { r is .Detail(_) | .ItemDetail { .. } | .Agent(_) }
+
+pub fn Row.is_selected(r: Row) -> bool {
+    match r {
+        .Task(t) => t.selected,
+        .Item(i) => i.selected,
+        _ => false,
+    }
+}
+
+/// A task's or an item's own row (what a page counts).
+pub fn Row.is_entry(r: Row) -> bool { r is .Task(_) | .Item(_) }
+
+/// The list's rows, and the width of its ID column: IDs share a column as wide as the
+/// longest, so titles and details line up.
+@derive(Eq, Hash, Show)
+pub struct Rows {
+    pub rows: Vec<Row> = []
+    pub idw: u64 = 0
+}
+
+/// The rows of a board `w` columns wide (`narrow`: a task's age goes on its detail line
+/// in the grouped layout): each group's heading, then its tasks, each (grouped) with
+/// its detail lines; the Later group after the open ones, before Closed. With no group
+/// to show, what the board says instead.
+pub fn build(a: board.app.App, w: u64, narrow: bool, now: bp.timeutil.Stamp) -> Rows needs { bp.Sys } {
+    build_as(a, w, narrow, now, true)
+}
+
+/// The same rows with nothing selected: every task and item as it is when another is.
+/// The image look draws the list from these, and the selected one's block over them
+/// (image/pieces.rs), so moving the selection doesn't draw the list again.
+pub fn unselected(a: board.app.App, w: u64, narrow: bool, now: bp.timeutil.Stamp) -> Rows needs { bp.Sys } {
+    build_as(a, w, narrow, now, false)
+}
+
+/// How many lines of detail the selected task gets on the text board (the image
+/// board gives it the lines it has unselected).
+priv const SELECTED_LINES: u64 = 8
+
+priv fn build_as(a: board.app.App, w: u64, narrow: bool, now: bp.timeutil.Stamp, selection: bool) -> Rows
+    needs { bp.Sys }
+{
+    let grouped = a.cfg.layout is .Grouped
+    let groups = a.groups()
+    let open = a.current()
+    let idw: u64 = 0
+    for g in groups { for i in g.tasks { idw = std.num.max(idw, board.model.width(a.tasks[i].id)) } }
+    if a.later_open { for i in a.later { idw = std.num.max(idw, board.model.width(i.id)) } }
+    let age_on_detail = narrow && grouped
+    // from under the ID to the right edge (the image wraps by pixels: detail_lines)
+    let detail_w = w.saturating_sub(5)
+
+    let rows: Vec<Row> = []
+    if groups.is_empty() {
+        for l in board.model.empty_board(a.tasks, a.cfg, a.me, a.closed) {
+            rows.push(.Empty { text: l.clone(), first: rows.is_empty() })
+        }
+    }
+    let later_due = true
+    for gi in 0..groups.len() {
+        let g = groups[gi]
+        if g.heading == "Closed" {
+            later_due = false
+            for r in board.ui.later.later_rows(a, a.later, !rows.is_empty(), detail_w, selection) {
+                rows.push(r.clone())
+            }
+        }
+        // the compact layout's group names, dim, sit where the grouped one leaves a blank row
+        if gi > 0 && grouped { rows.push(.Gap) }
+        rows.push(.Head { name: g.heading.clone(), count: g.tasks.len() })
+        for i in g.tasks {
+            let is_open = open is .Some(o) && o == i
+            let cur = is_open && selection
+            rows.push(.Task(task_row(a, a.tasks[i], cur, !age_on_detail, now)))
+            if grouped {
+                let subs: Subs = if !is_open { .Closed } else if selection { .Open } else { .Room }
+                details(mut rows, a, a.tasks[i], cur, subs, age_on_detail, detail_w, now)
+            }
+        }
+    }
+    if later_due {
+        for r in board.ui.later.later_rows(a, a.later, !rows.is_empty(), detail_w, selection) { rows.push(r.clone()) }
+    }
+    Rows { rows, idw }
+}
+
+/// The most lines the image board gives what a task needs from you, unselected.
+priv const ASKED_LINES: u64 = 4
+
+/// And what it gives a task that's yours to accept or close (ready, finished).
+priv const YOURS_LINES: u64 = 3
+
+/// A task's detail lines (the grouped layout's): what its agent is doing now, or
+/// what there is to say about it; then its sub-agents' lines (`subs`); then its stat line.
+pub fn details(
+    mut rows: Vec<Row>, a: board.app.App, t: board.model.Task, cur: bool, subs: Subs, age_on_detail: bool,
+    detail_w: u64,
+    now: bp.timeutil.Stamp,
+) needs { bp.Sys } {
+    // a working or in-review task: what its agent is doing now, on one line
+    let doing = board.model.doing_now(t, now)
+    let loud = loud_detail(a, t)
+    // what a task needs from you, GitHub said, or the usage limit gets two lines,
+    // as does one its coordinator is on (when it comes to you); anything else
+    // one; the selected task all it has to say, up to SELECTED_LINES
+    // (on the image board what a task needs from you is never cut short of ASKED_LINES:
+    // it's what you have to answer, and what's yours to accept or close gets
+    // YOURS_LINES, its risk's reason whole; the selected task gets the lines it has
+    // unselected, so moving the selection moves nothing else)
+    let lines: u64 = if cur && !a.image {
+        SELECTED_LINES
+    } else if a.image && t.flagged() {
+        ASKED_LINES
+    } else if a.image && doing.is_empty() && loud {
+        YOURS_LINES
+    } else if !doing.is_empty() {
+        // (the image board's has two, so a path doesn't take the line from what's said)
+        if a.image { 2 } else { 1 }
+    } else if (
+        t.flagged() || t.is_limited() || t.triage() || t.status == "finished" || !board.model.pr_phrase(t).is_empty()
+    ) {
+        2
+    } else {
+        1
+    }
+    let said = if doing.is_empty() { board.model.detail_with_auto(t, a.cfg, now) } else { doing }
+    // on a narrow board the age starts the first line, off the title's
+    let age = if age_on_detail { board.model.ago(t, now) } else { "" }
+    let text = if age.is_empty() { said } else if said.is_empty() { age.clone() } else { "$age · $said" }
+    let old = stale(t, now)
+    // the last line's place in `rows`, when it's a detail's
+    let last: Option<u64> = .None
+    let i: u64 = 0
+    for d in detail_lines(a, text, detail_w, lines) {
+        if !d.0.is_empty() {
+            let lead = if i == 0 { board.model.width(age) } else { 0 }
+            last = .Some(rows.len())
+            rows.push(
+                .Detail(
+                    DetailRow { text: d.0.clone(), lines: d.1, loud, lead, selected: cur, stale: old, flag: flag(t) }
+                )
+            )
+        }
+        i += 1
+    }
+    for r in agent_rows(t, subs, cur, now) {
+        last = .None
+        rows.push(.Agent(r.clone()))
+    }
+    let stat = board.model.stat_line(t)
+    if !stat.is_empty() {
+        last = .Some(rows.len())
+        rows.push(.Detail(DetailRow { text: stat, lines: 1, selected: cur, stale: old, flag: flag(t), stat: true }))
+    }
+    let asked = a.pending is .Some(p) && p.1 == t.id
+    if !asked && last is .Some(at) && rows[at] is .Detail(d) {
+        let with = d.clone()
+        with.risk = risk_of(t)
+        rows[at] = .Detail(with)
+    }
+}
+
+priv fn risk_of(t: board.model.Task) -> Option<str> {
+    let r = bp.risk.shown(t.obj) ?? { return .None }
+    .Some(r.0.clone())
+}
+
+priv fn agent_rows(t: board.model.Task, subs: Subs, cur: bool, now: bp.timeutil.Stamp) -> Vec<AgentRow>
+    needs { bp.Sys }
+{
+    if subs is .Closed || t.status != "working" { return [] }
+    let out: Vec<AgentRow> = []
+    for g in t.agents {
+        out.push(if subs is .Room {
+            AgentRow { flag: flag(t) }
+        } else {
+            let doing = board.model.agent_doing(g.doing)
+            AgentRow {
+                role: g.role.clone(), doing, age: board.model.agent_age(g.at, now), selected: cur, flag: flag(t)
+            }
+        })
+    }
+    out
+}
+
+/// A detail's text as the rows that show it, `lines` lines at most, each with the
+/// lines it takes: the text list's wrapped to `w` columns, a row a line; the image's
+/// whole, in one row, which it wraps by pixels to the room its type has.
+pub fn detail_lines(a: board.app.App, text: str, w: u64, lines: u64) -> Vec<(str, u64)> {
+    if a.image { return [("$text", lines)] }
+    [(line.clone(), 1u64) for line in board.model.wrap(text, w, lines)]
+}
+
+/// A task's own row. Asked y/n about, it keeps its title, in the question's colour,
+/// with "y / n" for the age; without `with_age` (a narrow board's) its age is on its
+/// detail line.
+pub fn task_row(
+    a: board.app.App, t: board.model.Task, selected: bool, with_age: bool, now: bp.timeutil.Stamp
+) -> TaskRow
+    needs { bp.Sys }
+{
+    let asked: Option<bool> = if a.pending is .Some(p) && p.1 == t.id {
+        .Some(board.model.confirm_risky(p.0, t, a.cfg))
+    } else {
+        .None
+    }
+    let theirs = a.cfg.theirs(t, a.me)
+    TaskRow {
+        id: t.id.clone()
+        title: board.model.shown_title(t, a.cfg, a.me)
+        mark: mark(a, t)
+        from_backlog: t.is_from_backlog()
+        flag: flag(t)
+        age: if asked is .Some(_) { "y / n" } else if with_age { board.model.ago(t, now) } else { "" }
+        risk: if asked is .Some(_) { .None } else { risk_of(t) }
+        stale: stale(t, now)
+        selected
+        asked
+        quiet: t.closed() || t.triage() || theirs
+        yours: (t.flagged() || t.status == "ready") && !theirs
+        agents: if t.status == "working" { .Some(t.agents.len()) } else { .None }
+    }
+}
+
+/// A task's mark: a task with a command running gets the spinner in place of its own.
+priv fn mark(a: board.app.App, t: board.model.Task) -> Mark {
+    let status = t.status.clone()
+    if a.job(t.id) is .Some(_) { return .Job }
+    if t.tour_writing() { return .Tour { status } }
+    if t.is_stuck() { return .Stuck { status } }
+    // one stopped at the usage limit isn't working either: a still mark
+    if t.is_limited() { return .Still { status } }
+    if status == "working" { return .Working }
+    if status == "review" { return .Review }
+    .Still { status }
+}
+
+priv fn flag(t: board.model.Task) -> Option<Flag> {
+    if !t.flagged() { return .None }
+    .Some(if t.status == "stopped" { .Stopped } else { .Needs })
+}
+
+priv fn stale(t: board.model.Task, now: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    t.needs_you() && board.model.seconds_in_status(t, now) >= bp.words.STALE
+}
+
+/// Is a task's detail at normal weight? What you read and act on is (needs you, stopped,
+/// ready, finished); background is dim (working, queued, in review, the coordinator's,
+/// closed), and so is all of another coordinator's task, as its title is.
+priv fn loud_detail(a: board.app.App, t: board.model.Task) -> bool {
+    (t.needs_you() || t.awaits_accept()) && !a.cfg.theirs(t, a.me)
+}
+
+pub fn item_row(a: board.app.App, i: board.model.Item, selection: bool) -> ItemRow {
+    ItemRow {
+        id: i.id.clone()
+        title: i.title.clone()
+        job: a.job(i.id) is .Some(_)
+        asks: i.asks()
+        mark: board.model.item_mark(i)
+        selected: selection && a.current_item() is .Some(c) && a.later[c].id == i.id
+        asked: board.ui.bottom.asked_item(a) is .Some(q) && a.later[q].id == i.id
+    }
+}

@@ -1,0 +1,223 @@
+/// Sending now what an agent has queued in a Rex pane (`tell --now`, `say --now`): the key its
+/// own screen names is pressed, once, and only when one screen shows all of it: the message is
+/// queued there, nothing is half-typed (the key sends that too), no prompt and no compaction is
+/// in the way, and no other message would go with it unasked. It types nothing. Claude Code's
+/// queue is queue.rs's, Antigravity's agy_queue.rs's (its key sends them once its current step
+/// ends: "Sending to agent..." is as good as taken in). What the key does is in docs/web.md
+/// (Send now) and docs/antigravity.md (Sending now). OpenCode keeps no queue: the Enter that
+/// typed it sends it into the running turn, so nothing is pressed (`opencode_now`); it's
+/// taken once its session has it, at its next step (docs/opencode.md, Sending now).
+namespace cmd.host.steer
+
+const LOOK: std.time.Duration = std.time.millis(120)
+/// How long one just typed may take to show as queued, in an agent that works and in one
+/// that doesn't (its Rex record may be behind).
+const SHOWS: std.time.Duration = std.time.millis(1500)
+const SHOWS_IDLE: std.time.Duration = std.time.millis(400)
+/// How long after the press a message is looked for to be gone.
+const TAKES: std.time.Duration = std.time.seconds(3)
+const TYPED: i64 = 10000
+const OPENCODE_STEP: str = "OpenCode takes it in at its next step, once what it runs now ends"
+
+/// How it went.
+@derive(Eq)
+pub enum Now {
+    /// it was pressed, and the message was taken in
+    Taken
+    /// the pane doesn't show it as queued, so nothing was pressed; and why that says little,
+    /// when it does (a prompt, or the transcript view, covers the queue)
+    NotQueued(Option<str>)
+    /// its pane showed it queued, and it's still there, and why; pressed says whether the
+    /// key was
+    Left { why: str, pressed: bool }
+}
+
+/// What to send now, of what's queued.
+pub struct Ask {
+    /// the message, as it was typed
+    pub words: str
+    /// how many other messages queued there may go with it
+    pub others: u64
+    /// it was typed just now, so it may take a moment to show as queued
+    pub fresh: bool
+}
+
+/// Send the message now, if its pane shows that it's queued.
+pub fn send_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } fails { bp.Fail } {
+    if a.kind == .OpenCode { return opencode_now(a, ask)? }
+    let from = std.sys.Clock.now()
+    let keys: Vec<str> = []
+    loop {
+        match look(a, ask)? {
+            .Press(named) => {
+                keys = named
+                break
+            }
+            .Left(why) => return .Left { why, pressed: false },
+            .NotQueued { works, why } => {
+                if past(from, if works && ask.fresh { SHOWS } else { SHOWS_IDLE }) { return .NotQueued(why) }
+                std.sys.Clock.sleep(LOOK)
+            }
+        }
+    }
+    if cmd.rex.input.press(a.within, a.id, keys)? is .Some(why) { return .Left { why, pressed: false } }
+    taken(a, ask.words)
+}
+
+/// What one look at the pane says.
+priv enum Look {
+    Press(Vec<str>)
+    /// whether the agent works, and why this look says little, when it does
+    NotQueued { works: bool, why: Option<str> }
+    /// it's queued, and why it isn't sent now
+    Left(str)
+}
+
+priv fn past(from: u64, limit: std.time.Duration) -> bool needs { bp.Sys } {
+    std.sys.Clock.now() - from >= limit.ns.to_u64()
+}
+
+priv fn opencode_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } fails { bp.Fail } {
+    let at = std.sys.Clock.wall().ns / 1000000
+    let screen = cmd.rex.read.capture_vt(a.within, a.id)?
+    if cmd.screen.opencode.shows_menu(screen) {
+        return .Left { why: "it's at a prompt, which comes first", pressed: false }
+    }
+    if a.chat.is_empty() {
+        return .NotQueued(.Some("its session isn't recorded, so whether it took it in can't be read"))
+    }
+    let session = bp.chat.opencode.session_path(bp.chat.opencode.db(), a.chat)
+    let since: Option<i64> = if ask.fresh { .Some(at - TYPED) } else { .None }
+    if !ask.fresh {
+        let status = cmd.rex.program_status(a.within, a.id)? ?? []
+        let plain = cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+        if bp.json.s(status, "state") != "working" || bp.chat.opencode.typed_since(session, ask.words, .None)
+            || !shows(plain, ask.words) {
+            return .NotQueued(.None)
+        }
+    }
+    let from = std.sys.Clock.now()
+    loop {
+        if bp.chat.opencode.typed_since(session, ask.words, since) { return .Taken }
+        if past(from, TAKES) { return .Left { why: OPENCODE_STEP, pressed: true } }
+        std.sys.Clock.sleep(LOOK)
+    }
+}
+
+priv fn shows(plain: str, words: str) -> bool {
+    let lines = bp.rs.lines(bp.rs.trim(words))
+    if lines.is_empty() { return false }
+    let line = lines[0]
+    let end: u64 = 0
+    for _ in 0..40u64 { if end < line.len() { end += std.text.scalar_len(line.byte(end)) } }
+    let first = bp.rs.trim(line[..end])
+    !first.is_empty() && plain.contains(first)
+}
+
+/// Was it taken in, once the key is pressed? Gone in two looks, as one may come while the
+/// screen is drawn. From the press on, a look that fails is no failure.
+priv fn taken(a: cmd.host.Agent, words: str) -> Now needs { bp.Sys } {
+    let from = std.sys.Clock.now()
+    let gone: u64 = 0
+    let seen_it = true
+    while !past(from, TAKES) {
+        let there = still_queued(a, words) catch { _ => .None }
+        if there is .Some(false) {
+            gone += 1
+            if gone == 2 { return .Taken }
+        } else {
+            gone = 0
+            seen_it = there.is_some()
+        }
+        std.sys.Clock.sleep(LOOK)
+    }
+    let why: str = if seen_it {
+        "its key was pressed, and it's still there: it's taken in once what's running ends"
+    } else {
+        "its key was pressed, and its screen doesn't show whether it was taken in"
+    }
+    .Left { why, pressed: true }
+}
+
+/// Does its screen still show the message queued, and not being sent? None when it can't be
+/// read for that (a prompt or a dialog covers the queue).
+priv fn still_queued(a: cmd.host.Agent, words: str) -> Option<bool> needs { bp.Sys } fails { bp.Fail } {
+    let now = seen(a)?
+    if !now.boxed || now.prompt { return .None }
+    .Some(if now.queue is .Some(q) { q.has(words) && !q.sending } else { false })
+}
+
+priv struct Seen {
+    queue: Option<cmd.screen.queue.Queue>
+    boxed: bool
+    prompt: bool
+    plain: str
+}
+
+priv fn seen(a: cmd.host.Agent) -> Seen needs { bp.Sys } fails { bp.Fail } {
+    let screen = cmd.rex.read.capture_vt(a.within, a.id)?
+    let plain = cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+    if a.kind == .Agy {
+        return Seen {
+            queue: cmd.screen.agy_queue.queue_in(screen),
+            boxed: cmd.screen.agy.typed_in(screen).is_some(),
+            prompt: cmd.screen.agy.shows_menu(screen),
+            plain,
+        }
+    }
+    Seen {
+        queue: cmd.screen.queue.queue_in(screen),
+        boxed: cmd.screen.queue.has_input_box(screen),
+        prompt: cmd.screen.prompt.read_prompt(plain).is_some(),
+        plain,
+    }
+}
+
+/// One look: all of it is read off one screen, the last thing before the press.
+priv fn look(a: cmd.host.Agent, ask: Ask) -> Look needs { bp.Sys } fails { bp.Fail } {
+    let status = cmd.rex.program_status(a.within, a.id)? ?? []
+    let now = seen(a)?
+    let why = in_the_way(a, status, now)
+    if now.queue is .Some(q) && q.has(ask.words) && !q.sending {
+        if why is .Some(w) { return .Left(w) }
+        if not_to_press(q, ask) is .Some(w) { return .Left(w) }
+        return if q.keys is .Some(keys) {
+            .Press(keys.clone())
+        } else {
+            .Left("its pane names no key for it that's safe to press")
+        }
+    }
+    if why.is_none() {
+        // what's queued there may be it, all the same
+        if !now.boxed {
+            why = .Some("its pane doesn't show its input box, or what's queued over it")
+        } else if now.queue is .Some(q) && q.unsure {
+            why = .Some("its pane doesn't show all that's queued")
+        }
+    }
+    .NotQueued { works: bp.json.s(status, "state") == "working", why }
+}
+
+/// What's in the way in the pane, whatever is queued there.
+priv fn in_the_way(a: cmd.host.Agent, status: [bp.json.Field], now: Seen) -> Option<str> {
+    if a.kind != .Agy && !cmd.host.rex.is_claude(status) {
+        .Some("Rex doesn't say that Claude Code runs in its pane")
+    } else if bp.json.s(status, "state") == "blocked" || now.prompt {
+        .Some("it's at a prompt, which comes first")
+    } else if a.kind != .Agy && cmd.screen.compacting_in(bp.json.s(status, "msg"), now.plain) {
+        .Some("it's compacting its conversation: it's taken in once that's done")
+    } else {
+        .None
+    }
+}
+
+/// Why this queue, with the message in it, isn't to be sent now: the press sends all of it.
+priv fn not_to_press(q: cmd.screen.queue.Queue, ask: Ask) -> Option<str> {
+    if q.draft { return .Some("something is half-typed in its pane, which would go along") }
+    if q.other_kind() { return .Some("a ! command is queued there, which would go too, and stop what's running") }
+    if q.unsure { return .Some("its pane doesn't show all that's queued, and all of it would go") }
+    let others = q.messages.len() - 1
+    if others <= ask.others { return .None }
+    if others == 1 { return .Some("another message is queued in its pane, and it would go too") }
+    .Some("$others other messages are queued in its pane, and they would go too")
+}

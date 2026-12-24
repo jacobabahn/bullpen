@@ -1,0 +1,170 @@
+/// Antigravity (`agy`) resumed by Rex after a restart, as Claude Code is: agy reports nothing
+/// itself, so its hooks that bullpen writes (agy_hooks.blood, the chief's in chief/agy.blood) tell
+/// Rex how to start it again in the same conversation by the Program Resume Protocol: an OSC
+/// 7577 report to its terminal, signed with the pane's OSC7577_TOKEN, of `agy --conversation
+/// <ID>` and the flags it was started with but those that pick a conversation or give it its
+/// first message (`tell_rex`). Its SessionStart runs `_agy_started`, which reports and keeps
+/// the conversation as its coordinator's or the chief's; agy runs that hook only at a new
+/// conversation's first message, never for one it resumed, so each Stop hook of bullpen's
+/// reports too. Rex runs it after a restart only where a rule in the person's Rex config
+/// trusts it (docs/rex-restarts.md: Antigravity). Without one its pane comes back a bare
+/// shell, and bullpen starts a coordinator or the chief again in its own conversation
+/// (`restart_of`, `again`); a worker's is `resume`'s. An OpenCode coordinator's pane is
+/// the same: OpenCode reports nothing and hides the token, so only a detect rule of the
+/// person's brings it back (docs/opencode.md, A Rex restart), and else `again` starts it in
+/// its session (`--session`).
+namespace cmd.agy_resume
+
+priv const PICKS: [str; 5] = ["--conversation", "-r", "--resume", "--prompt-interactive", "-i"]
+priv const PICKS_BARE: [str; 3] = ["-c", "--continue", "--new-project"]
+priv const ONCE: [str; 3] = ["-p", "--print", "--prompt"]
+
+pub const RESTART: str = "agy_restart"
+
+/// How to start again the agent rec records, as its record keeps it; kept: the session its wait
+/// file has.
+pub fn restart_of(rec: [bp.json.Field], kept: () -> str) -> Option<bp.json.Value> {
+    let agent = bp.task.AgentKind.of(rec)
+    if agent == .Claude { return .None }
+    let chat_view = bp.json.s(rec, "chat")
+    let chat: str = if !chat_view.is_empty() { chat_view.to_owned() } else { kept() }
+    if chat.is_empty() { return .None }
+    .Some(.Dict([
+        bp.json.of("chat", .Str(chat)),
+        bp.json.of("guide", .Str(bp.json.s(rec, "guide").to_owned())),
+        bp.json.of("agent", .Str(agent.name())),
+    ]))
+}
+
+pub fn cmd_started(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let input = cmd.news.waiter.hook_input()
+    tell_rex(input)
+    let _ = try keep(bp.json.s(input, "conversationId"), bp.json.s(input, "transcriptPath"))
+    bp.println("{}")
+    0
+}
+
+pub fn tell_rex(input: [bp.json.Field]) needs { bp.Sys } {
+    let token = bp.Env.var("OSC7577_TOKEN") ?? ""
+    let found = cmd.agy_proc.above()
+    if token.is_empty() { return }
+    let .Some(agy) = found else { return }
+    let ns = std.sys.Clock.wall().ns
+    let time: u64 = if ns <= 0 { 0 } else { (ns / 1_000_000_000).to_u64() }
+    let conv = bp.json.s(input, "conversationId").to_owned()
+    let said: Option<str> = match command(agy.argv, conv) {
+        .Some(words) => report(agy, words, time, token),
+        .None => .None,
+    }
+    match (try std.sys.Fs.open("/dev/tty", .WriteOnly)) {
+        .Err(_) => {},
+        .Ok(tty) => {
+            defer std.sys.Fs.close_quiet(move tty)
+            if said is .Some(text) {
+                let _ = try std.sys.Fs.write_all(tty, text)
+            }
+        },
+    }
+}
+
+priv fn keep(id: str, transcript: str) needs { bp.Sys } fails { bp.Fail } {
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    if block.is_empty() || id.is_empty() { return }
+    let repos = bp.repo.repos_of(block)?
+    for repo in repos {
+        cmd.news.waiter.keep_chat(repo, block, id, transcript, bp.timeutil.now())?
+    }
+    let rec = cmd.chief.record()
+    if bp.json.s(rec, "block") == block {
+        cmd.news.chief_waiter.keep_chat(id, transcript)?
+    }
+}
+
+pub fn command(argv: [str], id: str) -> Option<Vec<str>> {
+    if argv.is_empty() { return .None }
+    let program = argv[0]
+    if id.is_empty() { return .None }
+    for i in 1..argv.len() {
+        let a = argv[i]
+        for f in ONCE {
+            if a == f || a.starts_with("$f=") { return .None }
+        }
+    }
+    let out: Vec<str> = [program.clone(), "--conversation", id.clone()]
+    let i: u64 = 1
+    while i < argv.len() {
+        let a = argv[i]
+        let eq = a.find("=") ?? a.len()
+        let name: view str = a[..eq]
+        if holds(PICKS, a) {
+            i += 2
+        } else {
+            if !holds(PICKS, name) && !holds(PICKS_BARE, a) {
+                out.push(a.clone())
+            }
+            i += 1
+        }
+    }
+    .Some(out)
+}
+
+priv fn holds(words: [str], word: str) -> bool {
+    for w in words {
+        if w == word { return true }
+    }
+    false
+}
+
+pub fn report(agy: cmd.agy_proc.AgyProc, argv: [str], time: u64, token: str) -> Option<str> {
+    let cwd = agy.cwd
+    if token.is_empty() { return .None }
+    for a in argv {
+        if control(a) { return .None }
+    }
+    if control(cwd) { return .None }
+    let args: Vec<str> = []
+    for a in argv { args.push(cmd.acp.ws.base64(a)) }
+    let joined = std.text.join(args, ",")
+    let body = "pid=${agy.pid}:time=$time:argv=$joined:cwd=${cmd.acp.ws.base64(cwd)}"
+    let mac = bp.sha256.hex("$body:$token")
+    .Some("\x1b]7577;${body}:mac=$mac\x1b\\")
+}
+
+priv fn control(s: str) -> bool {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if d.c <= 0x1f || (d.c >= 0x7f && d.c <= 0x9f) { return true }
+        i += d.len
+    }
+    false
+}
+
+pub fn restart_agent(restart: bp.json.Value) -> bp.task.AgentKind {
+    let named = bp.task.AgentKind.named(bp.json.str_at(restart, "agent"))
+    match named {
+        .Some(k) => k,
+        .None => .Agy,
+    }
+}
+
+pub fn again(restart: bp.json.Value, follow: str, guide: str) -> Vec<str> {
+    let chat = bp.json.str_at(restart, "chat")
+    let said: str = "Rex was restarted and came back without you: this is your own conversation again."
+    if !follow.is_empty() { said.push(" $follow, as your guide says.") }
+    let hash = cmd.guide.guide_hash(guide)
+    if bp.json.str_at(restart, "guide") != hash {
+        said.push("${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide")
+    }
+    let pick: str = "--conversation"
+    let first: str = "--prompt-interactive"
+    match restart_agent(restart) {
+        .OpenCode => {
+            pick = "--session"
+            first = "--prompt"
+        },
+        _ => {},
+    }
+    let out: Vec<str> = [pick, chat.to_owned(), first, said]
+    out
+}

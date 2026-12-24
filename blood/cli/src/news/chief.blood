@@ -1,0 +1,134 @@
+/// The chief's news (docs/news.md, The chief's news): a digest of every repository's
+/// news.log, read through the chief's own cursors (chief_digest.blood), never a coordinator's.
+/// Its waiter is parked by a Stop hook in the chief's folder (chief_waiter.blood, `install_hook`),
+/// and the watcher's `_wake_check` types what no waiter took (chief_backstop.blood).
+/// `bullpen chief news [--follow]` prints it in the chief's own pane.
+///
+/// Some lines are the chief's alone (`[chief]` in news.log, which no coordinator reads,
+/// `for_the_chief`): a coordinator blocked at a prompt for a minute (`_coordinator_blocked`,
+/// from the watcher), a coordinator gone (`gone`, when bullpen drops one whose pane
+/// closed), a coordinator's answer (chief/replies.blood), a job's end (chief/jobs.blood), the person's
+/// answer to an ask and the brake (chief::hear).
+namespace cmd.news.chief
+
+pub fn folder() -> str needs { bp.Sys } { cmd.chief.folder() }
+
+pub fn started_here() -> bool needs { bp.Sys } { cmd.chief.started_here() }
+
+pub fn before_logged(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    if started_here() && cmd.news.chief_digest.cursor(repo) is .None {
+        cmd.news.chief_digest.start_at(repo, cmd.news.read.news_size(repo))?
+    }
+}
+
+pub fn wakes_maybe(chief: cmd.news.kind.Chief) -> bool needs { bp.Sys } { started_here() && chief == .Wakes }
+
+pub fn for_the_chief(
+    repo: bp.repo.Repo,
+    about: str,
+    kind: cmd.news.kind.Kind,
+    text: str,
+    more: [str],
+) needs { bp.Sys } fails { bp.Fail } {
+    if !started_here() { return }
+    bp.files.make_dirs(repo.dir)?
+    before_logged(repo)?
+    let said = bp.marks.from_bullpen(bp.text.squash(text))
+    let line = "${bp.timeutil.iso_now()} [${cmd.chief.ROLE}] $about ${kind.event()}: $said\n"
+    for l in more { line.push("\t${std.text.replace(std.text.replace(l, "\n", " "), "\r", " ")}\n") }
+    bp.files.append("${repo.dir}/news.log", line)?
+    cmd.news.touch(cmd.news.wake.wake_due_path())?
+}
+
+pub fn gone(repo: bp.repo.Repo, cid: str) needs { bp.Sys } fails { bp.Fail } {
+    let text = "$cid of ${repo.name()} is gone: its pane closed, so bullpen dropped it. Tell the person: `bullpen up` in "
+        .concat("${repo.root_str()} starts one again")
+    for_the_chief(repo, cid, .CoordinatorGone, text, [])?
+}
+
+pub fn cmd_coordinator_blocked(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = [cmd.args.pos("block", .One, ""), cmd.args.pos("msg", .Maybe, "")]
+    let a = cmd.args.Args.parse("_coordinator_blocked", argv, spec)?
+    let block = (a.arg("block") ?? "").to_owned()
+    let (repo, _) = bp.repo.lookup_block(.Some(block.clone()))? ?? { return 0 }
+    let c = cmd.coordinators.coordinator_at(repo, block, false) ?? { return 0 }
+    let cid = bp.json.s(c, "id").to_owned()
+    let msg = bp.rs.trim(a.arg("msg") ?? "").to_owned()
+    let text = if msg.is_empty() { "$cid is blocked at a prompt" } else { "$cid is blocked at a prompt: $msg" }
+    for_the_chief(repo, cid, .CoordinatorBlocked, text, [])?
+    0
+}
+
+pub fn install_hook() needs { bp.Sys } fails { bp.Fail } {
+    let path = "${folder()}/${cmd.news.hook.FILE}"
+    let settings = cmd.news.hook.read(path)? ?? []
+    let me = cmd.rex.with_state([bp.paths.self_bin(), "chief", "news", "--wake"])
+    if cmd.news.hook.put(mut settings, bp.text.shell_join(me))? { cmd.news.hook.write(path, settings)? }
+}
+
+pub fn cmd_news(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief news", argv, options())?
+    if a.flag("--wake") {
+        let timeout = seconds(a, "--timeout", cmd.news.waiter.TIMEOUT)
+        return cmd.news.chief_waiter.cmd_wake(seconds(a, "--every", 1.0), timeout)?
+    }
+    if a.flag("--wait") {
+        let timeout = seconds(a, "--timeout", cmd.news.waiter.NO_HOOK_TIMEOUT)
+        return cmd.news.chief_waiter.cmd_wait(seconds(a, "--every", 1.0), timeout)?
+    }
+    if !cmd.persons.chief_here() {
+        fail bp.said(
+            "this isn't the chief's pane: its news is read there (`bullpen news --recent --all-repos` shows the news "
+                .concat("of every repository anywhere)"),
+        )
+    }
+    let follow = a.flag("--follow")
+    let got = try { bp.lock.take(cmd.news.chief_waiter.lock_path(), follow)? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(held) => {
+            defer bp.lock.release(move held)
+            read_all(follow, seconds(a, "--every", 0.5))?
+        },
+        .None => fail bp.said("the chief's news is being read already (`bullpen chief news --follow` is running)"),
+    }
+    0
+}
+
+priv fn options() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.flag("--follow", "keep running and print each digest as it comes"),
+        cmd.args.flag(
+            "--wake",
+            "for the chief's Stop hook: wait for its news, then print it to stderr and exit 2, which wakes it",
+        ),
+        cmd.args.flag(
+            "--wait",
+            "for an Antigravity chief: wait for its news, print it and end, which wakes it (run it in the background)",
+        ),
+        cmd.args.value("--every", "EVERY", cmd.args.SUPPRESS),
+        cmd.args.value("--timeout", "SECONDS", cmd.args.SUPPRESS),
+    ]
+}
+
+/// The number given for the option name, or this one.
+priv fn seconds(a: cmd.args.Args, name: str, otherwise: f64) -> f64 {
+    let given = a.opt(name) ?? { return otherwise }
+    std.num.parse_f64(bp.rs.trim(given)) ?? otherwise
+}
+
+/// Print the chief's digest, and with follow each one that comes.
+priv fn read_all(follow: bool, every: f64) needs { bp.Sys } fails { bp.Fail } {
+    loop {
+        let read = cmd.news.chief_digest.unread()?
+        if cmd.news.chief_digest.digest(read, bp.timeutil.now()) is .Some(digest) {
+            let guide = cmd.chief.guide.change()
+            let said = digest.clone()
+            if guide is .Some(g) { said.push("\n${g.said}") }
+            if !bp.wrote(said) { return }
+            if guide is .Some(g) { cmd.chief.guide.given(g) }
+        }
+        cmd.news.chief_digest.moved(read)?
+        if !follow { return }
+        std.time.sleep(std.time.nanos((std.num.max(every, 0.0) * 1000000000.0).to_u64()))
+    }
+}

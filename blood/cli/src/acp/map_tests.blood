@@ -1,0 +1,156 @@
+namespace cmd.acp.map
+
+priv fn repo(env: bp.testenv.Env) -> bp.repo.Repo needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = "${env.dir}/proj"
+    std.sys.Fs.make_dir_all("$dir/tasks")?
+    bp.repo.Repo { root: dir.clone(), dir, cfg: [], own: Set.new() }
+}
+
+const A: str = "/x/a.jsonl"
+const B: str = "/x/b.jsonl"
+
+test "a session binds to one agent at a time" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        assert by_session(r, "s1") is .None
+        bind(r, "BP-1", "s1")
+        assert by_session(r, "s1") == .Some("BP-1")
+        bind(r, "c1", "s1")
+        assert by_session(r, "s1") == .Some("c1")
+        assert !bp.json.has(entry(r, "BP-1"), "session")
+    }
+}
+
+test "a change keeps what others wrote and the cursor only moves on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        change(r, "BP-1", { mut e => bp.json.set(mut e, "thread", bp.json.text("t-1")) })
+        advance(r, "BP-1", Cursor.at(A, 40))
+        advance(r, "BP-1", Cursor.at(A, 10))
+        let e = entry(r, "BP-1")
+        assert bp.json.s(e, "thread") == "t-1"
+        assert Cursor.of(e) == Cursor.at(A, 40)
+        advance(r, "BP-1", Cursor.at(B, 5))
+        // a new conversation starts its own cursor, and the one it left keeps its own
+        let now = Cursor.of(entry(r, "BP-1"))
+        assert now.transcript == B && now.offset == 5
+        assert now.in_file(B) == 5
+        assert now.in_file(A) == 40
+        assert now.in_file("/x/c.jsonl") == 0
+    }
+}
+
+test "a conversation come back to goes on from its own cursor, and a late run moves only its own" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        advance(r, "c1", Cursor.at(A, 40))
+        advance(r, "c1", Cursor.at(B, 7))
+        advance(r, "c1", Cursor.at(A, 30))
+        let c = Cursor.of(entry(r, "c1"))
+        assert c.in_file(A) == 40 && c.in_file(B) == 7
+        advance(r, "c1", Cursor.at(A, 90))
+        let c = Cursor.of(entry(r, "c1"))
+        assert c.transcript == A && c.in_file(A) == 90 && c.in_file(B) == 7
+        advance(r, "c1", Cursor.at(B, 12))
+        let c = Cursor.of(entry(r, "c1"))
+        assert c.in_file(A) == 90 && c.in_file(B) == 12
+    }
+}
+
+test "a start is set only for a conversation the thread never saw" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        advance(r, "c1", Cursor.at(A, 40))
+        start_at(r, "c1", Cursor.at(A, 99))
+        start_at(r, "c1", Cursor.at(B, 300))
+        start_at(r, "c1", Cursor.at(B, 500))
+        let c = Cursor.of(entry(r, "c1"))
+        assert c.in_file(A) == 40 && c.in_file(B) == 300
+    }
+}
+
+test "only the last conversations' cursors are kept" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        for n in 0u64..12 { advance(r, "c1", Cursor.at("/x/$n.jsonl", 10)) }
+        let c = Cursor.of(entry(r, "c1"))
+        assert c.kept.len() == KEPT
+        assert c.in_file("/x/11.jsonl") == 10
+        assert c.in_file("/x/3.jsonl") == 10
+        assert c.in_file("/x/2.jsonl") == 0
+    }
+}
+
+test "what isn't an object is left as it is" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        std.sys.write_text(path(r), "{\"agents\": [1]}")?
+        change(r, "BP-1", { mut e => bp.json.set(mut e, "thread", .Null) })
+        assert std.sys.Fs.read_text(path(r))? == "{\"agents\": [1]}"
+        assert agents(r).is_empty() && entry(r, "BP-1").is_empty()
+    }
+}
+
+/// A job that waits for the agent's lock, says it has it (the file `took`) and holds it until
+/// the file `done` is there.
+priv fn job(r: bp.repo.Repo) needs { bp.Sys } {
+    if (move hold(r, "BP-1")) is .Some(held) {
+        let _ = try std.sys.write_text("${r.dir}/took", "")
+        wait_for("${r.dir}/done")
+        bp.lock.release(move held)
+    }
+}
+
+priv fn wait_for(file: str) needs { bp.Sys } {
+    for _ in 0u64..1000 {
+        if std.sys.Fs.exists(file) ?? false { return }
+        std.time.sleep(std.time.millis(5))
+    }
+}
+
+test "an agent's lock file goes only unheld, and a job waiting on it takes the new one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let r = repo(env)?
+        let lock = "${r.dir}/t3-BP-1.lock"
+        let first = bp.lock.lock(lock)?
+        let_go(r, "BP-1")
+        assert std.sys.Fs.exists(lock) ?? false
+        assert locked(r) == ["BP-1"]
+        scope {
+            let waiting = fork { job(r) }
+            std.time.sleep(std.time.millis(100))
+            let _ = try std.sys.Fs.remove(lock)
+            bp.lock.release(move first)
+            wait_for("${r.dir}/took")
+            // the waiting job made the lock again, and holds the file that's there
+            assert std.sys.Fs.exists(lock) ?? false
+            let other = try { bp.lock.try_lock(lock)? } catch { _ => .None }
+            match move other {
+                .Some(h) => {
+                    bp.lock.release(move h)
+                    assert false
+                },
+                .None => {},
+            }
+            let _ = try std.sys.write_text("${r.dir}/done", "")
+            waiting.join_ok()
+        }
+        let_go(r, "BP-1")
+        assert !std.sys.Fs.exists(lock)?
+        assert locked(r).is_empty()
+    }
+}

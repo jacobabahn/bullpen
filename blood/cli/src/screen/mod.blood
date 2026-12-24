@@ -1,0 +1,169 @@
+/// What Claude Code's screen in a pane says, for the Rex host (host/rex.rs): a background
+/// shell of its own still running, compacting, what it is doing (a spinner, a question,
+/// its prompt: `screen_state`), the prompt it is at (prompt.rs), the messages it has
+/// queued (queue.rs), and the line a running turn has (spinner.rs). An Antigravity agent's
+/// screen is agy.rs's, and what it says of a turn agy_turn.rs's; an OpenCode agent's
+/// opencode.rs's. The Python's regexes
+/// are matched by hand.
+namespace cmd.screen
+
+pub const FOOTER_LINES: u64 = 6
+pub const STATE_LINES: u64 = 12
+
+const COMPACTING: [str; 3] = [
+    "Compacting conversation",
+    "Running PreCompact hooks",
+    "Running Pre-Compact hooks",
+]
+
+/// Does c have word (lowercase ASCII) at i, ignoring case?
+priv fn word_at(c: [std.text.Char], i: u64, word: str) -> bool {
+    let wlen: u64 = 0
+    for _ in word.chars() { wlen += 1 }
+    if i + wlen > c.len() { return false }
+    let k: u64 = 0
+    for ch in word.chars() {
+        let a = c[i + k]
+        let lower: u32 = if a >= 'A' && a <= 'Z' { a + 32 } else { a }
+        let want: u32 = ch
+        if lower != want { return false }
+        k += 1
+    }
+    true
+}
+
+/// Is there a word boundary at i, after a word (nothing, or no word character, there)?
+priv fn ends_word(c: [std.text.Char], i: u64) -> bool {
+    i >= c.len() || !bp.paths.is_word(c[i])
+}
+
+/// What the footer counts that a turn waits on: a background shell, and a Monitor
+/// (Claude Code 2.1.326: "1 shell", "2 monitors", "1 monitor still running").
+const JOBS: [str; 2] = ["shell", "monitor"]
+
+/// `<noun>s?\b` at j, ignoring case.
+priv fn noun_at(c: [std.text.Char], j: u64, noun: str) -> bool {
+    if !word_at(c, j, noun) { return false }
+    let k = j + noun.len()
+    (k < c.len() && (c[k] == 's' || c[k] == 'S') && ends_word(c, k + 1)) || ends_word(c, k)
+}
+
+/// SHELL_RE.search, for each of JOBS: `\b\d+ (?:background )?shells?\b|shells? still
+/// running`, ignoring case.
+pub fn shell_re_search(line: str) -> bool {
+    let c: Vec<std.text.Char> = []
+    for ch in line.chars() { c.push(ch) }
+    for i in 0..c.len() {
+        for n in JOBS {
+            if word_at(c, i, "$n still running") || word_at(c, i, "${n}s still running") {
+                return true
+            }
+        }
+        let digit = c[i] >= '0' && c[i] <= '9'
+        if !digit || (i > 0 && bp.paths.is_word(c[i - 1])) { continue }
+        let j = i
+        while j < c.len() && c[j] >= '0' && c[j] <= '9' { j += 1 }
+        if j >= c.len() || c[j] != ' ' { continue }
+        j += 1
+        if word_at(c, j, "background ") {
+            for n in JOBS { if noun_at(c, j + 11, n) { return true } }
+        }
+        for n in JOBS { if noun_at(c, j, n) { return true } }
+    }
+    false
+}
+
+/// Does Claude Code's footer say a background shell of its own still runs?
+pub fn shell_running(text: str) -> bool {
+    let lines = bp.text.splitlines(text)
+    let start = if lines.len() > FOOTER_LINES { lines.len() - FOOTER_LINES } else { 0 }
+    for i in start..lines.len() {
+        if shell_re_search(lines[i]) { return true }
+    }
+    false
+}
+
+/// COMPACT_RE.match: `^\W{0,2}\s*(?:Compacting conversation|Running Pre-?Compact hooks)`.
+pub fn compact_re_match(line: str) -> bool {
+    let c: Vec<std.text.Char> = []
+    for ch in line.chars() { c.push(ch) }
+    let upto = if c.len() < 2 { c.len() } else { 2 }
+    for k in 0..=upto {
+        if k > 0 && bp.paths.is_word(c[k - 1]) { break }
+        let rest: str = ""
+        for i in k..c.len() { rest.push_char(c[i]) }
+        let trimmed: view str = bp.text.lstrip(rest)
+        for w in COMPACTING {
+            if trimmed.starts_with(w) { return true }
+        }
+    }
+    false
+}
+
+/// The screen's last n lines that aren't blank, stripped.
+pub fn stripped_lines(text: str, n: u64) -> Vec<view str> from { text } {
+    let raw: Vec<(u64, u64)> = []
+    let start: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c = d.c
+        let br = c == '\n' || c == '\r' || c == std.text.Char(0x0b) || c == std.text.Char(0x0c) ||
+            c == std.text.Char(0x1c) || c == std.text.Char(0x1d) || c == std.text.Char(0x1e) ||
+            c == std.text.Char(0x85) || c == std.text.Char(0x2028) || c == std.text.Char(0x2029)
+        if br {
+            raw.push((start, i))
+            let end = i + d.len
+            if c == '\r' && end < text.len() && text.byte(end) == '\n' { end += 1 }
+            start = end
+            i = end
+        } else {
+            i += d.len
+        }
+    }
+    if start < text.len() { raw.push((start, text.len())) }
+    let lines: Vec<view str> = []
+    for pair in raw {
+        let (s, e) = pair
+        let a = s
+        while a < e {
+            let d = std.text.decode_char(text, a)
+            if !bp.text.is_space(d.c) { break }
+            a += d.len
+        }
+        let b = e
+        while b > a {
+            let at = std.text.char_start_before(text, b)
+            let d = std.text.decode_char(text, at)
+            if !bp.text.is_space(d.c) { break }
+            b = at
+        }
+        if a < b {
+            let v: view str = text[a..b]
+            lines.push(v)
+        }
+    }
+    let from = if lines.len() > n { lines.len() - n } else { 0 }
+    let out: Vec<view str> = []
+    for k in from..lines.len() { out.push(lines[k].clone()) }
+    out
+}
+
+/// Does the status message, or else the screen, say it is compacting?
+pub fn compacting_in(msg: str, text: str) -> bool {
+    for w in COMPACTING { if msg.starts_with(w) { return true } }
+    for l in stripped_lines(text, STATE_LINES) {
+        if compact_re_match(l) { return true }
+    }
+    false
+}
+
+/// What Claude Code's screen shows: working (a spinner), blocked (a question), idle (its
+/// prompt), or None if it's none of those.
+pub fn screen_state(text: str) -> Option<str> {
+    let lines = stripped_lines(text, STATE_LINES)
+    for l in lines { if l.contains("esc to interrupt") { return .Some("working") } }
+    for l in lines { if l.starts_with("Do you want to") { return .Some("blocked") } }
+    for l in lines { if l.starts_with("❯") { return .Some("idle") } }
+    .None
+}

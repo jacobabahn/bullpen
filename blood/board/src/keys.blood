@@ -1,0 +1,327 @@
+/// The keys and pastes in what the terminal sends, read as crossterm reads them (the board's Rust
+/// reads its keys with it): a byte at a time, one that can't be part of a key dropping what came
+/// before it. The mouse, focus and the terminal's own reports are taken and dropped.
+namespace board.keys
+
+@derive(Copy, Eq, Show)
+pub enum Code {
+    Char { c: u32 }
+    F { n: u8 }
+    Enter, Esc, Tab, BackTab, Backspace, Delete, Insert, Left, Right, Up, Down, Home, End, PageUp, PageDown,
+    /// A key the board has no use for (caps lock, a media key, a modifier alone): still a key.
+    Other
+}
+
+/// A key's modifiers, as bits.
+pub const SHIFT: u8 = 1
+pub const ALT: u8 = 2
+pub const CONTROL: u8 = 4
+pub const SUPER: u8 = 8
+pub const HYPER: u8 = 16
+pub const META: u8 = 32
+
+/// A key pressed. SHIFT comes with an ASCII capital; nothing reads it.
+@derive(Copy, Eq, Show)
+pub struct Key {
+    pub code: Code
+    pub mods: u8 = 0
+}
+
+pub fn key(code: Code) -> Key { Key { code, mods: 0 } }
+
+/// The key of a character: `ch("j")`.
+pub fn ch(c: str) -> Key { Key { code: .Char { c: std.text.decode_char(c, 0).c }, mods: 0 } }
+
+pub fn with(code: Code, mods: u8) -> Key { Key { code, mods } }
+
+pub fn Key.ctrl(k: Key) -> bool { k.mods & CONTROL != 0 }
+
+pub fn Key.alt(k: Key) -> bool { k.mods & ALT != 0 }
+
+/// The character typed, as text ("" for another key): `match k.typed() { "j" => … }`.
+pub fn Key.typed(k: Key) -> str {
+    if k.code is .Char { c } { std.text.from_scalar(c) } else { "" }
+}
+
+@derive(Eq, Show)
+pub enum Typed {
+    Key(Key)
+    Paste(str)
+}
+
+/// What came and isn't a whole key yet.
+pub struct Parser {
+    priv buf: Vec<u8> = []
+}
+
+pub fn Parser.new() -> Parser { Parser {} }
+
+/// The keys these bytes complete. `more`: others wait to be read already, so an esc at the end may
+/// begin a sequence.
+pub fn Parser.read(mut p: Parser, bytes: [u8], more: bool) -> Vec<Typed> {
+    let out: Vec<Typed> = []
+    for i in 0..bytes.len() {
+        p.buf.push(bytes[i])
+        match event(p.buf, i + 1 < bytes.len() || more) {
+            .Cut => {}
+            .Bad | .Dropped => p.buf.clear(),
+            .Got(t) => {
+                out.push(t.clone())
+                p.buf.clear()
+            }
+        }
+    }
+    out
+}
+
+priv enum Read {
+    /// More bytes are needed.
+    Cut
+    /// They aren't a key.
+    Bad
+    /// A key let go, the mouse, or a report.
+    Dropped
+    Got(Typed)
+}
+
+priv fn got(code: Code, mods: u8) -> Read { .Got(.Key(Key { code, mods })) }
+
+priv fn event(b: [u8], more: bool) -> Read {
+    let c = b[0]
+    if c == 0x1b {
+        if b.len() == 1 { return if more { .Cut } else { got(.Esc, 0) } }
+        if b[1] == b"O"[0] {
+            if b.len() == 2 { return .Cut }
+            return match b[2] {
+                65 => got(.Up, 0),
+                66 => got(.Down, 0),
+                67 => got(.Right, 0),
+                68 => got(.Left, 0),
+                70 => got(.End, 0),
+                72 => got(.Home, 0),
+                x if x >= 80 && x <= 83 => got(.F { n: b[2] - 79 }, 0),
+                _ => .Bad,
+            }
+        }
+        if b[1] == b"["[0] { return csi(b) }
+        if b[1] == 0x1b { return got(.Esc, 0) }
+        return match event(b[1..], more) {
+            .Got(.Key(k)) => got(k.code, k.mods | ALT),
+            r => r,
+        }
+    }
+    match c {
+        0x0d => got(.Enter, 0),
+        0x09 => got(.Tab, 0),
+        0x7f => got(.Backspace, 0),
+        0 => got(.Char { c: 32 }, CONTROL),
+        x if x >= 0x01 && x <= 0x1a => got(.Char { c: c.to_u32() + 96 }, CONTROL),
+        x if x >= 0x1c && x <= 0x1f => got(.Char { c: c.to_u32() + 24 }, CONTROL),
+        _ => letter(b),
+    }
+}
+
+/// A character's UTF-8.
+priv fn letter(b: [u8]) -> Read {
+    let c = b[0]
+    if c < 0x80 { return got(.Char { c: c.to_u32() }, if c >= 65 && c <= 90 { SHIFT } else { 0 }) }
+    let need: u64 = match c {
+        x if x >= 0xc0 && x <= 0xdf => 2,
+        x if x >= 0xe0 && x <= 0xef => 3,
+        x if x >= 0xf0 && x <= 0xf7 => 4,
+        _ => return .Bad,
+    }
+    for i in 1..b.len() {
+        if b[i] & 0xc0 != 0x80 { return .Bad }
+    }
+    if b.len() < need { return .Cut }
+    let s = try { std.text.from_utf8_slice(b)? } catch { std.Malformed { .. } => return .Bad }
+    got(.Char { c: std.text.decode_char(s, 0).c }, 0)
+}
+
+priv fn csi(b: [u8]) -> Read {
+    if b.len() == 2 { return .Cut }
+    let last = b[b.len() - 1]
+    match b[2] {
+        // [
+        91 => {
+            if b.len() == 3 { return .Cut }
+            if b[3] >= 65 && b[3] <= 69 { got(.F { n: b[3] - 64 }, 0) } else { .Bad }
+        }
+        65 => got(.Up, 0),
+        66 => got(.Down, 0),
+        67 => got(.Right, 0),
+        68 => got(.Left, 0),
+        70 => got(.End, 0),
+        72 => got(.Home, 0),
+        80 => got(.F { n: 1 }, 0),
+        81 => got(.F { n: 2 }, 0),
+        83 => got(.F { n: 4 }, 0),
+        90 => got(.BackTab, SHIFT),
+        // M: the mouse, three bytes after it
+        77 => if b.len() < 6 { .Cut } else { .Dropped },
+        // <: the mouse, up to an m or M
+        60 => if last == 109 || last == 77 { .Dropped } else { .Cut },
+        // I and O: focus
+        73 | 79 => .Dropped,
+        // ;
+        59 => modified(b),
+        // ?: a report, up to a u or c
+        63 => if last == 117 && b.len() >= 5 || last == 99 { .Dropped } else { .Cut },
+        x if x >= 48 && x <= 57 => {
+            if b.len() == 3 || last < 64 || last > 126 { return .Cut }
+            if starts(b, "\x1b[200~") { return pasted(b) }
+            match last {
+                // M and R: the mouse, and the cursor's place
+                77 | 82 => .Dropped,
+                126 => special(b),
+                117 => encoded(b),
+                _ => modified(b),
+            }
+        }
+        _ => .Bad,
+    }
+}
+
+priv fn starts(b: [u8], with: str) -> bool {
+    if b.len() < with.len() { return false }
+    for i in 0..with.len() {
+        if b[i] != with.byte(i) { return false }
+    }
+    true
+}
+
+priv fn pasted(b: [u8]) -> Read {
+    let n = b.len()
+    if n < 12 || !starts(b[n - 6..], "\x1b[201~") { return .Cut }
+    .Got(.Paste(std.text.from_utf8_lossy(b[6..n - 6])))
+}
+
+/// The numbers of a sequence, between its `ESC [` and its last byte: those between `;`, each split
+/// at its `:`s. One that isn't a number is None.
+priv fn numbers(b: [u8]) -> Vec<Vec<Option<u32>>> {
+    let out: Vec<Vec<Option<u32>>> = [[]]
+    let n: Option<u32> = .None
+    let ok = true
+    for i in 2..b.len() {
+        let c = b[i]
+        let end = i + 1 == b.len()
+        if end || c == 59 || c == 58 {
+            out[out.len() - 1].push(if ok { n } else { .None })
+            n = .None
+            ok = true
+            if c == 59 && !end { out.push([]) }
+        } else if c >= 48 && c <= 57 && (n ?? 0) < 100_000_000 {
+            n = .Some((n ?? 0) * 10 + (c - 48).to_u32())
+        } else {
+            ok = false
+        }
+    }
+    out
+}
+
+/// The modifiers and the kind (1 pressed, 2 again, 3 let go) in a sequence's second number.
+priv fn mods_of(ns: Vec<Vec<Option<u32>>>) -> Option<(u8, u32)> {
+    if ns.len() < 2 { return .None }
+    let mask = ns[1][0] ?? { return .None }
+    if mask > 255 { return .None }
+    let kind = if ns[1].len() > 1 { ns[1][1] ?? 1 } else { 1 }
+    .Some((mods(mask), kind))
+}
+
+priv fn mods(mask: u32) -> u8 { if mask == 0 { 0 } else { ((mask - 1) & 63).to_u8() } }
+
+/// A key of this kind: only one pressed is one.
+priv fn of_kind(code: Code, mods: u8, kind: u32) -> Read {
+    if kind == 2 || kind == 3 { .Dropped } else { got(code, mods) }
+}
+
+/// `ESC [ 1 ; mods A` and the like.
+priv fn modified(b: [u8]) -> Read {
+    let m: (u8, u32) = if mods_of(numbers(b)) is .Some(m) {
+        m
+    } else if b.len() > 3 {
+        let d = b[b.len() - 2]
+        if d < 48 || d > 57 { return .Bad }
+        (mods((d - 48).to_u32()), 1)
+    } else {
+        (0, 1)
+    }
+    let code: Code = match b[b.len() - 1] {
+        65 => .Up,
+        66 => .Down,
+        67 => .Right,
+        68 => .Left,
+        70 => .End,
+        72 => .Home,
+        80 => .F { n: 1 },
+        81 => .F { n: 2 },
+        82 => .F { n: 3 },
+        83 => .F { n: 4 },
+        _ => return .Bad,
+    }
+    of_kind(code, m.0, m.1)
+}
+
+/// `ESC [ n ; mods ~`.
+priv fn special(b: [u8]) -> Read {
+    let ns = numbers(b)
+    let n = ns[0][0] ?? { return .Bad }
+    let m = mods_of(ns) ?? (0, 1)
+    let code: Code = match n {
+        1 | 7 => .Home,
+        2 => .Insert,
+        3 => .Delete,
+        4 | 8 => .End,
+        5 => .PageUp,
+        6 => .PageDown,
+        x if x >= 11 && x <= 15 => .F { n: (n - 10).to_u8() },
+        x if x >= 17 && x <= 21 => .F { n: (n - 11).to_u8() },
+        x if x >= 23 && x <= 26 => .F { n: (n - 12).to_u8() },
+        28 | 29 => .F { n: (n - 15).to_u8() },
+        x if x >= 31 && x <= 34 => .F { n: (n - 17).to_u8() },
+        _ => return .Bad,
+    }
+    of_kind(code, m.0, m.1)
+}
+
+/// The kitty keyboard's `ESC [ code:shifted ; mods u`.
+priv fn encoded(b: [u8]) -> Read {
+    let ns = numbers(b)
+    let n = ns[0][0] ?? { return .Bad }
+    let m = mods_of(ns) ?? (0, 1)
+    let mods = m.0
+    let code: Code = match n {
+        27 => .Esc,
+        13 | 57414 => .Enter,
+        9 => if mods & SHIFT != 0 { .BackTab } else { .Tab },
+        127 => .Backspace,
+        x if x >= 57399 && x <= 57408 => .Char { c: n - 57399 + 48 },
+        57409 => .Char { c: 46 },
+        57410 => .Char { c: 47 },
+        57411 => .Char { c: 42 },
+        57412 => .Char { c: 45 },
+        57413 => .Char { c: 43 },
+        57415 => .Char { c: 61 },
+        57416 => .Char { c: 44 },
+        57417 => .Left,
+        57418 => .Right,
+        57419 => .Up,
+        57420 => .Down,
+        57421 => .PageUp,
+        57422 => .PageDown,
+        57423 => .Home,
+        57424 => .End,
+        57425 => .Insert,
+        57426 => .Delete,
+        x if x >= 57376 && x <= 57398 => .F { n: (n - 57363).to_u8() },
+        x if (x >= 57358 && x <= 57363) || (x >= 57427 && x <= 57454) => .Other,
+        _ => if scalar(n) { .Char { c: n } } else { return .Bad },
+    }
+    if mods & SHIFT != 0 && ns[0].len() > 1 && ns[0][1] is .Some(c) && scalar(c) {
+        return of_kind(.Char { c }, mods & ~SHIFT, m.1)
+    }
+    of_kind(code, mods, m.1)
+}
+
+priv fn scalar(c: u32) -> bool { c < 0xd800 || (c > 0xdfff && c < 0x11_0000) }

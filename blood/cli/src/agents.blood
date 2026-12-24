@@ -1,0 +1,69 @@
+/// A task's agents: its worker and its reviewer, where each one's
+/// pane is (`pane`; `agent` as the host interface has it), and whether the one the task
+/// waits on (core's `waits_on`) is running. A session or block Python has as None is "".
+namespace cmd.agents
+
+/// A value as the str a pane's session or block is ("" for none).
+priv fn text(v: Option<view bp.json.Value>) -> str {
+    match v {
+        .Some(x) => {
+            let value = x.clone()
+            if bp.json.truthy(value.clone()) { bp.json.py_str(value) } else { "" }
+        },
+        .None => "",
+    }
+}
+
+/// (session, block) of the task's worker or reviewer pane; block "" when it has none.
+/// A reviewer runs in its worker's session unless its own is recorded.
+pub fn pane(t: [bp.json.Field], who: str) -> (str, str) {
+    if who == "reviewer" {
+        let r = bp.json.obj(t, "review")
+        let session = if bp.json.yes(r, "session") {
+            text(bp.json.get(r, "session"))
+        } else {
+            text(bp.json.get(t, "session"))
+        }
+        return (session, text(bp.json.get(r, "block")))
+    }
+    (text(bp.json.get(t, "session")), text(bp.json.get(t, "block")))
+}
+
+/// The task's worker or reviewer, on the host its record names. A reviewer runs in its
+/// worker's session unless its own is recorded.
+pub fn agent(t: [bp.json.Field], who: str) -> cmd.host.Agent {
+    let rec: [bp.json.Field] = if who == "reviewer" { bp.json.obj(t, "review") } else { t }
+    let (within, id) = pane(t, who)
+    let base = cmd.host.Agent.of(rec)
+    cmd.host.Agent { within, id, ..base }
+}
+
+/// The placement the task's worker or reviewer pane was made with ("float", "tabs",
+/// "background"), or "" for one made before bullpen recorded it.
+pub fn placed(t: [bp.json.Field], who: str) -> str {
+    let o: [bp.json.Field] = if who == "reviewer" { bp.json.obj(t, "review") } else { t }
+    match bp.json.get(o, "pane") {
+        .Some(v) => bp.json.py_str(v.clone()),
+        .None => "",
+    }
+}
+
+/// (who, agent) the task waits on now, or None: it waits on none, or that agent has no
+/// pane.
+pub fn waited_on(t: [bp.json.Field]) -> Option<(str, cmd.host.Agent)> {
+    let who = bp.task.waits_on(t)?
+    let a = agent(t, who)
+    if a.id.is_empty() { .None } else { .Some((who, a)) }
+}
+
+/// Is the pane of the task's worker or reviewer (by default the one it waits on) alive?
+pub fn running(t: [bp.json.Field], who: Option<str>) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let chosen: str = match who {
+        .Some(w) => w.clone(),
+        .None => match bp.task.waits_on(t) {
+            .Some(w) => w,
+            .None => return false,
+        },
+    }
+    cmd.host.Agent.alive(agent(t, chosen))?
+}

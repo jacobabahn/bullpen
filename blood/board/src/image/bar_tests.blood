@@ -1,0 +1,137 @@
+/// Tests of bar.blood: the segments and the counts under the bar.
+namespace board.image.bar
+
+priv fn tally(n: u64, word: str, status: str) -> board.ui.list.Tally {
+    board.ui.list.Tally { n, word: "$word", status: "$status" }
+}
+
+priv fn fixture() -> Vec<board.ui.list.Tally> {
+    let out: Vec<board.ui.list.Tally> = [
+        tally(3, "need you", "needs"),
+        tally(1, "coordinator", "triage"),
+        tally(3, "ready", "ready"),
+        tally(1, "finished", "finished"),
+        tally(1, "in review", "review"),
+        tally(3, "working", "working"),
+        tally(2, "queued", "todo"),
+    ]
+    out
+}
+
+test "the bar has a segment per open task in the boards order filling its width" {
+    let segs = segments(fixture(), 10.0, 570.0, 3.0)
+    assert segs.len() == 14
+    assert segs[0].status == "needs" && segs[1].status == "needs" && segs[2].status == "needs"
+        && segs[3].status == "triage"
+    assert segs[13].status == "todo"
+    assert segs[0].x == 10.0
+    assert (segs[13].x + segs[13].w - 570.0).abs() < 0.01
+    // the same width each, 3 pixels apart
+    for i in 0..13 {
+        let w0 = segs[i].w
+        let w1 = segs[i + 1].w
+        assert (segs[i + 1].x - (segs[i].x + w0) - 3.0).abs() < 0.01 && (w1 - w0).abs() < 0.01
+    }
+}
+
+test "with too many tasks for a segment each a group gets one as wide as its share" {
+    let many: Vec<board.ui.list.Tally> = [tally(300, "working", "working"), tally(100, "queued", "todo")]
+    let segs = segments(many, 0.0, 403.0, 3.0)
+    assert segs.len() == 2
+    let w0 = segs[0].w
+    let w1 = segs[1].w
+    assert (w0 - 300.0).abs() < 0.01 && (w1 - 100.0).abs() < 0.01
+    let none: Vec<board.ui.list.Tally> = []
+    assert segments(none, 0.0, 400.0, 3.0).is_empty()
+}
+
+/// The bar drawn on a board `cols` wide, 16 by 34 pixel cells, medium type.
+priv fn drawn(tallies: [board.ui.list.Tally], cols: u64) -> (draw.skia.Pixmap, board.image.render.Canvas)
+    needs { bp.Sys } {
+    let c = board.image.render.Canvas.new(
+        board.image.render.Grid { cols, cell_w: 16, cell_h: 34 },
+        board.model.TextSize.Medium,
+        draw.theme.Theme.dark(),
+    )
+    let fonts = draw.font.Fonts.load(.None) ?? bp.never("the fonts")
+    let pm0 = draw.skia.Pixmap.new(c.grid.width(), 3 * 34) ?? bp.never("the pixmap")
+    let d = board.image.render.Draw.new(move pm0, mut fonts, c, 0.0)
+    draw_bar(mut d, c, tallies, 3.0 * 34.0)
+    let pm = d.done(mut fonts)
+    (pm, c)
+}
+
+/// The columns of row y that are inked.
+priv fn inked(pm: draw.skia.Pixmap, y: u32, from: u32) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in from..pm.w {
+        if pm.pixel(x, y)[3] > 0 { out.push(x) }
+    }
+    out
+}
+
+priv fn has(pm: draw.skia.Pixmap, line: u32, c: draw.theme.Rgb) -> bool {
+    for x in inked(pm, line, 0) {
+        let p = pm.straight(x, line)
+        if p[0] == c.r && p[1] == c.g && p[2] == c.b { return true }
+    }
+    false
+}
+
+priv fn end(pm: draw.skia.Pixmap, line: u32) -> u32 {
+    let most: Option<u32> = .None
+    for y in line - 8..line + 8 {
+        for x in inked(pm, y, 0) {
+            if most is .None || x > (most ?? 0u32) { most = .Some(x) }
+        }
+    }
+    match most {
+        .Some(m) => m,
+        .None => bp.never("ink under the bar"),
+    }
+}
+
+test "the bar sits under the top line in its groups colours" {
+    provide { bp.Sys } {
+        let (pm, c) = drawn(fixture(), 47)
+        let y = (TOP * 34.0).round().to_u32() + 4
+        let first = pm.straight(16 + 20, y)
+        let t = c.theme
+        assert first == [t.yellow.r, t.yellow.g, t.yellow.b, 255]
+        // and nothing over it, under the top line
+        assert inked(pm, (1.4f32 * 34.0).to_u32(), 0).is_empty()
+    }
+}
+
+test "the counts under the bar are the groups that fit then how many tasks the rest have" {
+    provide { bp.Sys } {
+        // the counts' line is midway between the bar and the image's foot
+        let line = (((TOP * 34.0).round() + (HEIGHT * 34.0).round() + 3.0 * 34.0) / 2.0).to_u32()
+        let (wide, _) = drawn(fixture(), 120)
+        let (narrow, c) = drawn(fixture(), 35)
+        let wide_end = end(wide, line)
+        let narrow_end = end(narrow, line)
+        assert narrow_end <= c.right().to_u32()
+        assert wide_end > narrow_end + 200
+        // in the bar's order, from what needs you: the amber dot keys its first segments
+        let t = c.theme
+        assert has(wide, line, t.yellow) && has(wide, line, t.green) && has(wide, line, t.blue)
+        let first = inked(narrow, line, 0)[0]
+        let p = narrow.straight(first + 2, line)
+        assert p[0] == t.yellow.r && p[1] == t.yellow.g && p[2] == t.yellow.b
+        // the groups that fit, then "+N" for the rest's tasks
+        let (pm, c2) = drawn(fixture(), 35)
+        let fonts = draw.font.Fonts.load(.None) ?? bp.never("the fonts")
+        let scratch = draw.skia.Pixmap.new(1, 1) ?? bp.never("the pixmap")
+        let d = board.image.render.Draw.new(move scratch, mut fonts, c2, 0.0)
+        let all = fixture()
+        let (shown, more) = fitting(d, all, c2.right() - c2.left(), c2.m.label)
+        assert shown >= 1 && shown < all.len()
+        let rest: u64 = 0
+        for k in shown..all.len() { rest += all[k].n }
+        assert more == "+${rest} more"
+        let (all_shown, all_more) = fitting(d, all, 4000.0, c2.m.label)
+        assert all_shown == all.len() && all_more == ""
+        assert end(pm, line) > 200
+    }
+}

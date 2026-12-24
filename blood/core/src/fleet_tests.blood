@@ -1,0 +1,279 @@
+namespace bp.fleet
+
+/// A repo's state folder under env's: a checkout (made unless gone), its coordinators and tasks of
+/// these statuses (BP-1, BP-2, ...).
+priv fn repo(dir: str, name: str, gone: bool, coordinators: str, statuses: [str]) -> str
+    needs { bp.Sys } fails { std.sys.IoError } {
+    let root = "$dir/checkouts/$name"
+    if !gone { std.sys.Fs.make_dir_all(root)? }
+    let of = "$dir/state/repos/$name"
+    std.sys.Fs.make_dir_all("$of/tasks")?
+    std.sys.write_text(
+        "$of/config.json",
+        "{\"root\":\"$root\",\"coordinators\":$coordinators,\"prefix\":\"BP\"}",
+    )?
+    for i in 0..statuses.len() {
+        let id = "BP-${i + 1}"
+        task(of, id, "{\"id\":\"$id\",\"title\":\"t\",\"status\":\"${statuses[i]}\"}")?
+    }
+    of
+}
+
+priv fn task(dir: str, id: str, t: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.write_text("$dir/tasks/$id.json", t)?
+}
+
+priv fn note(dir: str, block: str, d: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all("$dir/state/doing")?
+    std.sys.write_text("$dir/state/doing/${bp.paths.safe(block)}.json", d)?
+}
+
+priv fn now() -> f64 needs { bp.Sys } { std.sys.Clock.wall().ns.to_f64() / 1e9 }
+
+priv fn dated(path: str, seconds_ago: i64) needs { bp.Sys } fails { std.sys.IoError } {
+    let at = std.time.Timestamp { ns: std.sys.Clock.wall().ns - seconds_ago * 1_000_000_000 }
+    std.sys.Fs.set_times(path, .At(at), .At(at))?
+}
+
+test "every repo with its checkout its tasks and counts" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let statuses = ["working", "needs", "done", "ready", "stopped", "review", "finished", "todo"]
+        let _ = repo(env.dir, "shop", false, "[]", statuses)?
+        let _ = repo(env.dir, "quiet", false, "[]", [])?
+        let _ = repo(env.dir, "gone", true, "[]", ["needs"])? // its checkout is gone: left out
+        let fleet = read()?
+        assert fleet.repos.len() == 2
+        assert fleet.repos[0].repo.name() == "quiet" && fleet.repos[1].repo.name() == "shop"
+        let shop = fleet.repos[1]
+        assert shop.counts == Counts { needs: 2, ready: 2, running: 2 }
+        assert shop.repo.cfg_str("prefix") == "BP"
+        // open tasks in the board's order, closed ones only in `all`
+        let ids: Vec<str> = []
+        for t in shop.open { ids.push("${bp.json.s(t.task, "id")}") }
+        assert ids == ["BP-2", "BP-5", "BP-4", "BP-7", "BP-6", "BP-1", "BP-8"]
+        assert shop.all.len() == 8
+        assert shop.open[0].mark == "●"
+        assert fleet.repos[0].counts == Counts {}
+        assert counts(shop.all) == shop.counts
+    }
+}
+
+test "a task says what its agent is doing and a coordinator its state" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let cs = r#"[{"id":"c1","block":"block:a","session":"s"},{"id":"c2","block":"block:b","session":"s"}]"#
+        let dir = repo(env.dir, "shop", false, cs, [])?
+        task(dir, "BP-1", r#"{"id":"BP-1","title":"t","status":"working","block":"block:w"}"#)?
+        task(dir, "BP-2", r#"{"id":"BP-2","title":"t","status":"todo"}"#)?
+        note(env.dir, "block:w", "{\"state\":\"working\",\"text\":\"Reading the tests\",\"at\":${now()}}")?
+        note(env.dir, "block:a", "{\"state\":\"working\",\"text\":\"Starting BP-1\",\"at\":${now()}}")?
+        let fleet = read()?
+        let shop = fleet.repos[0]
+        assert shop.open[0].doing == "Reading the tests" && shop.open[0].words == "Reading the tests"
+        assert shop.open[1].doing == ""
+        assert shop.open[1].words == bp.words.board_detail(shop.repo.cfg, shop.open[1].task, shop.every, .None)?
+        let c = shop.coordinators
+        assert c[0].word() == "working" && c[0].text == "Starting BP-1" && c[1].word() == "idle"
+        assert c[0].at is .Some(at) && at > 0.0 && c[1].at is .None
+        // Rex says c2's pane is gone
+        fleet.ask_alive { p => p.block == "block:a" }
+        let c = fleet.repos[0].coordinators
+        assert c[0].alive == .Some(true) && c[1].alive == .Some(false) && c[1].word() == "gone"
+    }
+}
+
+test "an antigravity coordinator rex says works waits once its pane says its turn ended" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let cs = r#"[{"id":"c1","block":"block:a","session":"s","agent":"agy"},
+            {"id":"c2","block":"block:b","session":"s","agent":"agy"},
+            {"id":"c3","block":"block:c","session":"s"}]"#
+        let _ = repo(env.dir, "shop", false, cs, [])?
+        for block in ["block:a", "block:b", "block:c"] {
+            note(env.dir, block, "{\"state\":\"working\",\"text\":\"Initialize\",\"at\":${now()}}")?
+        }
+        let fleet = read()?
+        // c3 isn't asked about: it'd be said to wait
+        fleet.ask_waits { p => p.block != "block:b" }
+        let words: Vec<str> = []
+        for c in fleet.repos[0].coordinators { words.push(c.word()) }
+        assert words == ["idle", "working", "working"]
+        assert !fleet.repos[0].coordinators[2].waits
+        let json = fleet.repos[0].coordinators[0].to_json()
+        assert bp.json.in_(json, "waits") is .Some(.Bool(true))
+        // nothing asked of Rex whether they're alive
+        assert asked_from(bp.json.compact(fleet.to_json())) is .Some(said) && said.is_empty()
+        let c = fleet.repos[0].coordinators[1].clone()
+        c.take(.Some(Asked { alive: true, waits: true }))
+        assert c.alive == .Some(true) && c.word() == "idle"
+        c.take(.None)
+        assert c.alive is .None && c.word() == "working"
+    }
+}
+
+test "what repos json says of each pane is read back" {
+    let said = r#" {"repos": [{"dir": "/s/shop", "coordinators": [{"id": "c1", "alive": true, "waits": true},
+        {"id": "c2", "alive": null}, {"alive": true}, {"id": "c3", "alive": false}]}, {"dir": "/s/x"}],
+        "chief": {"alive": true}} "#
+    let got = asked_from(said) ?? []
+    assert got.len() == 3
+    assert got[0].0 == "/s/shop" && got[0].1 == "c1" && got[0].2 == Asked { alive: true, waits: true }
+    assert got[1].0 == "/s/shop" && got[1].1 == "c3" && got[1].2 == Asked {}
+    assert got[2].0 == "" && got[2].1 == "chief" && got[2].2 == Asked { alive: true, waits: false }
+    for bad in ["", "{", "[]", "{}", "{\"repos\": 3}"] { assert asked_from(bad) is .None }
+    assert asked_from("{\"repos\": [], \"chief\": null}") is .Some(none) && none.is_empty()
+}
+
+test "a task file that doesn't parse is named and left out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", ["needs"])?
+        task(dir, "BP-2", "{")?
+        let fleet = read()?
+        let shop = fleet.repos[0]
+        assert shop.counts.needs == 1 && shop.broken.len() == 1
+        assert shop.broken[0].contains("BP-2.json doesn't parse")
+    }
+}
+
+test "a doing note that doesn't parse leaves a task its status and a coordinator unknown" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, r#"[{"id":"c1","block":"block:a","session":"s"}]"#, [])?
+        task(dir, "BP-1", r#"{"id":"BP-1","title":"t","status":"working","block":"block:w"}"#)?
+        for block in ["block:a", "block:w"] { note(env.dir, block, "{")? }
+        let fleet = read()?
+        let shop = fleet.repos[0]
+        // the task says where it stands, as with no note
+        assert shop.open[0].doing == ""
+        assert shop.open[0].words
+            == bp.words.board_sentence(shop.repo.cfg, shop.open[0].task, shop.every, .None, "")
+        // the coordinator isn't taken for idle
+        assert shop.coordinators[0].unread && shop.coordinators[0].word() == "unknown"
+    }
+}
+
+test "a reader kept reads a file again only when it changed" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", ["needs"])?
+        let path = "$dir/tasks/BP-1.json"
+        // a file from a while ago: kept once read
+        let at = std.time.Timestamp { ns: std.sys.Clock.wall().ns - 60_000_000_000 }
+        std.sys.Fs.set_times(path, .At(at), .At(at))?
+        let r = Reader.new()
+        assert r.read(env.state())?.repos[0].counts.needs == 1
+        // the same time and size: not read again (written behind its back, to show it)
+        task(dir, "BP-1", r#"{"id":"BP-1","title":"t","status":"ready"}"#)? // as long as "needs"
+        std.sys.Fs.set_times(path, .At(at), .At(at))?
+        assert r.read(env.state())?.repos[0].counts.needs == 1
+        // a new time: read again
+        dated(path, 0)?
+        assert r.read(env.state())?.repos[0].counts.ready == 1
+        // a task gone is forgotten
+        std.sys.Fs.remove(path)?
+        assert r.read(env.state())?.repos[0].open.is_empty()
+        assert !r.files.contains(path)
+    }
+}
+
+test "a reader that keeps little of a task closed long ago" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", [])?
+        let rest = r#""title":"t","kept":{"branch":"x"},"updated":"2020-01-02T03:04:05+00:00"}"#
+        task(dir, "BP-1", "{\"id\":\"BP-1\",\"status\":\"done\",$rest")?
+        task(dir, "BP-2", "{\"id\":\"BP-2\",\"status\":\"ready\",$rest")?
+        task(dir, "BP-3", r#"{"id":"BP-3","status":"done","title":"t","updated":"2999-01-02T03:04:05+00:00"}"#)?
+        let r = Reader.keeping(60)
+        let all = r.read(env.state())?.repos[0].all.clone()
+        assert all.len() == 3
+        assert bp.json.dumps_line_obj(all[0])
+            == r#"{"id": "BP-1", "status": "done", "kept": {"branch": "x"}, "updated": "2020-01-02T03:04:05+00:00"}"#
+        assert bp.json.s(all[1], "title") == "t"
+        assert bp.json.s(all[2], "title") == "t"
+        // any other reader has it whole
+        let whole = Reader.new()
+        assert bp.json.s(whole.read(env.state())?.repos[0].all[0], "title") == "t"
+    }
+}
+
+test "the snapshot as json" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, r#"[{"id":"c1","block":"block:a","session":"s"}]"#, ["ready"])?
+        let fleet = read()?
+        fleet.ask_alive { _ => true }
+        let shop = fleet.repos[0]
+        let settings = bp.json.compact_obj(shop.repo.cfg)
+        assert bp.json.s(shop.repo.cfg, "prefix") == "BP"
+        assert bp.json.compact(shop.to_json())
+            == "{\"name\":\"shop\",\"root\":\"${env.dir}/checkouts/shop\",\"dir\":\"$dir\",\"coordinators\":[{\"id\":\"c1\",\"block\":\"block:a\",\"session\":\"s\",\"alive\":true,\"waits\":false,\"word\":\"idle\",\"state\":\"\",\"text\":\"\",\"at\":null}],\"counts\":{\"needs\":0,\"ready\":1,\"running\":0},\"tasks\":[{\"mark\":\"✔\",\"words\":${bp.json.compact(bp.json.text(shop.open[0].words))},\"doing\":\"\",\"task\":{\"id\":\"BP-1\",\"title\":\"t\",\"status\":\"ready\"}}],\"broken\":[],\"settings\":$settings}"
+    }
+}
+
+test "the repos it can't read are named apart" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let _ = repo(env.dir, "shop", false, "[]", ["needs"])?
+        let _ = repo(env.dir, "gone", true, "[]", [])?
+        let broken = "${env.state()}/repos/broken"
+        std.sys.Fs.make_dir_all(broken)?
+        std.sys.write_text("$broken/config.json", "{")?
+        let known = repos(env.state())?
+        assert known.len() == 1 && known[0].name() == "shop"
+        assert unread(env.state()) == [Unread { dir: broken, root: .None }]
+    }
+}
+
+test "a broken global config fails the snapshot and each repo is unread" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", [])?
+        env.global("{oops")?
+        assert (try repos(env.state())) is .Err(_)
+        assert (try read()) is .Err(_)
+        assert unread(env.state()) == [Unread { dir, root: .Some("${env.dir}/checkouts/shop") }]
+    }
+}
+
+test "one repo's tasks with what their agents are doing and a half-written file left out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = repo(env.dir, "shop", false, "[]", [])?
+        task(dir, "BP-10", r#"{"id":"BP-10","status":"working","block":"block:w"}"#)?
+        task(dir, "BP-9", r#"{"id":"BP-9","status":"review","block":"block:w9","review":{"block":"block:r"}}"#)?
+        task(dir, "BP-8", r#"{"id":"BP-8","status":"done","block":"block:d"}"#)?
+        task(dir, "BP-7", "{\"id\": ")?
+        note(env.dir, "block:w", r#"{"text":"Worker"}"#)?
+        note(env.dir, "block:r", r#"{"text":"Reviewer"}"#)?
+        note(env.dir, "block:d", r#"{"text":"Closed long ago"}"#)?
+        note(env.dir, "block:w9", "{")?
+        let r = Reader.new()
+        let got = r.read_repo(dir)
+        assert got.all.len() == 3 && got.broken.len() == 1
+        assert bp.json.s(got.all[0], "id") == "BP-8" && bp.json.s(got.all[1], "id") == "BP-9"
+        assert bp.json.s(got.all[2], "id") == "BP-10"
+        // in review: its reviewer's; closed: nobody's
+        assert got.doing.len() == 2
+        let w = got.doing.get("block:w")?
+        let r9 = got.doing.get("block:r")?
+        assert bp.json.s(w, "text") == "Worker" && bp.json.s(r9, "text") == "Reviewer"
+        // the file written in full is read next time
+        task(dir, "BP-7", r#"{"id":"BP-7","status":"todo"}"#)?
+        let got = r.read_repo(dir)
+        assert got.all.len() == 4 && got.broken.is_empty()
+    }
+}

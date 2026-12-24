@@ -1,0 +1,92 @@
+/// `bullpen later L7 --start`: the item becomes a task (`add` with its title and brief,
+/// the task's `from` and `origin` saying where it came from) and its worker starts. The
+/// item records its task.
+namespace cmd.backlog.start
+
+priv fn origin(item: [bp.json.Field]) -> str {
+    let by = bp.json.s(item, "by")
+    if by.starts_with("check:") { return "check" }
+    if by.starts_with("found:") { return "found" }
+    if by == "issue" { return "issue" }
+    "backlog"
+}
+
+/// Make item id a task, with brief as its brief (else the item's own), and start it.
+pub fn start(
+    repo: bp.repo.Repo,
+    id: str,
+    brief: Option<str>,
+    who: cmd.backlog.Caller,
+) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let started_by: str = match who {
+        .Coordinator { id } => id.clone(),
+        _ => "person",
+    }
+    let tid = make_task(repo, id, brief, started_by, [])?
+    cmd.chief.word.mark_before_start(repo, tid)?
+    let argv: Vec<str> = [tid.clone()]
+    let started = try cmd.start.launch.start(argv)
+    match started {
+        .Ok(t) => {
+            let done = try cmd.chief.word.started(repo, t)
+            if done is .Err(e) {
+                fail bp.said("$id is $tid now, but it didn't start: $e")
+            }
+            let line = "$id is $tid now, started in ${bp.json.s(t, "worktree")} "
+            line.push("(branch ${bp.json.s(t, "branch")}, pane ${bp.json.s(t, "block")})")
+            bp.println(line)
+            0
+        },
+        .Err(e) => fail bp.said("$id is $tid now, but it didn't start: $e"),
+    }
+}
+
+/// Make item id a task (todo), with brief as its brief (else the item's own), started_by
+/// on it and `add`'s flags given; its ID. The item records it.
+pub fn make_task(
+    repo: bp.repo.Repo,
+    id: str,
+    brief: Option<str>,
+    started_by: str,
+    flags: [str],
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let tid = bp.backlog.change(repo, { mut b =>
+        let item = b.item(id)?
+        if !bp.backlog.is_open(item) {
+            fail bp.said(cmd.backlog.not_open(item))
+        }
+        if brief is .Some(text) {
+            let name = cmd.backlog.write_brief(repo, id, text)?
+            let i = b.index(id)?
+            bp.json.set(mut b.items[i], "brief", bp.json.text(name))
+        }
+        let item = b.item(id)?
+        if !bp.json.yes(item, "brief") {
+            fail bp.said("$id has no brief: a worker needs one. `bullpen later $id --start --brief-file FILE`")
+        }
+        let path = std.path.join(std.path.join(repo.dir, "briefs"), bp.json.s(item, "brief").to_owned())
+        let extra: Vec<bp.json.Field> = []
+        bp.json.set(mut extra, "from", bp.json.text(id))
+        bp.json.set(mut extra, "origin", bp.json.text(origin(item)))
+        bp.json.set(mut extra, "started_by", bp.json.text(started_by))
+        if origin(item) == "issue" {
+            let trusted = bp.json.yes(bp.json.obj(item, "judged"), "trusted")
+            bp.json.set(mut extra, "issue_trusted", .Bool(trusted))
+            if cmd.issues.write.for_task(repo, item) is .Some(issue) {
+                bp.json.set(mut extra, "issue", issue.clone())
+            }
+        }
+        let argv: Vec<str> = ["--brief-file", path]
+        for f in flags { argv.push(f.clone()) }
+        argv.push("--")
+        argv.push(bp.json.s(item, "title").to_owned())
+        let tid = cmd.start.add_in(bp.repo.Repo.new(repo.root)?, argv, extra)?
+        let i = b.index(id)?
+        bp.json.set(mut b.items[i], "state", bp.json.text("started"))
+        bp.json.set(mut b.items[i], "task", bp.json.text(tid))
+        let _ = bp.json.remove(mut b.items[i], "skipped")
+        tid
+    })?
+    cmd.issues.decided(repo, id, .Yes)?
+    tid
+}

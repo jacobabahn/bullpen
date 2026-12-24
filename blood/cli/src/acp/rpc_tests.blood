@@ -1,0 +1,89 @@
+namespace cmd.acp.rpc
+
+test "only_a_server_on_this_machine_is_used" {
+    assert local("http://127.0.0.1:3773") == .Some(std.sys.SocketAddr.localhost(3773))
+    assert local("http://127.0.0.1:3773/") == .Some(std.sys.SocketAddr.localhost(3773))
+    let named = local("http://localhost:3773")
+    assert named.is_some()
+    if named is .Some(addr) {
+        assert addr.port() == 3773
+        match addr {
+            .V4 { ip, .. } => assert ip == std.sys.Ipv4Addr.LOCALHOST,
+            .V6 { ip, .. } => assert ip == std.sys.Ipv6Addr.LOCALHOST,
+        }
+    }
+    assert local("http://192.168.1.4:3773") is .None
+    assert local("https://127.0.0.1:3773") is .None
+    assert local("http://example.com:80") is .None
+    assert local("") is .None
+}
+
+test "the_commands_are_t3s_shapes_each_with_its_own_id" {
+    provide { bp.Testing } {
+        let g: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("g1")),
+            bp.json.of("name", bp.json.text("bullpen · c1")),
+        ])
+        let a = group_set("thread-2", g.clone())
+        assert member(a, "type") == bp.json.text("thread.group.set")
+        assert member(a, "threadId") == bp.json.text("thread-2")
+        assert member(a, "group") == g
+        assert member(a, "expectedGroup") == .Null
+        let b = settle("thread-2", .None)
+        assert member(b, "type") == bp.json.text("thread.settle")
+        assert member(b, "threadId") == bp.json.text("thread-2")
+        if b is .Dict(o) { assert o.len() == 3 } else { assert false }
+        assert member(a, "commandId") != member(b, "commandId")
+        let cid = member(a, "commandId")
+        match move cid {
+            .Str(s) => assert s.len() == 36,
+            _ => assert false,
+        }
+        let settled = settle("thread-2", .Some("run-4"))
+        assert member(settled, "expectedLatestRunId") == bp.json.text("run-4")
+    }
+}
+
+test "a_request_is_numbered_from_one" {
+    let headers: Vec<bp.json.Value> = []
+    let want: bp.json.Value = .Dict([
+        bp.json.of("_tag", bp.json.text("Request")),
+        bp.json.of("id", bp.json.text("1")),
+        bp.json.of("tag", bp.json.text("orchestration.dispatchCommand")),
+        bp.json.of("payload", .Dict([bp.json.of("type", bp.json.text("x"))])),
+        bp.json.of("headers", .List(headers)),
+    ])
+    assert request(0, .Dict([bp.json.of("type", bp.json.text("x"))])) == want
+}
+
+test "the_answers_come_a_line_or_a_list_at_a_time_and_say_which_request_went_through" {
+    let text: str = "{\"_tag\":\"Ping\"}\n"
+    text.push("[{\"_tag\":\"Exit\",\"requestId\":\"2\",\"exit\":{\"_tag\":\"Failure\",\"cause\":[]}},")
+    text.push("{\"_tag\":\"Exit\",\"requestId\":\"1\",\"exit\":{\"_tag\":\"Success\",\"value\":{\"sequence\":4}}}]\n")
+    text.push("not json\n")
+    let ms = messages(text)
+    assert ms.len() == 3
+    assert exit(ms[0]) is .None
+    assert exit(ms[1]) == .Some((1, false))
+    assert exit(ms[2]) == .Some((0, true))
+    let zero: bp.json.Value = .Dict([
+        bp.json.of("_tag", bp.json.text("Exit")),
+        bp.json.of("requestId", bp.json.text("0")),
+        bp.json.of("exit", .Dict([bp.json.of("_tag", bp.json.text("Success"))])),
+    ])
+    if zero is .Dict(o) { assert exit(o) is .None } else { assert false }
+}
+
+test "an_exit_without_its_exit_is_a_refusal_not_a_panic" {
+    let first: bp.json.Value = .Dict([
+        bp.json.of("_tag", bp.json.text("Exit")),
+        bp.json.of("requestId", bp.json.text("1")),
+    ])
+    if first is .Dict(o) { assert exit(o) == .Some((0, false)) } else { assert false }
+    let second: bp.json.Value = .Dict([
+        bp.json.of("_tag", bp.json.text("Exit")),
+        bp.json.of("requestId", bp.json.text("1")),
+        bp.json.of("exit", .Int(3)),
+    ])
+    if second is .Dict(o) { assert exit(o) == .Some((0, false)) } else { assert false }
+}

@@ -1,0 +1,423 @@
+/// Path edges cut to a rectangle (tiny-skia's edge_clipper.rs): the pieces and border lines the
+/// edge builder turns into fixed-point edges.
+namespace draw.skia.edge_clipper
+
+@derive(Copy)
+pub struct ClippedEdges {
+    pub edges: [draw.skia.edge.PathEdge; 18],
+    pub len: u64,
+}
+
+pub fn ClippedEdges.new() -> ClippedEdges {
+    ClippedEdges {
+        edges: [draw.skia.edge.PathEdge.LineTo(draw.skia.ZERO, draw.skia.ZERO); 18],
+        len: 0,
+    }
+}
+
+pub fn ClippedEdges.push(mut e: ClippedEdges, edge: draw.skia.edge.PathEdge) {
+    e.edges[e.len] = edge
+    e.len += 1
+}
+
+pub struct EdgeClipper {
+    pub clip: draw.skia.Rect,
+    pub can_cull_to_the_right: bool,
+    pub edges: ClippedEdges,
+}
+
+pub fn EdgeClipper.new(clip: draw.skia.Rect, can_cull_to_the_right: bool) -> EdgeClipper {
+    EdgeClipper { clip, can_cull_to_the_right, edges: ClippedEdges.new() }
+}
+
+pub fn EdgeClipper.clip_line(
+    move c: EdgeClipper,
+    p0: draw.skia.Point,
+    p1: draw.skia.Point,
+) -> Option<ClippedEdges> {
+    let points: [draw.skia.Point; 4] = [draw.skia.ZERO; 4]
+    let count = draw.skia.line_clipper.clip(
+        [p0, p1],
+        c.clip,
+        c.can_cull_to_the_right,
+        mut points,
+    )
+    if count > 0 {
+        for i in 0..count - 1 {
+            c.push_line(points[i], points[i + 1])
+        }
+    }
+    if c.edges.len == 0 { .None } else { .Some(c.edges) }
+}
+
+priv fn EdgeClipper.push_line(mut c: EdgeClipper, p0: draw.skia.Point, p1: draw.skia.Point) {
+    c.edges.push(draw.skia.edge.PathEdge.LineTo(p0, p1))
+}
+
+priv fn EdgeClipper.push_vline(mut c: EdgeClipper, x: f32, y0: f32, y1: f32, reverse: bool) {
+    let a = y0
+    let b = y1
+    if reverse {
+        a = y1
+        b = y0
+    }
+    c.edges.push(draw.skia.edge.PathEdge.LineTo(
+        draw.skia.Point { x, y: a },
+        draw.skia.Point { x, y: b },
+    ))
+}
+
+pub fn EdgeClipper.clip_quad(
+    move c: EdgeClipper,
+    p0: draw.skia.Point,
+    p1: draw.skia.Point,
+    p2: draw.skia.Point,
+) -> Option<ClippedEdges> {
+    let pts = [p0, p1, p2]
+    let bounds = match draw.skia.Rect.from_points(pts) {
+        .Some(b) => b,
+        .None => return .None,
+    }
+    if !quick_reject(bounds, c.clip) {
+        let mono_y: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+        let count_y = draw.skia.chop.chop_quad_at_y_extrema(pts, mut mono_y)
+        for y in 0..=count_y {
+            let mono_x: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+            let y_points = [mono_y[y * 2], mono_y[y * 2 + 1], mono_y[y * 2 + 2]]
+            let count_x = draw.skia.chop.chop_quad_at_x_extrema(y_points, mut mono_x)
+            for x in 0..=count_x {
+                let x_points = [mono_x[x * 2], mono_x[x * 2 + 1], mono_x[x * 2 + 2]]
+                c.clip_mono_quad(x_points)
+            }
+        }
+    }
+    if c.edges.len == 0 { .None } else { .Some(c.edges) }
+}
+
+priv fn EdgeClipper.clip_mono_quad(mut c: EdgeClipper, src: [draw.skia.Point; 3]) {
+    let pts: [draw.skia.Point; 3] = [draw.skia.ZERO; 3]
+    let reverse = sort_increasing_y(src, mut pts)
+    if pts[2].y <= c.clip.top || pts[0].y >= c.clip.bottom {
+        return
+    }
+    chop_quad_in_y(c.clip, mut pts)
+    if pts[0].x > pts[2].x {
+        let t = pts[0]
+        pts[0] = pts[2]
+        pts[2] = t
+        reverse = !reverse
+    }
+    if pts[2].x <= c.clip.left {
+        c.push_vline(c.clip.left, pts[0].y, pts[2].y, reverse)
+        return
+    }
+    if pts[0].x >= c.clip.right {
+        if !c.can_cull_to_the_right {
+            c.push_vline(c.clip.right, pts[0].y, pts[2].y, reverse)
+        }
+        return
+    }
+    let t: f32 = 0.5
+    let tmp: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+    if pts[0].x < c.clip.left {
+        if draw.skia.chop.chop_mono_quad_at_x(pts, c.clip.left, mut t) {
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
+            c.push_vline(c.clip.left, tmp[0].y, tmp[2].y, reverse)
+            tmp[2].x = c.clip.left
+            tmp[3].x = tmp[3].x.max(c.clip.left)
+            pts[0] = tmp[2]
+            pts[1] = tmp[3]
+        } else {
+            c.push_vline(c.clip.left, pts[0].y, pts[2].y, reverse)
+            return
+        }
+    }
+    if pts[2].x > c.clip.right {
+        if draw.skia.chop.chop_mono_quad_at_x(pts, c.clip.right, mut t) {
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
+            tmp[1].x = tmp[1].x.min(c.clip.right)
+            tmp[2].x = c.clip.right
+            c.push_quad([tmp[0], tmp[1], tmp[2]], reverse)
+            c.push_vline(c.clip.right, tmp[2].y, tmp[4].y, reverse)
+        } else {
+            pts[1].x = pts[1].x.min(c.clip.right)
+            pts[2].x = pts[2].x.min(c.clip.right)
+            c.push_quad(pts, reverse)
+        }
+    } else {
+        c.push_quad(pts, reverse)
+    }
+}
+
+priv fn EdgeClipper.push_quad(mut c: EdgeClipper, pts: [draw.skia.Point; 3], reverse: bool) {
+    if reverse {
+        c.edges.push(draw.skia.edge.PathEdge.QuadTo(pts[2], pts[1], pts[0]))
+    } else {
+        c.edges.push(draw.skia.edge.PathEdge.QuadTo(pts[0], pts[1], pts[2]))
+    }
+}
+
+pub fn EdgeClipper.clip_cubic(
+    move c: EdgeClipper,
+    p0: draw.skia.Point,
+    p1: draw.skia.Point,
+    p2: draw.skia.Point,
+    p3: draw.skia.Point,
+) -> Option<ClippedEdges> {
+    let pts = [p0, p1, p2, p3]
+    let bounds = match draw.skia.Rect.from_points(pts) {
+        .Some(b) => b,
+        .None => return .None,
+    }
+    if bounds.bottom > c.clip.top && bounds.top < c.clip.bottom {
+        if too_big_for_reliable_float_math(bounds) {
+            return c.clip_line(p0, p3)
+        } else {
+            let mono_y: [draw.skia.Point; 10] = [draw.skia.ZERO; 10]
+            let count_y = draw.skia.chop.chop_cubic_at_y_extrema(pts, mut mono_y)
+            for y in 0..=count_y {
+                let mono_x: [draw.skia.Point; 10] = [draw.skia.ZERO; 10]
+                let y_points = [
+                    mono_y[y * 3], mono_y[y * 3 + 1], mono_y[y * 3 + 2], mono_y[y * 3 + 3],
+                ]
+                let count_x = draw.skia.chop.chop_cubic_at_x_extrema(y_points, mut mono_x)
+                for x in 0..=count_x {
+                    let x_points = [
+                        mono_x[x * 3], mono_x[x * 3 + 1], mono_x[x * 3 + 2], mono_x[x * 3 + 3],
+                    ]
+                    c.clip_mono_cubic(x_points)
+                }
+            }
+        }
+    }
+    if c.edges.len == 0 { .None } else { .Some(c.edges) }
+}
+
+priv fn EdgeClipper.clip_mono_cubic(mut c: EdgeClipper, src: [draw.skia.Point; 4]) {
+    let pts: [draw.skia.Point; 4] = [draw.skia.ZERO; 4]
+    let reverse = sort_increasing_y(src, mut pts)
+    if pts[3].y <= c.clip.top || pts[0].y >= c.clip.bottom {
+        return
+    }
+    chop_cubic_in_y(c.clip, mut pts)
+    if pts[0].x > pts[3].x {
+        let t0 = pts[0]
+        pts[0] = pts[3]
+        pts[3] = t0
+        let t1 = pts[1]
+        pts[1] = pts[2]
+        pts[2] = t1
+        reverse = !reverse
+    }
+    if pts[3].x <= c.clip.left {
+        c.push_vline(c.clip.left, pts[0].y, pts[3].y, reverse)
+        return
+    }
+    if pts[0].x >= c.clip.right {
+        if !c.can_cull_to_the_right {
+            c.push_vline(c.clip.right, pts[0].y, pts[3].y, reverse)
+        }
+        return
+    }
+    if pts[0].x < c.clip.left {
+        let tmp: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+        chop_mono_cubic_at_x(pts, c.clip.left, mut tmp)
+        c.push_vline(c.clip.left, tmp[0].y, tmp[3].y, reverse)
+        tmp[3].x = c.clip.left
+        tmp[4].x = tmp[4].x.max(c.clip.left)
+        pts[0] = tmp[3]
+        pts[1] = tmp[4]
+        pts[2] = tmp[5]
+    }
+    if pts[3].x > c.clip.right {
+        let tmp: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+        chop_mono_cubic_at_x(pts, c.clip.right, mut tmp)
+        tmp[3].x = c.clip.right
+        tmp[2].x = tmp[2].x.min(c.clip.right)
+        c.push_cubic([tmp[0], tmp[1], tmp[2], tmp[3]], reverse)
+        c.push_vline(c.clip.right, tmp[3].y, tmp[6].y, reverse)
+    } else {
+        c.push_cubic(pts, reverse)
+    }
+}
+
+priv fn EdgeClipper.push_cubic(mut c: EdgeClipper, pts: [draw.skia.Point; 4], reverse: bool) {
+    if reverse {
+        c.edges.push(draw.skia.edge.PathEdge.CubicTo(pts[3], pts[2], pts[1], pts[0]))
+    } else {
+        c.edges.push(draw.skia.edge.PathEdge.CubicTo(pts[0], pts[1], pts[2], pts[3]))
+    }
+}
+
+pub struct EdgeClipperIter {
+    pub edge_iter: draw.skia.edge.PathEdgeIter,
+    pub clip: draw.skia.Rect,
+    pub can_cull_to_the_right: bool,
+}
+
+pub fn EdgeClipperIter.new(
+    path: draw.skia.Path,
+    clip: draw.skia.Rect,
+    can_cull_to_the_right: bool,
+) -> EdgeClipperIter {
+    EdgeClipperIter {
+        edge_iter: draw.skia.edge.edge_iter(path),
+        clip,
+        can_cull_to_the_right,
+    }
+}
+
+pub fn EdgeClipperIter.next(mut it: EdgeClipperIter, path: draw.skia.Path) -> Option<ClippedEdges> {
+    loop {
+        match draw.skia.edge.PathEdgeIter.next(mut it.edge_iter, path) {
+            .Some(edge) => {
+                let c = EdgeClipper.new(it.clip, it.can_cull_to_the_right)
+                match edge {
+                    .LineTo(p0, p1) => match c.clip_line(p0, p1) {
+                        .Some(edges) => return .Some(edges),
+                        .None => {},
+                    },
+                    .QuadTo(p0, p1, p2) => match c.clip_quad(p0, p1, p2) {
+                        .Some(edges) => return .Some(edges),
+                        .None => {},
+                    },
+                    .CubicTo(p0, p1, p2, p3) => match c.clip_cubic(p0, p1, p2, p3) {
+                        .Some(edges) => return .Some(edges),
+                        .None => {},
+                    },
+                }
+            },
+            .None => return .None,
+        }
+    }
+}
+
+priv fn quick_reject(bounds: draw.skia.Rect, clip: draw.skia.Rect) -> bool {
+    bounds.top >= clip.bottom || bounds.bottom <= clip.top
+}
+
+/// Copy `src` into `dst` sorted by Y, returning whether it reversed the order.
+priv fn sort_increasing_y(src: [draw.skia.Point], mut dst: [draw.skia.Point]) -> bool {
+    let n = src.len
+    if src[0].y > src[n - 1].y {
+        for i in 0..n {
+            dst[i] = src[n - 1 - i]
+        }
+        true
+    } else {
+        for i in 0..n {
+            dst[i] = src[i]
+        }
+        false
+    }
+}
+
+priv fn chop_quad_in_y(clip: draw.skia.Rect, mut pts: [draw.skia.Point; 3]) {
+    let t: f32 = 0.5
+    let tmp: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+    if pts[0].y < clip.top {
+        if draw.skia.chop.chop_mono_quad_at_y(pts, clip.top, mut t) {
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
+            tmp[2].y = clip.top
+            tmp[3].y = tmp[3].y.max(clip.top)
+            pts[0] = tmp[2]
+            pts[1] = tmp[3]
+        } else {
+            for i in 0..3 {
+                if pts[i].y < clip.top {
+                    pts[i].y = clip.top
+                }
+            }
+        }
+    }
+    if pts[2].y > clip.bottom {
+        if draw.skia.chop.chop_mono_quad_at_y(pts, clip.bottom, mut t) {
+            draw.skia.geometry.chop_quad_at(pts, t, mut tmp)
+            tmp[1].y = tmp[1].y.min(clip.bottom)
+            tmp[2].y = clip.bottom
+            pts[1] = tmp[1]
+            pts[2] = tmp[2]
+        } else {
+            for i in 0..3 {
+                if pts[i].y > clip.bottom {
+                    pts[i].y = clip.bottom
+                }
+            }
+        }
+    }
+}
+
+priv fn too_big_for_reliable_float_math(r: draw.skia.Rect) -> bool {
+    let limit: f32 = 4194304.0
+    r.left < -limit || r.top < -limit || r.right > limit || r.bottom > limit
+}
+
+priv fn chop_cubic_in_y(clip: draw.skia.Rect, mut pts: [draw.skia.Point; 4]) {
+    if pts[0].y < clip.top {
+        let tmp: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+        chop_mono_cubic_at_y(pts, clip.top, mut tmp)
+        if tmp[3].y < clip.top && tmp[4].y < clip.top && tmp[5].y < clip.top {
+            let tmp2 = [tmp[3], tmp[4], tmp[5], tmp[6]]
+            chop_mono_cubic_at_y(tmp2, clip.top, mut tmp)
+        }
+        tmp[3].y = clip.top
+        tmp[4].y = tmp[4].y.max(clip.top)
+        pts[0] = tmp[3]
+        pts[1] = tmp[4]
+        pts[2] = tmp[5]
+    }
+    if pts[3].y > clip.bottom {
+        let tmp: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+        chop_mono_cubic_at_y(pts, clip.bottom, mut tmp)
+        tmp[3].y = clip.bottom
+        tmp[2].y = tmp[2].y.min(clip.bottom)
+        pts[1] = tmp[1]
+        pts[2] = tmp[2]
+        pts[3] = tmp[3]
+    }
+}
+
+priv fn chop_mono_cubic_at_x(src: [draw.skia.Point; 4], x: f32, mut dst: [draw.skia.Point; 7]) {
+    if draw.skia.chop.chop_mono_cubic_at_x(src, x, mut dst) {
+        return
+    }
+    let src_values = [src[0].x, src[1].x, src[2].x, src[3].x]
+    draw.skia.geometry.chop_cubic_at2(src, mono_cubic_closest_t(src_values, x), mut dst)
+}
+
+priv fn chop_mono_cubic_at_y(src: [draw.skia.Point; 4], y: f32, mut dst: [draw.skia.Point; 7]) {
+    if draw.skia.chop.chop_mono_cubic_at_y(src, y, mut dst) {
+        return
+    }
+    let src_values = [src[0].y, src[1].y, src[2].y, src[3].y]
+    draw.skia.geometry.chop_cubic_at2(src, mono_cubic_closest_t(src_values, y), mut dst)
+}
+
+priv fn mono_cubic_closest_t(src: [f32; 4], x0: f32) -> f32 {
+    let t: f32 = 0.5
+    let last_t: f32 = 0.0
+    let best_t = t
+    let step: f32 = 0.25
+    let d = src[0]
+    let a = src[3] + 3.0 * (src[1] - src[2]) - d
+    let b = 3.0 * (src[2] - src[1] - src[1] + d)
+    let c = 3.0 * (src[1] - d)
+    let x = x0 - d
+    let closest = draw.skia.path64.SCALAR_MAX
+    loop {
+        let loc = ((a * t + b) * t + c) * t
+        let dist = (loc - x).abs()
+        if closest > dist {
+            closest = dist
+            best_t = t
+        }
+        last_t = t
+        let delta: f32 = if loc < x { step } else { -step }
+        t += delta
+        step *= 0.5
+        if !(closest > 0.25 && last_t != t) {
+            break
+        }
+    }
+    best_t
+}

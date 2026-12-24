@@ -1,0 +1,99 @@
+/// What Antigravity's (`agy`) screen says of a turn (1.5.27): whether one runs, by the footer
+/// under its input box ("esc to cancel" while it does, or that something is queued, agy_queue.rs;
+/// once it ended, "? for shortcuts", or only its model with a draft in the box, a command of its
+/// own still running in the background or not), and its working line over the box and what's
+/// queued, a spinner and what it does ("⣯  Running command... 5s", "⣷  Editing files...", or the
+/// last line of its thought; "Loading...", "Working..." and "Generating..." are its model's,
+/// `Waiting`). It has no time for the turn: that is read from its conversation
+/// (bullpen_core::chat::agy::turn_began). Neither is there when the box isn't.
+namespace cmd.screen.agy_turn
+
+@derive(Eq)
+pub enum Doing {
+    Step(str)
+    Thinking
+    Waiting
+}
+
+priv const WAITING: [str; 3] = ["Loading", "Generating", "Working"]
+priv const STEP_WORDS: u64 = 3
+priv const QUEUE_LINES: [str; 2] = ["▸ ", "⎿  Sending to agent"]
+
+pub fn runs(text: str) -> Option<bool> {
+    let raw = bp.text.splitlines(text)
+    let lines: Vec<str> = []
+    for l in raw { lines.push(l.to_owned()) }
+    let bottom = cmd.screen.agy.over_footer(lines)?
+    let seen = false
+    let running = false
+    let i = bottom + 1
+    while i < lines.len() {
+        let l: view str = bp.text.strip(lines[i])
+        if !l.is_empty() && !l.starts_with("●") && !l.starts_with("─") {
+            seen = true
+            if l.starts_with("esc to cancel") || l.starts_with(cmd.screen.agy_queue.FOOTER) { running = true }
+        }
+        i += 1
+    }
+    if !seen { return .None }
+    .Some(running)
+}
+
+pub fn doing(text: str) -> Option<Doing> {
+    let raw = bp.text.splitlines(text)
+    let lines: Vec<str> = []
+    for l in raw { lines.push(l.to_owned()) }
+    let (first, _) = cmd.screen.agy.input_box(lines)?
+    let upto = if first > 0 { first - 1 } else { 0 }
+    let found: Option<u64> = .None
+    let i = upto
+    while i > 0 {
+        i -= 1
+        let l: view str = bp.text.strip(lines[i])
+        if l.is_empty() || l.starts_with("└ ") { continue }
+        let is_queue = false
+        for q in QUEUE_LINES {
+            if l.starts_with(q) { is_queue = true }
+        }
+        if !is_queue {
+            found = .Some(i)
+            break
+        }
+    }
+    let found = found?
+    let line: view str = bp.text.strip(lines[found])
+    let start: u64 = 0
+    let spinner = false
+    if line.len() > 0 {
+        let d = std.text.decode_char(line, 0)
+        start = d.len
+        spinner = d.c >= 0x2801 && d.c <= 0x28ff
+    }
+    let words: view str = line[start..]
+    let ws = false
+    if words.len() > 0 {
+        let d = std.text.decode_char(words, 0)
+        ws = std.text.is_whitespace(d.c)
+    }
+    if spinner && ws {
+        .Some(of_words(bp.rs.trim(words)))
+    } else {
+        .None
+    }
+}
+
+priv fn of_words(words: str) -> Doing {
+    let at = words.find("...") ?? { return .Thinking }
+    let step: view str = words[..at]
+    let ws = bp.rs.words(step)
+    let named = ws.len() <= STEP_WORDS && ws.len() > 0 && ws[0].ends_with("ing")
+    let waiting = false
+    for w in WAITING {
+        if w == step { waiting = true }
+    }
+    if named {
+        if waiting { .Waiting } else { .Step(step.to_owned()) }
+    } else {
+        .Thinking
+    }
+}

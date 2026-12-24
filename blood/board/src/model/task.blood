@@ -1,0 +1,531 @@
+/// Tasks as bullpen-core reads them, with the board's typed view of each, what a
+/// task is waiting on, and loading a repo's tasks. A `Task` is the object core read
+/// (`obj()`, which core's sentences read) and the board's typed view of the fields it
+/// reads itself; `load_tasks` (core's fleet reader, as mission control's); what a queued task waits on and
+/// what its agent is doing.
+namespace board.model
+
+/// Its guided review tour (`bullpen tour`): being written, written or failed.
+@derive(Eq, Show)
+pub struct TourRun {
+    /// "writing", "written" or "failed"
+    pub state: str = ""
+    /// The commit it was written on.
+    pub commit: Option<str> = .None
+    /// The commit of the tour the person last opened: it's toured when that's this one.
+    pub opened: Option<str> = .None
+    /// The worker's ready since changed the code: it's of the old code.
+    pub stale: Option<bool> = .None
+}
+
+/// What `bullpen tour --show --json` says of a task's tour: "writing", "failed", "current",
+/// "stale" or "none".
+@derive(Eq, Show)
+pub struct TourShow {
+    pub state: str = ""
+}
+
+pub fn TourShow.parse(out: str) -> Option<TourShow> {
+    let v = match task_parse_json(out) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Dict(o) => {
+            let state = match bp.json.at(o, "state") {
+                .None => "",
+                .Some(x) => match x {
+                    .Str(t) => "$t",
+                    _ => return .None,
+                },
+            }
+            .Some(TourShow { state: state })
+        }
+        _ => .None,
+    }
+}
+
+/// Why a task waits on someone: {"by": "worker" | "reviewer", "kind": "prompt" | ...}.
+@derive(Eq, Show)
+pub struct Stop {
+    pub by: str = ""
+    pub kind: str = ""
+}
+
+/// What `i` answers on a task that needs you.
+@derive(Copy, Eq, Show)
+pub enum Question {
+    /// Its worker or reviewer is at a prompt: press one of its options.
+    Prompt
+    /// Its coordinator asked: the answer goes to the coordinator.
+    Ask
+}
+
+/// The prompt a task's agent is at, as `bullpen prompt` reads it off its screen.
+@derive(Eq, Show)
+pub struct Prompt {
+    /// "worker" or "reviewer"
+    pub who: str = ""
+    /// None: its screen shows no prompt now.
+    pub question: Option<str> = .None
+    /// (key, label): "1", "Yes"
+    pub options: Vec<(str, str)> = []
+    /// Which prompt it is: `bullpen answer --prompt` refuses another.
+    pub id: Option<str> = .None
+    /// The end of its screen, in colour.
+    pub screen: Vec<str> = []
+    pub several: bool = false
+    pub checked: Vec<str> = []
+}
+
+/// What `bullpen prompt` printed, or None when it said something else (an error).
+pub fn Prompt.parse(out: str) -> Option<Prompt> {
+    let v = match task_parse_json(out) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    match v {
+        .Dict(o) => {
+            let who = task_default_str(o, "who")?
+            let question = task_opt_str(o, "question")?
+            let options = task_parse_options(o, "options")?
+            let id = task_opt_str(o, "id")?
+            let screen = task_parse_strings(o, "screen")?
+            let several = task_default_bool(o, "several")?
+            let checked = task_parse_strings(o, "checked")?
+            .Some(Prompt {
+                who: who,
+                question: question,
+                options: options,
+                id: id,
+                screen: screen,
+                several: several,
+                checked: checked,
+            })
+        }
+        _ => .None,
+    }
+}
+
+/// The label of the option this key picks: digits as they are, y and n either case.
+pub fn Prompt.option(p: Prompt, c: u32) -> Option<(str, str)> {
+    let lower: u32 = if c >= 'A' && c <= 'Z' { c + 32 } else { c }
+    let key = std.text.from_scalar(lower)
+    for i in 0..p.options.len() {
+        if p.options[i].0 == key {
+            let k: str = "${p.options[i].0}"
+            let l: str = "${p.options[i].1}"
+            return .Some((k, l))
+        }
+    }
+    .None
+}
+
+/// A task: the object bullpen-core read, which bullpen-core's sentences read, and the
+/// board's typed view of it (the fields below, read from it once).
+pub struct Task {
+    /// The task as its file has it.
+    pub obj: Vec<bp.json.Field> = []
+    pub id: str = ""
+    /// The number after its prefix: tasks sort by it.
+    pub n: i64 = 0
+    pub title: str = ""
+    pub status: str = ""
+    pub note: Option<str> = .None
+    pub why: Option<str> = .None
+    pub pr: Option<str> = .None
+    pub block: Option<str> = .None
+    pub worktree: Option<str> = .None
+    /// The size of its change: "3 files, +120 −14".
+    pub diffstat: Option<str> = .None
+    /// The ID of the coordinator that owns it: its news goes there.
+    pub coordinator: Option<str> = .None
+    /// What its worker said it did (`ready`, `finish`).
+    pub summary: Option<str> = .None
+    /// Its coordinator asked the person about it (`bullpen ask`): the question is its why.
+    pub ask: Option<bool> = .None
+    /// Why it waits on someone: its worker's or reviewer's stop.
+    pub stop: Option<Stop> = .None
+    /// Its guided review tour, once one was asked for.
+    pub tour: Option<TourRun> = .None
+    /// What it waits on, from the other tasks: "Waits on BP-8, BP-9 (dropped)", or "".
+    pub waits: str = ""
+    /// What the agent it waits on (worker, or reviewer in review) last said it's doing:
+    /// <state>/doing/<block>.json, as the watcher writes it.
+    pub doing: Option<Vec<bp.json.Field>> = .None
+    pub agents: Vec<bp.chat.subagents.Subagent> = []
+}
+
+/// The task in this object, or None when it has no id or status (or one of the
+/// wrong shape): the board can't show it.
+pub fn Task.from_obj(move obj: Vec<bp.json.Field>) -> Option<Task> {
+    let id = task_required_str(obj, "id")?
+    let title = task_default_str(obj, "title")?
+    let status = task_required_str(obj, "status")?
+    let note = task_opt_str(obj, "note")?
+    let why = task_opt_str(obj, "why")?
+    let pr = task_opt_str(obj, "pr")?
+    let block = task_opt_str(obj, "block")?
+    let worktree = task_lenient_str(obj, "worktree")
+    let diffstat = task_lenient_str(obj, "diffstat")
+    let coordinator = task_lenient_str(obj, "coordinator")
+    let summary = task_lenient_str(obj, "summary")
+    let ask = task_lenient_bool(obj, "ask")
+    let stop: Option<Stop> = match bp.json.at(obj, "stop") {
+        .Some(v) => task_parse_stop(v),
+        .None => .None,
+    }
+    let tour: Option<TourRun> = match bp.json.at(obj, "tour") {
+        .Some(v) => task_parse_tour(v),
+        .None => .None,
+    }
+    .Some(Task {
+        n: bp.task.task_num(obj),
+        obj: obj,
+        id: id,
+        title: title,
+        status: status,
+        note: note,
+        why: why,
+        pr: pr,
+        block: block,
+        worktree: worktree,
+        diffstat: diffstat,
+        coordinator: coordinator,
+        summary: summary,
+        ask: ask,
+        stop: stop,
+        tour: tour,
+        waits: "",
+        doing: .None,
+        agents: [],
+    })
+}
+
+/// The task with these fields over its own (the tests').
+pub fn Task.with(t: Task, more: bp.json.Value) -> Task {
+    let obj = t.obj.clone()
+    if bp.json.as_obj(more) is .Some(m) {
+        let fields: Vec<bp.json.Field> = m.to_vec()
+        bp.json.extend(mut obj, fields)
+    }
+    let waits: str = "${t.waits}"
+    let doing: Option<Vec<bp.json.Field>> = t.doing.clone()
+    let agents: Vec<bp.chat.subagents.Subagent> = t.agents.clone()
+    match Task.from_obj(obj) {
+        .Some(nt) => Task { waits: waits, doing: doing, agents: agents, ..nt },
+        .None => {
+            assert false
+            Task { waits: waits, doing: doing, agents: agents }
+        }
+    }
+}
+
+pub fn Task.num(t: Task) -> i64 { t.n }
+
+/// Does it need you (needs, or stopped)? Core's rule.
+pub fn Task.needs_you(t: Task) -> bool { bp.task.needs_you(t.status) }
+
+/// Does it wait on your accept or close (ready, or finished)? Core's rule.
+pub fn Task.awaits_accept(t: Task) -> bool { bp.task.awaits_accept(t.status) }
+
+/// Is it ready with nothing to merge (no commits): no review, tour or merge to do?
+pub fn Task.nothing_to_merge(t: Task) -> bool { bp.task.nothing_to_merge(t.obj) }
+
+/// Stopped on something its coordinator sees to: not yours (yet).
+pub fn Task.triage(t: Task) -> bool { t.status == "triage" }
+
+/// Is it stopped on its reviewer (a prompt, or no verdict)? Core's rule, by its stop:
+/// one stopped at the usage limit is seen to as its worker's.
+pub fn Task.on_reviewer(t: Task) -> bool { bp.task.on_reviewer(t.obj) }
+
+/// Is it its reviewer's turn (in review, or stopped on its reviewer), so ⏎ and peek
+/// open the reviewer? Core's `whose_turn`, as the command line has it.
+pub fn Task.reviewers_turn(t: Task) -> bool {
+    match bp.task.whose_turn(t.obj) {
+        .Some(w) => w == "reviewer",
+        .None => false,
+    }
+}
+
+pub fn Task.closed(t: Task) -> bool { bp.task.is_closed(t.status) }
+
+/// The question the person can answer from the board, if any: its coordinator's
+/// (an ask) before its agent's prompt.
+pub fn Task.question(t: Task) -> Option<Question> {
+    if t.status != "needs" { return .None }
+    if t.ask is .Some(true) { return .Some(Question.Ask) }
+    if t.stop is .Some(s) {
+        if s.kind == "prompt" { return .Some(Question.Prompt) }
+    }
+    .None
+}
+
+/// Has the agent the task is waiting on (its worker, or its reviewer in review)
+/// shown no progress for too long?
+pub fn Task.is_stuck(t: Task) -> bool { bp.words.is_stuck(t.obj) }
+
+/// Is the agent the task is waiting on stopped at the usage limit?
+pub fn Task.is_limited(t: Task) -> bool { bp.task.is_limited(t.obj) }
+
+/// Does it get the amber (or red) bar: it needs you, or its agent has gone quiet.
+pub fn Task.flagged(t: Task) -> bool { t.needs_you() || t.is_stuck() }
+
+/// The pane of the agent it waits on now: the reviewer's in review, else the worker's.
+pub fn Task.agent_block(t: Task) -> Option<str> { bp.words.agent_block(t.obj) }
+
+/// Can it have a tour: ready or in review, so its code isn't changing.
+pub fn Task.tourable(t: Task) -> bool { t.status == "ready" || t.status == "review" }
+
+pub fn Task.tour_writing(t: Task) -> bool {
+    if !t.tourable() { return false }
+    if t.tour is .Some(r) { return r.state == "writing" }
+    false
+}
+
+/// Has the person opened the tour of its code as it is?
+pub fn Task.toured(t: Task) -> bool {
+    if t.tour is .Some(r) {
+        if r.state != "written" { return false }
+        if r.stale is .Some(true) { return false }
+        if r.opened is .Some(opened) {
+            if r.commit is .Some(commit) { return opened == commit }
+        }
+    }
+    false
+}
+
+/// Did it come from the backlog? A dim ↻ follows its mark.
+pub fn Task.is_from_backlog(t: Task) -> bool { bp.words.from_backlog(t.obj) }
+
+/// When it entered its current status.
+pub fn Task.stamp(t: Task) -> Option<str> {
+    match bp.task.stamp(t.obj) {
+        .Some(s) => .Some("$s"),
+        .None => .None,
+    }
+}
+
+/// The repo's tasks, by ID, through core's fleet reader (kept by the caller between
+/// loads), each with what the agent it waits on last said. A file caught half-written
+/// is left out until next time.
+pub fn load_tasks(mut reader: bp.fleet.Reader, dir: str) -> Vec<Task> needs { bp.Sys } {
+    let read = reader.read_repo(dir)
+    let all = read.all
+    let doing = read.doing
+    let out = tasks_of(all)
+    for t in mut out {
+        let block = t.agent_block()
+        t.doing = match block {
+            .Some(b) => doing.lookup(b),
+            .None => .None,
+        }
+    }
+    out
+}
+
+/// These tasks as the board shows them, each with what it waits on; one that has no
+/// id or status (or one of the wrong shape) is left out.
+pub fn tasks_of(move all: Vec<Vec<bp.json.Field>>) -> Vec<Task> {
+    let out: Vec<Task> = []
+    for o in move all {
+        match Task.from_obj(o) {
+            .Some(t) => out.push(t),
+            .None => {}
+        }
+    }
+    link_waits(mut out)
+    out
+}
+
+/// Fill in what each task waits on: the tasks in its `after` that aren't done.
+pub fn link_waits(mut tasks: Vec<Task>) {
+    let objs: Vec<Vec<bp.json.Field>> = []
+    for t in tasks {
+        objs.push(t.obj.clone())
+    }
+    let every = bp.words.every(objs)
+    for t in mut tasks {
+        t.waits = bp.words.waits_phrase(t.obj, every)
+    }
+}
+
+priv fn task_parse_json(out: str) -> Option<bp.json.Value> {
+    let trimmed: str = "${bp.rs.trim(out)}"
+    let v = try {
+        bp.json.parse(trimmed)?
+    } catch {
+        _ => return .None,
+    }
+    .Some(v)
+}
+
+priv fn task_required_str(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .Some(v) => match v {
+            .Str(t) => .Some("$t"),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn task_default_str(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .None => .Some(""),
+        .Some(v) => match v {
+            .Str(t) => .Some("$t"),
+            _ => .None,
+        },
+    }
+}
+
+priv fn task_opt_str(o: [bp.json.Field], key: str) -> Option<Option<str>> {
+    match bp.json.at(o, key) {
+        .None => .Some(.None),
+        .Some(v) => match v {
+            .Null => .Some(.None),
+            .Str(t) => .Some(.Some("$t")),
+            _ => .None,
+        },
+    }
+}
+
+priv fn task_lenient_str(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .Some(v) => match v {
+            .Str(t) => .Some("$t"),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn task_lenient_bool(o: [bp.json.Field], key: str) -> Option<bool> {
+    match bp.json.at(o, key) {
+        .Some(v) => match v {
+            .Bool(b) => .Some(b),
+            _ => .None,
+        },
+        .None => .None,
+    }
+}
+
+priv fn task_default_bool(o: [bp.json.Field], key: str) -> Option<bool> {
+    match bp.json.at(o, key) {
+        .None => .Some(false),
+        .Some(v) => match v {
+            .Bool(b) => .Some(b),
+            _ => .None,
+        },
+    }
+}
+
+priv fn task_parse_stop(v: view bp.json.Value) -> Option<Stop> {
+    match v {
+        .Dict(o) => {
+            let by = match bp.json.at(o, "by") {
+                .None => "",
+                .Some(x) => match x {
+                    .Str(t) => "$t",
+                    _ => return .None,
+                },
+            }
+            let kind = match bp.json.at(o, "kind") {
+                .None => "",
+                .Some(x) => match x {
+                    .Str(t) => "$t",
+                    _ => return .None,
+                },
+            }
+            .Some(Stop { by: by, kind: kind })
+        }
+        _ => .None,
+    }
+}
+
+priv fn task_parse_tour(v: view bp.json.Value) -> Option<TourRun> {
+    match v {
+        .Dict(o) => {
+            let state = match bp.json.at(o, "state") {
+                .None => "",
+                .Some(x) => match x {
+                    .Str(t) => "$t",
+                    _ => return .None,
+                },
+            }
+            let commit: Option<str> = match bp.json.at(o, "commit") {
+                .Some(x) => match x {
+                    .Str(t) => .Some("$t"),
+                    _ => .None,
+                },
+                .None => .None,
+            }
+            let opened: Option<str> = match bp.json.at(o, "opened") {
+                .Some(x) => match x {
+                    .Str(t) => .Some("$t"),
+                    _ => .None,
+                },
+                .None => .None,
+            }
+            let stale: Option<bool> = match bp.json.at(o, "stale") {
+                .Some(x) => match x {
+                    .Bool(b) => .Some(b),
+                    _ => .None,
+                },
+                .None => .None,
+            }
+            .Some(TourRun { state: state, commit: commit, opened: opened, stale: stale })
+        }
+        _ => .None,
+    }
+}
+
+priv fn task_parse_strings(o: [bp.json.Field], key: str) -> Option<Vec<str>> {
+    match bp.json.at(o, key) {
+        .None => .Some([]),
+        .Some(v) => match v {
+            .List(items) => {
+                let out: Vec<str> = []
+                for i in 0..items.len() {
+                    match items[i] {
+                        .Str(t) => out.push("$t"),
+                        _ => return .None,
+                    }
+                }
+                .Some(out)
+            }
+            _ => .None,
+        },
+    }
+}
+
+priv fn task_parse_options(o: [bp.json.Field], key: str) -> Option<Vec<(str, str)>> {
+    match bp.json.at(o, key) {
+        .None => .Some([]),
+        .Some(v) => match v {
+            .List(items) => {
+                let out: Vec<(str, str)> = []
+                for i in 0..items.len() {
+                    match items[i] {
+                        .List(pair) => {
+                            if pair.len() != 2 { return .None }
+                            let k = match pair[0] {
+                                .Str(t) => "$t",
+                                _ => return .None,
+                            }
+                            let l = match pair[1] {
+                                .Str(t) => "$t",
+                                _ => return .None,
+                            }
+                            out.push((k, l))
+                        }
+                        _ => return .None,
+                    }
+                }
+                .Some(out)
+            }
+            _ => .None,
+        },
+    }
+}

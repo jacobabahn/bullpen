@@ -1,0 +1,10 @@
+namespace cmd.persons
+
+test "a role is an agent's unless it's a coordinator's or a board's" {
+    assert (agent_of("BP-3") ?? "") == "BP-3's worker"
+    assert (agent_of("BP-3 review") ?? "") == "BP-3's reviewer"
+    let others: Vec<str> = ["", "coordinator", "board", "chief"]
+    for role in others { assert agent_of(role) is .None }
+    assert (chief_of("chief") ?? "") == "the chief"
+    assert chief_of("BP-3") is .None
+}

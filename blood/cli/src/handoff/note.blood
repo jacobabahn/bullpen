@@ -1,0 +1,297 @@
+/// `handoff.md`, in the repo's state folder: what the outgoing coordinator leaves the next
+/// one. Graceful: the outgoing coordinator is asked to write it (`ask`), and bullpen waits
+/// for the file to change and its turn to end, at most `wait()` seconds. Cold (`cold_why`
+/// says when, `write_cold` writes it): bullpen builds it from its own state, the open
+/// tasks, the backlog, the recent news, the chief's last replies from this coordinator and
+/// the end of the outgoing conversation.
+namespace cmd.handoff.note
+
+priv const WAIT: u64 = 180
+priv const SETTLE: std.time.Duration = std.time.seconds(20)
+priv const POLL: std.time.Duration = std.time.millis(500)
+priv const NEWS: u64 = 30
+priv const REPLIES: u64 = 5
+priv const SAID: u64 = 12
+
+pub fn path(repo: bp.repo.Repo) -> str {
+    std.path.join(repo.dir, "handoff.md")
+}
+
+pub fn wait() -> u64 needs { bp.Sys } {
+    let raw = bp.Env.var("BULLPEN_HANDOFF_WAIT")
+    match raw {
+        .Some(w) => try { std.num.parse_u64(bp.rs.trim(w))? } catch { _ => WAIT },
+        .None => WAIT,
+    }
+}
+
+pub fn cold_why(repo: bp.repo.Repo, c: [bp.json.Field], cold: bool) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if cold { return .Some("asked for with --cold") }
+    let a = cmd.host.Agent.of(c)
+    if !a.alive()? { return .Some("its pane is gone") }
+    if cmd.rex.bare_shell(a.within, a.id)? { return .Some("its pane is a bare shell") }
+    let held = cmd.limit_scope.holding(cmd.limit_scope.coordinator_runs(repo))?
+    if held is .Some(h) {
+        return .Some("it is at its usage limit: ${cmd.limit_scope.reached(h.scope, h.lim)}")
+    }
+    if opencode_limit(c) is .Some(text) {
+        return .Some("it is at its usage limit: $text")
+    }
+    let status: Vec<bp.json.Field> = a.status()? ?? []
+    let st = bp.json.s(status, "state")
+    let state: str = if st.is_empty() { "idle".clone() } else { st.to_owned() }
+    if cmd.limit.limit_text(a.within, a.id, state, bp.json.s(status, "msg"), .None)? is .Some(text) {
+        return .Some("it is at its usage limit: $text")
+    }
+    .None
+}
+
+priv fn modified(path: str) -> Option<std.time.Timestamp> needs { bp.Sys } {
+    if bp.files.stat(path) is .Some(st) { .Some(st.modified) } else { .None }
+}
+
+pub fn ask(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    to: cmd.handoff.agents.Kind,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let file = path(repo)
+    let before = modified(file)
+    let secs = wait()
+    let a = cmd.host.Agent.of(c)
+    let request = "${bp.marks.NEWS}You are handing off as ${bp.json.s(c, "id")}, ${repo.name()}'s coordinator: "
+        .concat("${to.name()} takes over in your pane. Write $file for it now, or bring it up to date: the person's ")
+        .concat("recent decisions and preferences that aren't in the rules yet, why the tasks are in the order they ")
+        .concat("are, any live preview or ops state, and the calls still pending. Keep it short, and start nothing ")
+        .concat("new: bullpen closes your pane once it's written (in $secs seconds at most).")
+    if (a.tell(request)?) is .Some(why) {
+        return .Some("it couldn't be asked ($why)")
+    }
+    let until = std.sys.Clock.now() + secs * 1000000000
+    let written: Option<u64> = .None
+    loop {
+        if bp.files.exists(file) && modified(file) != before {
+            if written is .None { written = .Some(std.sys.Clock.now()) }
+            let at = written ?? 0
+            let works = try { (a.turn()?) is .Runs(_) } catch { _ => false }
+            if !works || std.sys.Clock.now() - at >= SETTLE.ns.to_u64() {
+                return .None
+            }
+        }
+        if !a.alive()? {
+            return .Some("its pane closed before it wrote handoff.md")
+        }
+        if std.sys.Clock.now() >= until {
+            return .Some("it didn't write handoff.md within $secs seconds")
+        }
+        std.time.sleep(POLL)
+    }
+}
+
+priv fn transcript(repo: bp.repo.Repo, c: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    if bp.task.AgentKind.of(c) == .OpenCode {
+        let found = try { bp.chat.opencode.find(bp.chat.opencode.db(), bp.json.s(c, "chat"))? }
+        match found {
+            .Ok(pair) => return .Some(pair.0),
+            .Err(_) => return .None,
+        }
+    }
+    let id = bp.json.s(c, "id").to_owned()
+    match cmd.acp.agent.named(repo, id) {
+        .Some(a) => a.transcript(cmd.acp.agent.Homes.here()),
+        .None => .None,
+    }
+}
+
+priv fn opencode_limit(c: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    if bp.task.AgentKind.of(c) != .OpenCode || !bp.chat.opencode.is_id(bp.json.s(c, "chat")) {
+        return .None
+    }
+    let path = bp.chat.opencode.session_path(bp.chat.opencode.db(), bp.json.s(c, "chat"))
+    let failed = bp.chat.opencode.failed(path) ?? { return .None }
+    let hit = cmd.limit_opencode.hit(failed)
+    match hit {
+        .Some(h) => .Some(h.text),
+        .None => .None,
+    }
+}
+
+pub fn write_cold(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    from_: cmd.handoff.agents.Kind,
+    to: cmd.handoff.agents.Kind,
+    why: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    let out: Vec<str> = []
+    out.push("# Handoff: $cid, ${repo.name()}'s coordinator, from ${from_.name()} to ${to.name()}")
+    out.push("")
+    out.push("Written by bullpen at ${bp.timeutil.iso_seconds(bp.timeutil.now())}, cold: $why. "
+        .concat("${from_.name()} didn't write it, so this is what bullpen's state says, with none of its judgment: ")
+        .concat("check what matters with the person."))
+    let open = tasks(repo, cid)?
+    section(mut out, "Open tasks", move open)
+    let waiting = backlog(repo)?
+    section(mut out, "Backlog", move waiting)
+    let recent = news(repo, cid)
+    section(mut out, "Recent news (the last ${NEWS})", move recent)
+    let answered = replies(repo, cid)
+    section(mut out, "The chief's last words with it", move answered)
+    let last = said(repo, c)
+    section(mut out, "The end of ${from_.name()}'s conversation", move last)
+    let file = path(repo)
+    let dir = std.path.parent(file) ?? "."
+    let tmp = std.path.join(dir, ".handoff.md.${std.sys.Process.pid()}.tmp")
+    let text = std.text.join(out, "\n")
+    text.push("\n")
+    bp.files.write(tmp, text)?
+    bp.files.rename(tmp, file)?
+}
+
+priv fn section(mut out: Vec<str>, title: str, move lines: Vec<str>) {
+    out.push("")
+    out.push("## $title")
+    out.push("")
+    if lines.is_empty() {
+        out.push("None.")
+    } else {
+        for l in move lines { out.push(l) }
+    }
+}
+
+priv fn tasks(repo: bp.repo.Repo, cid: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let lines: Vec<str> = []
+    let all = repo.tasks()?
+    for i in 0..all.len() {
+        let t = all[i]
+        if bp.task.is_closed(bp.json.s(t, "status")) { continue }
+        let line = "- ${bp.json.s(t, "id")} · ${bp.task.status_words(bp.json.s(t, "status"))} · "
+            .concat("${bp.json.s(t, "title")}")
+        let owner = bp.json.s(t, "coordinator")
+        if !owner.is_empty() && owner != cid {
+            line.push(" · ${owner}'s")
+        }
+        let after: Vec<str> = []
+        if bp.json.list(t, "after") is .Some(items) {
+            for v in items {
+                if v is .Str(x) { after.push(x.clone()) }
+            }
+        }
+        if !after.is_empty() {
+            line.push(" · after ${std.text.join(after, ", ")}")
+        }
+        lines.push(line)
+    }
+    lines
+}
+
+priv fn backlog(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let list = bp.backlog.load(repo)?
+    let lines: Vec<str> = []
+    for i in 0..list.items.len() {
+        let item = list.items[i]
+        if bp.backlog.is_open(item) {
+            lines.push("- ${bp.json.s(item, "id")} · ${bp.json.s(item, "state")} · ${bp.json.s(item, "title")}")
+        }
+    }
+    lines
+}
+
+pub fn news_since(repo: bp.repo.Repo, offset: u64, cid: str) -> Vec<cmd.news.record.Record> needs { bp.Sys } {
+    let file = std.path.join(repo.dir, "news.log")
+    let read = try { bp.chat.read_from(file, offset)? }
+    let pair = match read {
+        .Ok(pair) => pair,
+        .Err(_) => return [],
+    }
+    let (lines, _) = pair
+    let out: Vec<cmd.news.record.Record> = []
+    for l in lines {
+        match cmd.news.record.parse(l) {
+            .Some(r) => {
+                if r.to.is_empty() || r.to.contains(cid) { out.push(r) }
+            },
+            .None => {},
+        }
+    }
+    out
+}
+
+pub fn news_line(r: cmd.news.record.Record) -> str {
+    let at: view str = if r.stamp.len() >= 16 && r.stamp.is_char_boundary(11) && r.stamp.is_char_boundary(16) {
+        r.stamp[11..16]
+    } else {
+        r.stamp
+    }
+    let said = bp.text.squash(r.text())
+    "- $at ${r.task} ${bp.task.clip(said, 200)}"
+}
+
+priv fn news(repo: bp.repo.Repo, cid: str) -> Vec<str> needs { bp.Sys } {
+    let all = news_since(repo, 0, cid)
+    let start = if all.len() > NEWS { all.len() - NEWS } else { 0 }
+    let out: Vec<str> = []
+    for i in start..all.len() { out.push(news_line(all[i])) }
+    out
+}
+
+priv fn replies(repo: bp.repo.Repo, cid: str) -> Vec<str> needs { bp.Sys } {
+    let root = repo.root_str()
+    let mine: Vec<Vec<bp.json.Field>> = []
+    let all = cmd.chief.replies.all()
+    for r in move all {
+        if bp.json.s(r, "folder") == root && bp.json.s(r, "coordinator") == cid {
+            mine.push(r)
+        }
+    }
+    let start = if mine.len() > REPLIES { mine.len() - REPLIES } else { 0 }
+    let out: Vec<str> = []
+    for i in start..mine.len() {
+        let r = mine[i]
+        let asked: Vec<str> = []
+        if bp.json.list(r, "asked") is .Some(items) {
+            for v in items {
+                if v is .Str(t) { asked.push(t.clone()) }
+            }
+        }
+        let time = bp.json.s(r, "time")
+        let at: view str = if time.len() >= 16 && time.is_char_boundary(16) { time[..16] } else { time }
+        let joined = std.text.join(asked, " / ")
+        let asked_text = bp.text.squash(joined)
+        let said_text = bp.text.squash(bp.json.s(r, "said"))
+        out.push("- $at asked: ${bp.task.clip(asked_text, 200)}; it said: ${bp.task.clip(said_text, 300)}")
+    }
+    out
+}
+
+priv fn said(repo: bp.repo.Repo, c: [bp.json.Field]) -> Vec<str> needs { bp.Sys } {
+    let cid = bp.json.s(c, "id")
+    let path = match transcript(repo, c) {
+        .Some(p) => p,
+        .None => return [],
+    }
+    let t = bp.chat.Transcript.new(path, .Recorded)
+    let read = try { t.read()? }
+    let items = match read {
+        .Ok(items) => items,
+        .Err(_) => return [],
+    }
+    let lines: Vec<str> = []
+    for it in move items {
+        let line: str = ""
+        match it.kind {
+            .You { text } => line = "- **person**: ${bp.task.clip(bp.text.squash(text), 300)}",
+            .Chief { text } => line = "- **chief**: ${bp.task.clip(bp.text.squash(text), 300)}",
+            .News { text, .. } => line = "- **bullpen**: ${bp.task.clip(bp.text.squash(text), 300)}",
+            .Said { text } => line = "- **$cid**: ${bp.task.clip(bp.text.squash(text), 300)}",
+            .Error { text } => line = "- **error**: ${bp.task.clip(bp.text.squash(text), 300)}",
+            _ => { continue },
+        }
+        lines.push(line)
+    }
+    let start = if lines.len() > SAID { lines.len() - SAID } else { 0 }
+    let out: Vec<str> = []
+    for i in start..lines.len() { out.push(lines[i].clone()) }
+    out
+}

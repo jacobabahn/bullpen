@@ -1,0 +1,221 @@
+/// What the coordinators answered the chief, kept whole in <state>/chief/replies.jsonl, a
+/// JSON object a line: `{"id": "R3", "time", "repo", "folder", "coordinator", "asked":
+/// [the first line of each `Chief: ` message it answers], "said", "how"}`. `how` is
+/// `turn` for the reply its turn ended with (waits.blood) and `sent` for a result sent with
+/// `say --chief`, which answers nothing in particular. Each is a `[chief]` line in its
+/// repository's news.log (`chief-answer`), which wakes the chief, with the reply's first
+/// lines after it; `bullpen chief replies` prints them, and `R3` the whole of one.
+namespace cmd.chief.replies
+
+const SHOWN: u64 = 6
+const FIRST_LINE_MAX: u64 = 300
+const LINE_MAX: u64 = 200
+const LISTED: u64 = 20
+
+priv fn path() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "replies.jsonl") }
+
+priv fn lock_path() -> str needs { bp.Sys } { std.path.join(cmd.chief.folder(), "replies.lock") }
+
+pub fn all() -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let text = try { std.sys.Fs.read_text(path())? } catch { _ => "" }
+    let out: Vec<Vec<bp.json.Field>> = []
+    for l in bp.rs.lines(text) {
+        match (try bp.json.parse(l)) {
+            .Ok(.Dict(o)) => out.push(o)
+            _ => {}
+        }
+    }
+    out
+}
+
+priv fn add(
+    repo: bp.repo.Repo,
+    cid: str,
+    asked: [cmd.chief.waits.Asked],
+    said: str,
+    how: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.make_dir_all(cmd.chief.folder())? } catch { e => fail bp.io(e) }
+    let lock = try { bp.lock.lock(lock_path())? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move lock)
+    let id = "R${all().len() + 1}"
+    let asked_lines: Vec<bp.json.Value> = []
+    for a in asked { asked_lines.push(.Str(a.line.clone())) }
+    let rec: Vec<bp.json.Field> = [
+        bp.json.Field { key: "id", value: .Str(id.clone()) },
+        bp.json.Field { key: "time", value: .Str(bp.timeutil.iso_now_micro()) },
+        bp.json.Field { key: "repo", value: .Str(repo.name()) },
+        bp.json.Field { key: "folder", value: .Str(repo.root_str()) },
+        bp.json.Field { key: "coordinator", value: .Str(cid.clone()) },
+        bp.json.Field { key: "asked", value: .List(asked_lines) },
+        bp.json.Field { key: "said", value: .Str(said.clone()) },
+        bp.json.Field { key: "how", value: .Str(how.clone()) },
+    ]
+    bp.files.append(path(), "${bp.json.dumps_line_obj(rec)}\n")?
+    id
+}
+
+pub fn answered(
+    repo: bp.repo.Repo,
+    cid: str,
+    asked: [cmd.chief.waits.Asked],
+    said: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = add(repo, cid, asked, said, "turn")?
+    tell(repo, cid, "$cid answered the chief", id, said)?
+}
+
+pub fn sent(
+    repo: bp.repo.Repo,
+    cid: str,
+    asked: [cmd.chief.waits.Asked],
+    said: str,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let id = add(repo, cid, asked, said, "sent")?
+    tell(repo, cid, "$cid sent the chief", id, said)?
+    id
+}
+
+priv fn tell(repo: bp.repo.Repo, cid: str, who: str, id: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    let text = "$who: ${bp.task.clip(cmd.chief.waits.first_line(said), FIRST_LINE_MAX)}"
+    let more = preview(said, id)
+    cmd.news.chief.for_the_chief(repo, cid, cmd.news.kind.Kind.ChiefAnswer, text, more)?
+}
+
+pub fn preview(said: str, id: str) -> Vec<str> {
+    let rest: Vec<str> = []
+    let lines = bp.rs.lines(said)
+    let kept: u64 = 0
+    for i in 0..lines.len() {
+        let l = bp.rs.trim_end(lines[i]).to_owned()
+        if bp.rs.trim(l).is_empty() { continue }
+        kept += 1
+        if kept == 1 { continue }
+        rest.push(l)
+    }
+    let out: Vec<str> = []
+    let top = std.num.min(rest.len(), SHOWN)
+    for i in 0..top { out.push(clip_line(rest[i])) }
+    let cut = if rest.len() > SHOWN { rest.len() - SHOWN } else { 0 }
+    let clipped = false
+    for i in 0..top {
+        if std.text.char_count(rest[i]) > LINE_MAX { clipped = true }
+    }
+    if cut > 0 || clipped {
+        let more: str = if cut == 0 {
+            ""
+        } else if cut == 1 {
+            "1 more line; "
+        } else {
+            "${cut} more lines; "
+        }
+        out.push("(${more}the whole reply: `bullpen chief replies $id`)")
+    }
+    out
+}
+
+priv fn clip_line(l: str) -> str {
+    if std.text.char_count(l) <= LINE_MAX { return l.clone() }
+    let out: str = ""
+    let at: u64 = 0
+    let chars: u64 = 0
+    while at < l.len() && chars < LINE_MAX - 1 {
+        let d = std.text.decode_char(l, at)
+        out.push_char(d.c)
+        at += d.len
+        chars += 1
+    }
+    out.push("…")
+    out
+}
+
+priv const REPLIES: [cmd.args.Arg; 3] = [
+    cmd.args.pos("id", .Maybe, "one reply, whole (R3)"),
+    cmd.args.flag("--json", "a JSON object a line, as they are kept"),
+    cmd.args.value("--since", "WHEN", "only from then on: a time, a date, or 30m, 2h or 7d back"),
+]
+
+pub fn cmd_replies(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("chief replies", argv, REPLIES)?
+    let list = all()
+    if a.arg("id") is .Some(id) && !id.is_empty() {
+        let found: Option<Vec<bp.json.Field>> = .None
+        for r in move list {
+            if std.text.eq_ignore_ascii_case(bp.json.s(r, "id"), id) {
+                found = .Some(r)
+                break
+            }
+        }
+        let r = match found {
+            .Some(r) => r
+            .None => fail bp.said("no reply $id: `bullpen chief replies` lists them")
+        }
+        if a.flag("--json") {
+            bp.println(bp.json.dumps_line(.Dict(r)))
+        } else {
+            bp.println(whole(r))
+        }
+        return 0
+    }
+    if a.opt("--since") is .Some(w) {
+        let from = cmd.chief.log.when(w, bp.timeutil.now()) ?? {
+            fail bp.said("--since $w: give a time, a date, or 30m, 2h or 7d back")
+        }
+        let kept: Vec<Vec<bp.json.Field>> = []
+        for r in move list {
+            if bp.timeutil.parse(bp.json.s(r, "time")) is .Some(t) && t.ns >= from.ns {
+                kept.push(r)
+            }
+        }
+        list = kept
+    }
+    if a.flag("--json") {
+        for i in 0..list.len() {
+            bp.println(bp.json.dumps_line(.Dict(list[i].clone())))
+        }
+        return 0
+    }
+    if list.is_empty() {
+        bp.println("no coordinator has answered the chief yet")
+    }
+    let start = if list.len() > LISTED { list.len() - LISTED } else { 0 }
+    for i in start..list.len() {
+        bp.println(line(list[i]))
+    }
+    0
+}
+
+priv fn clock(r: [bp.json.Field]) -> str {
+    let stamp = bp.json.s(r, "time")
+    let out: str = ""
+    let at: u64 = 0
+    let chars: u64 = 0
+    while at < stamp.len() {
+        let d = std.text.decode_char(stamp, at)
+        if chars >= 11 && chars < 16 { out.push_char(d.c) }
+        chars += 1
+        at += d.len
+    }
+    out
+}
+
+pub fn line(r: [bp.json.Field]) -> str needs { bp.Sys } {
+    let text = bp.task.clip(cmd.chief.waits.first_line(bp.json.s(r, "said")), 100)
+    "${bp.json.s(r, "id")}  ${clock(r)}  ${bp.json.s(r, "repo")} ${bp.json.s(r, "coordinator")}: $text"
+}
+
+pub fn whole(r: [bp.json.Field]) -> str {
+    let asked: Vec<str> = []
+    if bp.json.list(r, "asked") is .Some(items) {
+        for v in items {
+            if v is .Str(a) { asked.push("\"$a\"") }
+        }
+    }
+    let to: str = if asked.is_empty() {
+        ""
+    } else {
+        ", answering ${std.text.join(asked, " and ")}"
+    }
+    let head = "${bp.json.s(r, "id")}  ${clock(r)}  ${bp.json.s(r, "repo")} ${bp.json.s(r, "coordinator")}$to:"
+    "$head\n\n${bp.json.s(r, "said")}"
+}

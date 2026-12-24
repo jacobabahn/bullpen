@@ -1,0 +1,41 @@
+namespace board.keys
+
+priv fn read(s: str) -> Vec<Typed> {
+    let p = Parser.new()
+    p.read(s, false)
+}
+
+test "letters, control, alt and enter" {
+    assert read("jG") == [.Key(ch("j")), .Key(with(.Char { c: 71 }, SHIFT))]
+    assert read("\r\t\x7f") == [.Key(key(.Enter)), .Key(key(.Tab)), .Key(key(.Backspace))]
+    assert read("\x03\x17") == [.Key(with(.Char { c: 99 }, CONTROL)), .Key(with(.Char { c: 119 }, CONTROL))]
+    assert read("\x1bb") == [.Key(with(.Char { c: 98 }, ALT))]
+    assert read("é⏎") == [.Key(ch("é")), .Key(ch("⏎"))]
+}
+
+test "an esc is a key when nothing waits behind it" {
+    assert read("\x1b") == [.Key(key(.Esc))]
+    let p = Parser.new()
+    assert p.read("\x1b", true).is_empty()
+    assert p.read("[A", false) == [.Key(key(.Up))]
+}
+
+test "arrows, pages, modifiers and what isn't pressed" {
+    assert read("\x1b[A\x1bOB\x1b[5~\x1b[6~") == [
+        .Key(key(.Up)), .Key(key(.Down)), .Key(key(.PageUp)), .Key(key(.PageDown))
+    ]
+    assert read("\x1b[1;5D\x1b[3;3~") == [.Key(with(.Left, CONTROL)), .Key(with(.Delete, ALT))]
+    assert read("\x1b[1;1:3A").is_empty()
+    assert read("\x1b[Z\x1b[15~") == [.Key(with(.BackTab, SHIFT)), .Key(key(.F { n: 5 }))]
+    assert read("\x1b[106u\x1b[106:74;2u") == [.Key(ch("j")), .Key(ch("J"))]
+}
+
+test "a paste comes whole, across reads" {
+    let p = Parser.new()
+    assert p.read("\x1b[200~one\ntw", false).is_empty()
+    assert p.read("o\x1b[201~j", false) == [.Paste("one\ntwo"), .Key(ch("j"))]
+}
+
+test "the mouse and reports are dropped, and a key after them is read" {
+    assert read("\x1b[<0;3;4Mj\x1b[?62;4ck\x1b[Il") == [.Key(ch("j")), .Key(ch("k")), .Key(ch("l"))]
+}

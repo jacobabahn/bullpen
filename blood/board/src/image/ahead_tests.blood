@@ -1,0 +1,87 @@
+namespace board.image
+
+priv const AREA: board.screen.Rect = board.screen.Rect { x: 0, y: 0, width: 40, height: 40 }
+
+/// A board of tasks with long titles and lines, in the image look, its terminal having said it
+/// draws images with a cell 10 by 20.
+priv fn long_board() -> board.image.testing.Look needs { bp.Sys } {
+    let ts: Vec<board.model.Task> = []
+    for i in 1..7 {
+        let status = if i % 2 == 0 { "ready" } else { "todo" }
+        ts.push(board.model.testing.task_with("BP-$i", status, "{\"title\": \"${board.image.testing.LONG}\"}"))
+    }
+    let l = board.image.testing.look_of(move ts)
+    l.a.sel = .Some("BP-2")
+    l.p = Picture.answered_for_test(board.image.testing.cell(10, 20))
+    l
+}
+
+/// Draw ahead until it's done: what was written.
+priv fn ahead_of(mut l: board.image.testing.Look) -> str needs { bp.Sys } {
+    let out = std.bytes.Bytes.new()
+    while l.p.ahead(mut l.a, AREA, mut out) {}
+    out.to_str() ?? ""
+}
+
+test "drawn ahead a j and a k only place their images" {
+    provide { bp.Testing } {
+        let l = long_board()
+        let _ = l.frame_in(40, 40)
+        let v = l.a.r#view.clone()
+        let out = ahead_of(mut l)
+        // sent, not placed; the board is as it was
+        assert out.contains("a=t,") && !out.contains("a=p,")
+        assert l.a.sel == .Some("BP-2") && l.a.r#view == v
+        let keys: [u32; 5] = ['j', 'k', 'j', 'j', 'j']
+        for key in keys {
+            board.app.testing.press(mut l.a, key)
+            let out = l.frame_in(40, 40)
+            assert !out.contains("a=t,") && out.contains("a=p,")
+            let _ = ahead_of(mut l)
+        }
+    }
+}
+
+test "nothing is drawn ahead twice or while a question is asked" {
+    provide { bp.Testing } {
+        let l = long_board()
+        let _ = l.frame_in(40, 40)
+        let _ = ahead_of(mut l)
+        // the same view again: nothing more to draw
+        let _ = l.frame_in(40, 40)
+        assert ahead_of(mut l) == ""
+        // a question on the bottom line: a j would answer it, not move
+        l.a.pending = .Some((board.model.Action.Accept, "BP-2"))
+        l.a.msg = board.app.info("Accept BP-2? y/n")
+        let _ = l.frame_in(40, 40)
+        assert ahead_of(mut l) == ""
+        assert l.a.pending.is_some()
+    }
+}
+
+test "the lists next window is drawn ahead on its own thread" {
+    provide { bp.Testing } {
+        let l = board.image.testing.look_of(board.image.testing.tasks(30))
+        l.p = Picture.answered_for_test(board.image.testing.cell(10, 20))
+        l.p.worker.on = true
+        let fonts = Loaded {}
+        let _ = l.frame_in(40, 40)
+        // down a task at a time, drawing ahead between, the worker's images sent as they
+        // come back: the list's image changes as it scrolls, but no key sends it
+        let changes: u64 = 1
+        let was = l.list()
+        for k in 2..31 {
+            let _ = ahead_of(mut l)
+            let out = std.bytes.Bytes.new()
+            for j in std.mem.take(mut l.p.worker.jobs) { l.p.ready(board.image.worker.draw_job(j, mut fonts), mut out) }
+            assert !l.p.worker.busy()
+            board.app.testing.press(mut l.a, 'j')
+            let out = l.frame_in(40, 40)
+            assert l.a.sel == .Some("BP-$k")
+            assert !out.contains("a=t,")
+            if l.list() != was { changes += 1 }
+            was = l.list()
+        }
+        assert changes > 2
+    }
+}

@@ -1,0 +1,346 @@
+/// The drawn tour's images on the terminal: each sent once, under an ID, for a key that
+/// says what it shows, then only placed (a crop of it on a block of cells: a few dozen
+/// bytes) as often as it's wanted, and taken off when it isn't. Images sent and no
+/// longer shown are kept, hidden, to place again (the step you go back to, a page
+/// scrolled back); all are deleted when the tour closes.
+///
+/// A terminal keeps images up to a quota of bytes (decoded, width × height × 4) and
+/// deletes the oldest past it without a word (every command is sent with q=2), so an
+/// image placed again after that is simply not there. So the tour keeps at most
+/// `BUDGET` bytes on the terminal, well under the quota, and deletes what it keeps past
+/// that itself, the least recently wanted first: what it hasn't deleted is there to
+/// place, and what it has is sent again when it's wanted. What's on screen and what's
+/// wanted since `begin` (the frame's images, what's drawn ahead) is never deleted for
+/// room.
+///
+/// An image over the terminal's limit (bullpen-draw's cut.rs: a long tour's rail on a
+/// tall pane) is sent as pieces, each an image of its own, and a placement of it is
+/// placed as theirs; the tour knows the image by its first piece's ID.
+namespace cmd.stepper.look.shown
+
+/// The most bytes (decoded) of images kept on the terminal, shown or hidden: about
+/// three quarters of Rex's quota, 128 MiB a pane (bullpen-draw's `cut::QUOTA`).
+pub const BUDGET: u64 = draw.cut.BUDGET
+
+/// An image's piece: its own ID, and where it is in the image.
+priv struct Sent {
+    id: u32
+    piece: draw.cut.Piece
+}
+
+/// An image kept on the terminal.
+priv struct Image {
+    /// what it shows
+    key: u64
+    /// its first piece's ID, which the tour knows it by
+    id: u32
+    pieces: Vec<Sent>
+    /// its bytes decoded (its pieces')
+    bytes: u64
+    /// wanted since `begin`: not deleted for room
+    held: bool
+}
+
+pub struct Shown {
+    next: u32
+    /// the most bytes kept (BUDGET)
+    budget: u64
+    /// a cell's size in pixels, which pieces are cut by
+    cell: draw.cut.Cell
+    /// the images kept, least recently wanted first
+    images: Vec<Image>
+    /// all of their bytes
+    total: u64
+    /// the placements on screen (as wanted, of the whole image)
+    placed: Vec<draw.kitty.Place>
+}
+
+/// Images get IDs from `first` up; they're cut for a cell `cell` pixels.
+pub fn Shown.new(first: u32, cell: draw.cut.Cell) -> Shown { Shown.budgeted(first, cell, BUDGET) }
+
+/// The same, keeping at most `budget` bytes.
+pub fn Shown.budgeted(first: u32, cell: draw.cut.Cell, budget: u64) -> Shown {
+    Shown { next: first, budget, cell, images: [], total: 0, placed: [] }
+}
+
+pub fn Shown.budget(s: Shown) -> u64 { s.budget }
+
+/// What's wanted from now on is held (a frame starts, or drawing ahead): what was
+/// held before can be deleted for room again, unless it's on screen.
+pub fn Shown.begin(mut s: Shown) {
+    for i in 0..s.images.len() { s.images[i].held = false }
+}
+
+/// The image for key, when it's been sent: its ID (and it's wanted now, and held).
+pub fn Shown.id(mut s: Shown, key: u64) -> Option<u32> {
+    let at: Option<u64> = .None
+    for i in 0..s.images.len() {
+        if s.images[i].key == key {
+            at = .Some(i)
+            break
+        }
+    }
+    let .Some(i) = at else { return .None }
+    let id = s.images[i].id
+    let img = s.images.remove(i) ?? { return .None }
+    img.held = true
+    s.images.push(img)
+    .Some(id)
+}
+
+pub fn Shown.placed_bytes(s: Shown) -> u64 {
+    let seen: Vec<u32> = []
+    let total: u64 = 0
+    for p in s.placed {
+        let there = false
+        for id in seen {
+            if id == p.id {
+                there = true
+                break
+            }
+        }
+        if !there {
+            seen.push(p.id)
+            for img in s.images {
+                if img.id == p.id {
+                    total += img.bytes
+                    break
+                }
+            }
+        }
+    }
+    total
+}
+
+pub fn Shown.kept_bytes(s: Shown) -> u64 { s.total }
+
+/// The bytes an image w by h pixels is sent as (its pieces', which overlap).
+pub fn Shown.bytes_of(s: Shown, w: u32, h: u32) -> u64 {
+    match draw.cut.pieces(w, h, s.cell) {
+        .Some(pieces) => {
+            let total: u64 = 0
+            for p in pieces { total += p.w.to_u64() * p.h.to_u64() * 4 }
+            total
+        },
+        .None => w.to_u64() * h.to_u64() * 4,
+    }
+}
+
+priv fn room(mut s: Shown, more: u64, mut out: str) {
+    let shown: Vec<u32> = []
+    for p in s.placed { shown.push(p.id) }
+    while s.total + more > s.budget {
+        let pos: Option<u64> = .None
+        for i in 0..s.images.len() {
+            if s.images[i].held { continue }
+            let id = s.images[i].id
+            let on = false
+            for x in shown {
+                if x == id {
+                    on = true
+                    break
+                }
+            }
+            if !on {
+                pos = .Some(i)
+                break
+            }
+        }
+        let .Some(pos) = pos else { break }
+        let img = s.images.remove(pos) ?? { break }
+        s.total -= img.bytes
+        for sent in img.pieces { out.push(draw.kitty.delete(sent.id)) }
+    }
+}
+
+/// Send an image for key, unplaced, as PNG (in pieces, over the terminal's limit):
+/// its ID. The least recently wanted images are deleted first to keep it all under
+/// BUDGET. What the terminal is told goes on the end of `out`, here and in all the rest.
+pub fn Shown.send(mut s: Shown, key: u64, pm: draw.skia.Pixmap, mut out: str) -> u32 fails { bp.Fail } {
+    if s.id(key) is .Some(id) { return id }
+    let enc = draw.cut.encode(pm, s.cell)?
+    let bytes: u64 = 0
+    for i in 0..enc.pieces.len() {
+        bytes += enc.pieces[i].piece.w.to_u64() * enc.pieces[i].piece.h.to_u64() * 4
+    }
+    room(mut s, bytes, mut out)
+    let id = s.next
+    let pieces: Vec<Sent> = []
+    for i in 0..enc.pieces.len() {
+        out.push(draw.kitty.upload(s.next, enc.pieces[i].png.view_of()))
+        pieces.push(Sent { id: s.next, piece: enc.pieces[i].piece })
+        s.next += 1
+    }
+    s.images.push(Image { key, id, pieces, bytes, held: true })
+    s.total += bytes
+    id
+}
+
+priv fn same_place(a: draw.kitty.Place, b: draw.kitty.Place) -> bool {
+    a.id == b.id && a.p == b.p && a.col == b.col && a.row == b.row && a.crop_x == b.crop_x
+        && a.crop_y == b.crop_y && a.crop_w == b.crop_w && a.crop_h == b.crop_h
+        && a.cols == b.cols && a.rows == b.rows && a.z == b.z
+}
+
+/// A placement of an image (its ID is the image's) as its pieces' placements.
+priv fn split(s: Shown, p: draw.kitty.Place) -> Vec<draw.kitty.Place> {
+    let cut: Vec<draw.cut.Piece> = []
+    let ids: Vec<u32> = []
+    let found = false
+    for img in s.images {
+        if img.id == p.id {
+            found = true
+            for sent in img.pieces {
+                cut.push(sent.piece)
+                ids.push(sent.id)
+            }
+            break
+        }
+    }
+    if !found { return [p] }
+    let out: Vec<draw.kitty.Place> = []
+    for part in draw.cut.split(p, cut.view_of(), s.cell) {
+        let at = part.place
+        out.push(draw.kitty.Place {
+            id: ids[part.piece],
+            p: at.p,
+            col: at.col,
+            row: at.row,
+            crop_x: at.crop_x,
+            crop_y: at.crop_y,
+            crop_w: at.crop_w,
+            crop_h: at.crop_h,
+            cols: at.cols,
+            rows: at.rows,
+            z: at.z,
+        })
+    }
+    out
+}
+
+/// Show these placements: each new or moved one is placed, and any on screen that
+/// isn't one of them is taken off (its image kept).
+pub fn Shown.show(mut s: Shown, places: [draw.kitty.Place], mut out: str) {
+    let gone: Vec<draw.kitty.Place> = []
+    for p in s.placed {
+        let listed = false
+        for q in places {
+            if same_place(q, p) {
+                listed = true
+                break
+            }
+        }
+        if !listed { gone.push(p) }
+    }
+    gone.sort_by { a, b =>
+        if a.id != b.id { a.id.cmp(b.id) } else { a.p.cmp(b.p) }
+    }
+    let now: Vec<draw.kitty.Place> = []
+    for p in places {
+        let same = false
+        for q in s.placed {
+            if q.id == p.id && q.p == p.p && same_place(q, p) { same = true }
+        }
+        if !same {
+            for at in split(s, p) { now.push(at) }
+        }
+    }
+    for p in now { out.push(draw.kitty.place(p)) }
+    // a piece's placement the new ones didn't replace is taken off
+    for old in gone {
+        let at: Option<u64> = .None
+        for i in 0..s.placed.len() {
+            if s.placed[i].id == old.id && s.placed[i].p == old.p {
+                at = .Some(i)
+                break
+            }
+        }
+        if at is .Some(i) { let _ = try s.placed.remove(i) }
+        for piece_at in split(s, old) {
+            let replaced = false
+            for p in now {
+                if p.id == piece_at.id && p.p == piece_at.p {
+                    replaced = true
+                    break
+                }
+            }
+            if !replaced { out.push(draw.kitty.unplace(piece_at.id, piece_at.p)) }
+        }
+    }
+    for p in places {
+        let at: Option<u64> = .None
+        for i in 0..s.placed.len() {
+            if s.placed[i].id == p.id && s.placed[i].p == p.p {
+                at = .Some(i)
+                break
+            }
+        }
+        if at is .Some(i) {
+            s.placed[i] = p
+        } else {
+            s.placed.push(p)
+        }
+    }
+}
+
+/// Take every image off the screen (a resize), keeping them.
+pub fn Shown.hide_all(mut s: Shown, mut out: str) {
+    let ids: Vec<u32> = []
+    for p in s.placed {
+        let there = false
+        for id in ids {
+            if id == p.id {
+                there = true
+                break
+            }
+        }
+        if !there { ids.push(p.id) }
+    }
+    ids.sort()
+    for id in ids {
+        for img in s.images {
+            if img.id == id {
+                for sent in img.pieces { out.push(draw.kitty.hide(sent.id)) }
+                break
+            }
+        }
+    }
+    s.placed = []
+}
+
+/// Delete every image sent: the tour is closing, or the images are drawn anew.
+pub fn Shown.delete_all(mut s: Shown, mut out: str) {
+    let ids: Vec<u32> = []
+    for img in s.images { ids.push(img.id) }
+    ids.sort()
+    for id in ids {
+        let at: Option<u64> = .None
+        for i in 0..s.images.len() {
+            if s.images[i].id == id {
+                at = .Some(i)
+                break
+            }
+        }
+        if at is .Some(i) {
+            let img = s.images.remove(i) ?? { continue }
+            for sent in img.pieces { out.push(draw.kitty.delete(sent.id)) }
+        }
+    }
+    s.images.clear()
+    s.total = 0
+    s.placed = []
+}
+
+/// The terminal's cell is now `cell` pixels: every image sent is deleted (each was
+/// drawn for the old one), and what's sent from now on is cut for the new one.
+pub fn Shown.recut(mut s: Shown, cell: draw.cut.Cell, mut out: str) {
+    s.delete_all(mut out)
+    s.cell = cell
+}
+
+/// How many images (pieces) are kept on the terminal.
+pub fn Shown.kept(s: Shown) -> u64 {
+    let n: u64 = 0
+    for img in s.images { n += img.pieces.len() }
+    n
+}

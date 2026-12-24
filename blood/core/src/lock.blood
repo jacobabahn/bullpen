@@ -1,0 +1,93 @@
+/// Lock files, as fcntl.flock takes them (std's File::lock is flock(2) on Linux and
+/// macOS, so the Python bullpen and this one exclude each other): the news readers,
+/// notifications, the push, the build and tours' writes to a task. A lock is held while
+/// its File is open.
+namespace bp.lock
+
+/// A lock held, until it's released: `defer bp.lock.release(move held)`.
+pub linear struct Held { priv fd: std.os.Fd }
+
+/// The lock file at path, made (with its folder) when missing, never emptied.
+priv fn open(path: str) -> std.os.Fd needs { bp.Sys } fails { std.sys.IoError } {
+    if std.path.parent_view(path) is .Some(dir) {
+        if !dir.is_empty() { std.sys.Fs.make_dir_all(dir)? }
+    }
+    std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o666)?
+}
+
+pub fn lock(path: str) -> Held needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = open(path)?
+    errdefer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.lock(fd, .Exclusive)?
+    Held { fd: move fd }
+}
+
+/// The lock at path, or None when another holds it now.
+pub fn try_lock(path: str) -> Option<Held> needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = open(path)?
+    let got: Result<(), std.sys.IoError> = try std.sys.Fs.lock(fd, .ExclusiveNonBlocking)
+    match got {
+        .Ok(_) => .Some(Held { fd: move fd }),
+        .Err(e) => {
+            std.sys.Fs.close_quiet(move fd)
+            if e.kind is .WouldBlock { return .None }
+            fail e.clone()
+        },
+    }
+}
+
+/// The lock at path, waiting at most limit for it.
+pub fn take_within(path: str, limit: std.time.Duration) -> Option<Held> needs { bp.Sys } fails { std.sys.IoError } {
+    let until = std.sys.Clock.now() + std.num.max(limit.ns, 0).to_u64()
+    loop {
+        if try_lock(path)? is .Some(held) { return .Some(move held) }
+        if std.sys.Clock.now() >= until { return .None }
+        std.time.sleep(std.time.millis(20))
+    }
+}
+
+/// The lock at path: waiting for it (wait), or None when another holds it.
+pub fn take(path: str, wait: bool) -> Option<Held> needs { bp.Sys } fails { std.sys.IoError } {
+    if wait { .Some(lock(path)?) } else { try_lock(path)? }
+}
+
+pub fn release(move held: Held) needs { bp.Sys } {
+    let Held { fd } = move held
+    std.sys.Fs.close_quiet(move fd)
+}
+
+/// Let go of a lock that may not have been had.
+pub fn release_any(move held: Option<Held>) needs { bp.Sys } {
+    match move held {
+        .Some(h) => release(move h),
+        .None => {},
+    }
+}
+
+/// Is the lock held the file that's at path now (not one removed since)?
+pub fn Held.is_at(held: Held, path: str) -> bool needs { bp.Sys } {
+    let ours: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat_fd(held.fd)
+    let there: Result<std.sys.Stat, std.sys.IoError> = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if ours is .Ok(a) && there is .Ok(b) { a.dev == b.dev && a.inode == b.inode } else { false }
+}
+
+/// Put text in the locked file, in place of what it had.
+pub fn Held.put(held: Held, text: str) needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.truncate(held.fd, 0)?
+    if !text.is_empty() { std.sys.Fs.write_all(held.fd, text)? }
+}
+
+/// The lock as a number to remember (in `bp.Mem`): it stays held until `known` takes it back.
+pub fn number(move held: Held) -> i32 {
+    let Held { fd } = move held
+    std.os.into_raw(move fd)
+}
+
+/// The lock `number` gave the number of.
+pub fn known(n: i32) -> Held { Held { fd: std.os.from_raw(n) } }
+
+/// Hold the lock for as long as the program runs.
+pub fn keep(move held: Held) {
+    let Held { fd } = move held
+    let _ = std.os.into_raw(move fd)
+}

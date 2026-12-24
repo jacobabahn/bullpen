@@ -1,0 +1,69 @@
+/// The shapes the image look draws with: the paint a colour fills with, arcs, a half
+/// disc, a diamond and a rectangle with rounded corners, as draw.skia paths. The board's
+/// marks, cards, chips and keycaps (board/src/image/) and the tour's rail, cards
+/// and code (cli/src/stepper/look/) are made of these.
+namespace draw.shape
+
+/// A colour (straight RGBA) to fill or stroke with, smoothed at its edges.
+pub fn paint(color: [u8; 4]) -> draw.skia.Paint { draw.skia.Paint { color } }
+
+const PI: f32 = 3.14159265358979323846
+
+/// An arc as cubic curves, a quarter turn at most each.
+pub fn arc_path(cx: f32, cy: f32, r: f32, a0: f32, sweep: f32) -> Option<draw.skia.Path> {
+    let pb = draw.skia.PathBuilder.new()
+    let n = (sweep.abs() / (PI / 2.0)).ceil().max(1.0).to_u64()
+    let step = sweep / n.to_f32()
+    let k = 4.0 / 3.0 * draw.skia.tan(step / 4.0)
+    turn(mut pb, cx, cy, r, a0, step, n, k)
+    pb.finish()
+}
+
+/// Half a disc, from angle a0 half way round (clockwise on screen): from the bottom
+/// (a0 = π/2) it's the left half, the review mark's ◐.
+pub fn half(cx: f32, cy: f32, r: f32, a0: f32) -> Option<draw.skia.Path> {
+    let pb = draw.skia.PathBuilder.new()
+    turn(mut pb, cx, cy, r, a0, PI / 2.0, 2, 4.0 / 3.0 * draw.skia.tan(PI / 8.0))
+    pb.close()
+    pb.finish()
+}
+
+/// `n` cubics of `step` radians round (cx, cy), from angle a0.
+priv fn turn(mut pb: draw.skia.PathBuilder, cx: f32, cy: f32, r: f32, a0: f32, step: f32, n: u64, k: f32) {
+    pb.move_to(cx + r * draw.skia.cos(a0), cy + r * draw.skia.sin(a0))
+    for i in 0..n {
+        let s = a0 + step * i.to_f32()
+        let e = a0 + step * (i + 1).to_f32()
+        let (ss, sc, es, ec) = (draw.skia.sin(s), draw.skia.cos(s), draw.skia.sin(e), draw.skia.cos(e))
+        let (x0, y0, x3, y3) = (cx + r * sc, cy + r * ss, cx + r * ec, cy + r * es)
+        pb.cubic_to(x0 - k * r * ss, y0 + k * r * sc, x3 + k * r * es, y3 - k * r * ec, x3, y3)
+    }
+}
+
+pub fn diamond(cx: f32, cy: f32, r: f32) -> Option<draw.skia.Path> {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(cx, cy - r)
+    pb.line_to(cx + r, cy)
+    pb.line_to(cx, cy + r)
+    pb.line_to(cx - r, cy)
+    pb.close()
+    pb.finish()
+}
+
+pub fn rounded(x: f32, y: f32, w: f32, h: f32, r: f32) -> Option<draw.skia.Path> {
+    if w <= 0.0 || h <= 0.0 { return .None }
+    let r = r.min(w / 2.0).min(h / 2.0)
+    let k = 0.5523 * r
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(x + r, y)
+    pb.line_to(x + w - r, y)
+    pb.cubic_to(x + w - r + k, y, x + w, y + r - k, x + w, y + r)
+    pb.line_to(x + w, y + h - r)
+    pb.cubic_to(x + w, y + h - r + k, x + w - r + k, y + h, x + w - r, y + h)
+    pb.line_to(x + r, y + h)
+    pb.cubic_to(x + r - k, y + h, x, y + h - r + k, x, y + h - r)
+    pb.line_to(x, y + r)
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y)
+    pb.close()
+    pb.finish()
+}

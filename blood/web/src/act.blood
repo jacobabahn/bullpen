@@ -1,0 +1,641 @@
+/// Acting from the page (docs/prd/web.md, Routes): each action is the `bullpen` command
+/// the board runs, run in the task's repository with `REX_BLOCK` unset (so a `tell` is
+/// the person's, not `Coordinator: `), one at a time per task or coordinator. A quick one
+/// answers with its first line of output, or its error; a slow one (accept, drop, start,
+/// resume, writing a tour, sending a tour's comments) answers at once and sends what it
+/// said as a `done` event. `up` starts a coordinator that's gone (or a repository's
+/// first), as `bullpen up` in its repository does, and `handoff` hands a coordinator to
+/// another agent, or back (docs/handoff.md). The tour's own (comment, uncomment, send, place) are
+/// `tour-comment` and `tour`'s, as the board's stepper does them. Keep and Drop on a backlog item
+/// that asks are `bullpen later`'s, as the board's y and n on one are.
+namespace web.act
+
+/// What a command said: its first line, or why it failed (its error's last line).
+@derive(Eq)
+pub struct Said {
+    pub ok: bool
+    pub said: str
+    pub error: str
+    /// it failed once what it types may have been typed
+    pub maybe: bool
+    /// the whole of what it printed, for the reads that parse it (diff, tour, prompt)
+    pub out: str
+}
+
+pub fn Said.json(s: Said) -> bp.json.Value {
+    .Dict([
+        bp.json.of("ok", .Bool(s.ok)),
+        bp.json.of("said", bp.json.text(s.said)),
+        bp.json.of("error", bp.json.text(s.error)),
+    ])
+}
+
+/// A slow action that ended: its number, and its `done` event.
+pub struct Done {
+    pub n: u64
+    pub event: bp.json.Value
+}
+
+/// How many ended actions are kept.
+const KEPT: u64 = 64
+
+/// Which tasks and coordinators are busy (each key's action), and the slow actions that ended.
+pub shareable service Runs default Runs.Live {
+    /// Take key for action; what it's busy with when it is.
+    fn take(key: str, action: str) -> Option<str>;
+    fn free(key: str);
+    /// One more slow action: its number, from 1.
+    fn next() -> i64;
+    /// A slow action ended with this event: kept, and its number.
+    fn end(move event: bp.json.Value) -> u64;
+    /// How many have ended.
+    fn ended() -> u64;
+    /// Those kept that ended after number n, oldest first.
+    fn since(n: u64) -> Vec<Done>;
+}
+
+priv struct Book {
+    busy: Map<str, str>
+    started: i64
+    ended: u64
+    last: Vec<Done>
+}
+
+pub layer Runs.Live: Runs {
+    let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { busy: Map.new(), started: 0, ended: 0, last: [] })
+    fn take(key: str, action: str) -> Option<str> {
+        book.with { mut b =>
+            let was = b.busy.lookup(key)
+            if was is .None { b.busy.insert(key.clone(), action.clone()) }
+            was
+        }
+    }
+    fn free(key: str) { book.with { mut b => let _ = b.busy.remove(key) } }
+    fn next() -> i64 {
+        book.with { mut b =>
+            b.started += 1
+            b.started
+        }
+    }
+    fn end(move event: bp.json.Value) -> u64 {
+        book.with { mut b =>
+            b.ended += 1
+            b.last.push(Done { n: b.ended, event: event.clone() })
+            if b.last.len() > KEPT { let _ = try b.last.remove(0) }
+            b.ended
+        }
+    }
+    fn ended() -> u64 { book.with { mut b => b.ended } }
+    fn since(n: u64) -> Vec<Done> {
+        book.with { mut b =>
+            let out: Vec<Done> = []
+            for d in b.last {
+                if d.n > n { out.push(Done { n: d.n, event: d.event.clone() }) }
+            }
+            out
+        }
+    }
+}
+
+/// Run `bullpen ARGS` in the folder (blocking): what it said.
+pub fn run(cwd: str, args: [str]) -> Said needs { web.Web } {
+    let r = try { web.ran(cwd, args)? } catch { e => return said(false, "", "couldn't run bullpen: ${bp.io_text(e)}") }
+    let s = said(r.code == .Some(0), r.out, r.err)
+    // 1 and 2 are failures from before it typed (cli/src/typing.blood)
+    s.maybe = !(r.code is .Some(c) && c >= 0 && c <= 2)
+    s
+}
+
+/// The task (or coordinator) is taken for this action until `web.act.Runs.free(key)`;
+/// it fails with what it's busy with.
+pub fn claim(key: str, action: str) needs { web.Web } fails { bp.Fail } {
+    if Runs.take(key, action) is .Some(was) {
+        fail bp.said("${id_of(key)} is busy: its $was is still running")
+    }
+}
+
+/// A slow action's ID, in its answer and in its `done`: the page that started it
+/// tells its end from any other's by it, and by its first part which run of the
+/// server took it.
+pub fn name() -> str needs { web.Web } {
+    let n = Runs.next()
+    "${web.resume.server()}.$n"
+}
+
+/// Keep that a slow action (its `name`) ended, for the streams.
+pub fn finished(name: str, repo: str, id: str, action: str, said: Said) needs { web.Web } {
+    let fields: Vec<bp.json.Field> = match move said.json() {
+        .Dict(o) => o,
+        _ => [],
+    }
+    bp.json.set(mut fields, "act", bp.json.text(name))
+    bp.json.set(mut fields, "repo", bp.json.text(repo))
+    bp.json.set(mut fields, "task", bp.json.text(id))
+    bp.json.set(mut fields, "action", bp.json.text(action))
+    bp.json.set(mut fields, "force", .Bool(action == "drop" && refused_dirty(said.error)))
+    let _ = Runs.end(move .Dict(fields))
+}
+
+/// What a finished command said: its first line of output when it worked; else its
+/// error's last line (bullpen prints `bullpen: …` last), without the `bullpen: `.
+pub fn said(ok: bool, stdout: str, stderr: str) -> Said {
+    let first: str = ""
+    for l in bp.rs.lines(stdout) {
+        let t: view str = bp.rs.trim(l)
+        if !t.is_empty() {
+            first = t.to_owned()
+            break
+        }
+    }
+    let error: str = ""
+    if !ok {
+        for l in bp.rs.lines(stderr) {
+            let t: view str = bp.rs.trim(l)
+            if !t.is_empty() { error = t.to_owned() }
+        }
+    }
+    if error.starts_with("bullpen: ") { error = error["bullpen: ".len()..].clone() }
+    Said {
+        ok,
+        said: first,
+        error: if !ok && error.is_empty() { "it failed, saying nothing" } else { error },
+        maybe: false,
+        out: stdout.clone(),
+    }
+}
+
+pub fn told(action: str, move said: Said) -> Said {
+    if action != "up" { return said }
+    let out = said
+    let started: str = ""
+    let found = false
+    for l in bp.rs.lines(out.out) {
+        let t: view str = bp.rs.trim(l)
+        if !t.is_empty() && !t.ends_with(": its pane is gone, so it is dropped") {
+            started = t.to_owned()
+            found = true
+            break
+        }
+    }
+    if found { out.said = started }
+    out
+}
+
+/// A drop refused for the worktree's uncommitted changes: the page offers "Drop anyway".
+pub fn refused_dirty(error: str) -> bool {
+    error.contains("uncommitted changes") && error.contains("--force")
+}
+
+/// The actions that take seconds: they answer at once and end as a `done` event.
+pub fn slow(action: str) -> bool {
+    match action {
+        "accept" | "drop" | "start" | "resume" | "tour" | "send" | "up" | "handoff" => true,
+        _ => false,
+    }
+}
+
+/// Whom an action is for, from the snapshot: its repository's checkout, and a
+/// coordinator's pane, or a task.
+@derive(Eq)
+pub struct Whose {
+    pub repo: str
+    pub id: str
+    pub root: str
+    /// a coordinator's block (its pane), when it's a coordinator
+    pub coordinator: Option<str>
+}
+
+pub fn Whose.key(w: Whose) -> str { "${w.repo}/${w.id}" }
+
+pub fn Whose.is_chief(w: Whose) -> bool { w.repo.is_empty() && w.id == "chief" }
+
+pub fn whose_up(snapshot: [bp.json.Field], repo: str, id: str) -> Option<(Whose, Option<str>)> {
+    let repos = bp.json.list(snapshot, "repos") ?? { return .None }
+    let at = named_repo(repos, repo) ?? { return .None }
+    let r = match repos[at] {
+        .Dict(o) => o,
+        _ => return .None,
+    }
+    let none = match bp.json.list(r, "coordinators") {
+        .None => true,
+        .Some(cs) => cs.is_empty(),
+    }
+    let found: Option<Whose> = if repo.is_empty() { .None } else { pure_whose(snapshot, repo, id) }
+    let w = match found {
+        .Some(w) => {
+            if w.coordinator is .Some(_) { w } else { return .None }
+        },
+        .None => {
+            if none && is_coordinator_id(id) {
+                let root = field_str(r, "root") ?? { return .None }
+                Whose { repo: repo.clone(), id: id.clone(), root, coordinator: .Some("") }
+            } else {
+                return .None
+            }
+        },
+    }
+    let session: Option<str> = .None
+    let ri: u64 = 0
+    while ri < repos.len() && session is .None {
+        match repos[ri] {
+            .Dict(ro) => {
+                if bp.json.list(ro, "coordinators") is .Some(coords) {
+                    for cv in coords {
+                        if cv is .Dict(co) {
+                            if field_str(co, "session") is .Some(s) && !s.is_empty() {
+                                session = .Some(s)
+                                break
+                            }
+                        }
+                    }
+                }
+            },
+            _ => (),
+        }
+        ri += 1
+    }
+    .Some((w, if none { session } else { .None }))
+}
+
+priv fn is_coordinator_id(id: str) -> bool {
+    numbered(id, 'c')
+}
+
+priv fn numbered(id: str, prefix: u8) -> bool {
+    if id.is_empty() || id.byte(0) != prefix || id.len() == 1 { return false }
+    for i in 1..id.len() {
+        if !std.text.is_ascii_digit(id.byte(i)) { return false }
+    }
+    true
+}
+
+pub fn whose_item(snapshot: [bp.json.Field], repo: str, item: str) -> Option<Whose> {
+    let repos = bp.json.list(snapshot, "repos") ?? { return .None }
+    let at = named_repo(repos, repo) ?? { return .None }
+    let r = match repos[at] {
+        .Dict(o) => o,
+        _ => return .None,
+    }
+    let root = field_str(r, "root") ?? { return .None }
+    .Some(Whose { repo: repo.clone(), id: item.clone(), root, coordinator: .None })
+}
+
+pub fn later(item: str, action: str) -> Vec<str> fails { bp.Fail } {
+    if !numbered(item, 'L') {
+        fail bp.said("$item isn't a backlog item: they are L1, L2 and so on")
+    }
+    match action {
+        "keep" | "drop" => ["later", item.clone(), "--$action"],
+        a => fail bp.said("$a isn't something the page does to a backlog item: it keeps or drops one"),
+    }
+}
+
+pub fn limit(scope: str, action: str) -> Vec<str> fails { bp.Fail } {
+    let named = !scope.is_empty()
+        && std.text.is_ascii_alnum(scope.byte(0))
+        && all_scope_bytes(scope)
+    if !named {
+        fail bp.said("$scope isn't a usage limit's scope: they are global, or a model's, like fable")
+    }
+    match action {
+        "clear" => ["limit", "--clear", scope.clone()],
+        a => fail bp.said("$a isn't something the page does to a usage limit: it clears one"),
+    }
+}
+
+priv fn all_scope_bytes(scope: str) -> bool {
+    for i in 0..scope.len() {
+        let c = scope.byte(i)
+        if !std.text.is_ascii_alnum(c) && c != '-' { return false }
+    }
+    true
+}
+
+pub fn whose_limit(snapshot: [bp.json.Field], scope: str) -> Option<Whose> {
+    let repos = bp.json.list(snapshot, "repos") ?? { return .None }
+    if repos.is_empty() { return .None }
+    let r = match repos[0] {
+        .Dict(o) => o,
+        _ => return .None,
+    }
+    let root = field_str(r, "root") ?? { return .None }
+    .Some(Whose { repo: "", id: "limit $scope", root, coordinator: .None })
+}
+
+pub fn up(session: Option<str>) -> Vec<str> {
+    let v: Vec<str> = ["up"]
+    if session is .Some(s) {
+        v.push("--session")
+        v.push(s.clone())
+    }
+    v
+}
+
+/// The repo named and its task or coordinator id (or the chief), from the snapshot.
+pub fn whose(snapshot: [bp.json.Field], repo: str, id: str) -> Option<Whose> needs { web.Web } {
+    if repo.is_empty() {
+        if id == "chief" && web.chief.folder(snapshot) is .Some(_) {
+            return .Some(web.chief.whose(snapshot, ""))
+        }
+        return .None
+    }
+    pure_whose(snapshot, repo, id)
+}
+
+priv fn pure_whose(snapshot: [bp.json.Field], repo: str, id: str) -> Option<Whose> {
+    let repos = bp.json.list(snapshot, "repos") ?? { return .None }
+    let at = named_repo(repos, repo) ?? { return .None }
+    let r = match repos[at] {
+        .Dict(o) => o,
+        _ => return .None,
+    }
+    let root = field_str(r, "root") ?? { return .None }
+    let coordinator: Option<str> = match bp.json.list(r, "coordinators") {
+        .Some(cs) => find_block(cs, id),
+        .None => .None,
+    }
+    let task = match bp.json.list(r, "tasks") {
+        .Some(ts) => has_task(ts, id),
+        .None => false,
+    }
+    if coordinator is .Some(_) || task {
+        .Some(Whose { repo: repo.clone(), id: id.clone(), root, coordinator })
+    } else {
+        .None
+    }
+}
+
+priv fn find_block(cs: [bp.json.Value], id: str) -> Option<str> {
+    for cv in cs {
+        if cv is .Dict(co) {
+            match bp.json.at(co, "id") {
+                .Some(.Str(cid)) => {
+                    if cid == id {
+                        return .Some(match bp.json.at(co, "block") {
+                            .Some(.Str(b)) => b.clone(),
+                            _ => "",
+                        })
+                    }
+                },
+                _ => (),
+            }
+        }
+    }
+    .None
+}
+
+priv fn has_task(ts: [bp.json.Value], id: str) -> bool {
+    for tv in ts {
+        if tv is .Dict(to) {
+            match bp.json.at(to, "task") {
+                .Some(.Dict(task)) => match bp.json.at(task, "id") {
+                    .Some(.Str(tid)) => if tid == id { return true },
+                    _ => (),
+                },
+                _ => (),
+            }
+        }
+    }
+    false
+}
+
+/// One line: a line break is sent as a space (typed into a pane, it would send early).
+pub fn one_line(text: str) -> str {
+    let out: str = ""
+    let first = true
+    let from: u64 = 0
+    let i: u64 = 0
+    while i <= text.len() {
+        let c: u8 = if i < text.len() { text.byte(i) } else { 0 }
+        if i == text.len() || c == '\n' || c == '\r' {
+            let t: view str = bp.rs.trim(text[from..i])
+            if !t.is_empty() {
+                if !first { out.push(" ") }
+                out.push(t)
+                first = false
+            }
+            from = i + 1
+        }
+        i += 1
+    }
+    out
+}
+
+/// The command an action runs, from the request's body; it fails for a request that's wrong.
+pub fn command(action: str, w: Whose, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } {
+    if w.is_chief() {
+        let args = web.chief.command(action, body)?
+        return args
+    }
+    let id = w.id.clone()
+    let coordinator = w.coordinator.clone()
+    match (action, coordinator) {
+        ("tell" | "now", c) => {
+            let v: Vec<str> = match c {
+                .Some(_) => ["say", "--coordinator", id.clone()],
+                .None => ["tell", id.clone()],
+            }
+            if action == "now" || bp.json.flag(body, "now") {
+                let others: u64 = u64_at(body, "others")
+                v.push("--now")
+                v.push("--others")
+                v.push("$others")
+            }
+            if action == "now" { v.push("--queued") }
+            v.push("--")
+            v.push(send_text(body)?)
+            v
+        },
+        ("reply", .None) => {
+            let t = send_text(body)?
+            ["reply", id.clone(), "--", t]
+        },
+        ("answer", c) => {
+            let key = lower(bp.json.s(body, "key"))
+            let prompt = bp.json.s(body, "prompt")
+            if !is_key(key) { fail bp.said("${bp.rs.debug(key)} isn't a prompt's option") }
+            if prompt.is_empty() || !all_hex(prompt) {
+                fail bp.said("an answer needs the prompt's id (from the prompt it answers)")
+            }
+            match c {
+                .Some(_) => ["answer", "--coordinator", id.clone(), "--prompt", prompt.to_owned(), key],
+                .None => ["answer", id.clone(), key, "--prompt", prompt.to_owned()],
+            }
+        },
+        ("accept" | "start" | "resume" | "tour", .None) => [action.clone(), id.clone()],
+        ("comment", .None) => {
+            let t: view str = bp.rs.trim(bp.json.s(body, "text"))
+            if t.is_empty() { fail bp.said("say what the comment is") }
+            ["tour-comment", id.clone(), step(body)?, "--", t.to_owned()]
+        },
+        ("uncomment", .None) => ["tour-comment", id.clone(), "--remove", number(body, "n")?],
+        ("send", .None) => ["tour", id.clone(), "--send"],
+        ("place", .None) => ["tour", id.clone(), "--at", step(body)?],
+        ("drop", .None) => {
+            let v: Vec<str> = ["drop", id.clone()]
+            if bp.json.flag(body, "force") { v.push("--force") }
+            v
+        },
+        ("go", .Some(block)) => ["go", "--switch", "--from", block],
+        ("go", .None) if bp.json.s(body, "who") == "reviewer" =>
+            ["go", id.clone(), "--review", "--switch"],
+        ("go", .None) => ["go", id.clone(), "--switch"],
+        ("up", .Some(_)) => up(.None),
+        ("up", .None) => fail bp.said("$id is a task: up starts a coordinator"),
+        ("handoff", .Some(_)) => handoff(id, body)?,
+        ("handoff", .None) =>
+            fail bp.said("$id is a task: a handoff hands a coordinator to another agent"),
+        (a, .Some(_)) if is_action(a) =>
+            fail bp.said("$id is a coordinator: it can't be ${done(a)}"),
+        (a, _) => fail bp.said("$a isn't something the page does"),
+    }
+}
+
+priv fn send_text(body: [bp.json.Field]) -> str fails { bp.Fail } {
+    let t = one_line(bp.json.s(body, "text"))
+    if t.is_empty() { fail bp.said("say what? there's nothing to send") }
+    t
+}
+
+priv fn handoff(id: str, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } {
+    let v: Vec<str> = ["handoff", "--coordinator", id.clone()]
+    let agent = bp.json.s(body, "agent")
+    if agent == "back" {
+        v.push("--back")
+    } else if agent == "claude" || agent == "agy" {
+        v.push("--agent")
+        v.push(agent.to_owned())
+    } else if agent.is_empty() {
+        fail bp.said("a handoff needs an agent: claude, agy, or back")
+    } else {
+        fail bp.said("$agent isn't an agent a coordinator can be handed to: claude or agy")
+    }
+    for flag in ["fresh", "cold"] {
+        if bp.json.flag(body, flag) { v.push("--$flag") }
+    }
+    v
+}
+
+/// A tour's step, from the request's body.
+priv fn step(body: [bp.json.Field]) -> str fails { bp.Fail } {
+    number(body, "step")?
+}
+
+/// A whole number from 1, from the request's body, as an argument.
+priv fn number(body: [bp.json.Field], key: str) -> str fails { bp.Fail } {
+    match u64_option_at(body, key) {
+        .Some(n) if n > 0 => "$n",
+        _ => fail bp.said("$key must be a number from 1"),
+    }
+}
+
+/// Every action a POST can name.
+pub const ACTIONS: [str; 16] = [
+    "tell", "now", "reply", "answer", "accept", "drop", "start", "resume", "tour", "go", "comment", "uncomment",
+    "send", "place", "up", "handoff",
+]
+
+priv fn is_action(a: str) -> bool {
+    for x in ACTIONS {
+        if x == a { return true }
+    }
+    false
+}
+
+priv fn done(action: str) -> str {
+    match action {
+        "reply" => "replied to",
+        "accept" => "accepted",
+        "drop" => "dropped",
+        "start" => "started",
+        "resume" => "resumed",
+        "handoff" => "handed off",
+        "tour" | "comment" | "uncomment" | "send" | "place" => "toured",
+        a => "${a}ed",
+    }
+}
+
+/// A prompt's option: its number, or y or n; where several may be chosen, numbers as 1,3, each once.
+pub fn is_key(k: str) -> bool {
+    if k == "y" || k == "n" { return true }
+    let keys = std.text.split_views(k, ",")
+    for n in keys {
+        if n.len() < 1 || n.len() > 2 { return false }
+        for j in 0..n.len() {
+            if !std.text.is_ascii_digit(n.byte(j)) { return false }
+        }
+    }
+    for i in 0..keys.len() {
+        for j in 0..i {
+            if keys[j] == keys[i] { return false }
+        }
+    }
+    true
+}
+
+pub fn all_hex(s: str) -> bool {
+    if s.is_empty() { return false }
+    for i in 0..s.len() {
+        if !std.text.is_ascii_hexdigit(s.byte(i)) { return false }
+    }
+    true
+}
+
+priv fn u64_option_at(body: [bp.json.Field], key: str) -> Option<u64> {
+    match bp.json.at(body, key) {
+        .Some(v) => bp.json.as_u64(v),
+        .None => .None,
+    }
+}
+
+pub fn u64_at(body: [bp.json.Field], key: str) -> u64 {
+    match u64_option_at(body, key) {
+        .Some(n) => n,
+        .None => 0,
+    }
+}
+
+priv fn field_str(o: [bp.json.Field], key: str) -> Option<str> {
+    match bp.json.at(o, key) {
+        .Some(.Str(s)) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+priv fn named_repo(repos: [bp.json.Value], name: str) -> Option<u64> {
+    for i in 0..repos.len() {
+        if repos[i] is .Dict(o) {
+            match bp.json.at(o, "name") {
+                .Some(.Str(n)) => if n == name { return .Some(i) },
+                _ => (),
+            }
+        }
+    }
+    .None
+}
+
+priv fn id_of(key: str) -> view str from { key } {
+    let i = key.len()
+    while i > 0 {
+        if key.byte(i - 1) == '/' { return key[i..] }
+        i -= 1
+    }
+    key
+}
+
+/// Rust's `str::to_lowercase`: full Unicode mapping, where U+0130 is two scalars.
+pub fn lower(s: str) -> str {
+    if !s.contains("\u{130}") { return std.text.lower(s) }
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if d.c == 0x130 {
+            out.push("i\u{0307}")
+        } else {
+            out.push(std.text.lower(s[i..i + d.len]))
+        }
+        i += d.len
+    }
+    out
+}

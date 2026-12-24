@@ -1,0 +1,215 @@
+/// What a prompt on an agent's screen asks about: the lines above its question, up to
+/// the prompt's top edge ("Bash command", the command, what it's for, a ⚠ warning), read
+/// from `bullpen prompt`'s screen. bullpen web's permission card (web/src/prompt.rs) and
+/// the board's `i` (board/src/ui/answer.rs) both show them, the command as a terminal's
+/// band and a warning as a red band under it (`Band`).
+namespace bp.asked
+
+/// At most this many lines above a question are what it asks about (cli/src/screen/prompt.rs's).
+priv const CONTEXT: u64 = 8
+
+/// Where a prompt is on a screen, and what it asks about.
+@derive(Eq)
+pub struct Asked {
+    /// The prompt's first line: its top edge, or the first of the lines above the question it can
+    /// have; what's above it is the agent's screen as it was.
+    pub start: u64
+    /// The question's line.
+    pub at: u64
+    /// The lines between, without blanks and dashed rules.
+    pub lines: Vec<str>
+}
+
+/// What a prompt asks about, as its card shows it: what it is ("Bash command", "Edit file"), the
+/// command's lines (a Bash command's after a `$`), what it's for (a Bash command's last line, when
+/// it has more than one) and its warnings (the lines it starts with ⚠, without it).
+@derive(Eq)
+pub struct Band {
+    pub what: str = ""
+    pub bash: bool = false
+    pub command: Vec<str> = []
+    pub desc: Option<str> = .None
+    pub warns: Vec<str> = []
+}
+
+/// The prompt asking `question` on `screen` (its lines plain: `plain`, `unboxed`), or None when the
+/// question isn't there.
+pub fn asked(screen: [str], question: str) -> Option<Asked> {
+    let at: u64 = screen.len()
+    let q = bp.rs.trim(question)
+    let i = screen.len()
+    while i > 0 {
+        i -= 1
+        if bp.rs.trim(screen[i]) == q {
+            at = i
+            break
+        }
+    }
+    if at == screen.len() { return .None }
+    let from = if at > CONTEXT { at - CONTEXT } else { 0 }
+    let start = from
+    let j = at
+    while j > from {
+        j -= 1
+        if top_rule(screen[j]) {
+            start = j
+            break
+        }
+    }
+    let first = if top_rule(screen[start]) { start + 1 } else { start }
+    let lines: Vec<str> = []
+    let seg = screen[first..at]
+    for k in 0..seg.len() {
+        let l = bp.rs.trim(seg[k])
+        if !l.is_empty() && !rule(l) {
+            lines.push(l.to_owned())
+        }
+    }
+    return .Some(Asked { start, at, lines })
+}
+
+pub fn Asked.band(a: Asked) -> Band {
+    if a.lines.is_empty() {
+        return Band { what: "", bash: false, command: [], desc: .None, warns: [] }
+    }
+    let what = a.lines[0].clone()
+    let command: Vec<str> = []
+    let warns: Vec<str> = []
+    for i in 1..a.lines.len() {
+        let l: view str = a.lines[i]
+        if l.starts_with("⚠") {
+            let from: u64 = 0
+            while from + 3 <= l.len()
+                && l.byte(from) == 0xe2
+                && l.byte(from + 1) == 0x9a
+                && l.byte(from + 2) == 0xa0 {
+                from += 3
+            }
+            let rest: view str = l[from..]
+            warns.push(bp.rs.trim_start(rest).to_owned())
+        } else {
+            command.push(l.to_owned())
+        }
+    }
+    let bash = std.text.eq_ignore_ascii_case(what, "Bash command")
+    let desc: Option<str> = .None
+    if bash && command.len() > 1 {
+        let last = command[command.len() - 1].clone()
+        command.truncate(command.len() - 1)
+        desc = .Some(last)
+    }
+    Band { what: what, bash, command, desc, warns }
+}
+
+/// A prompt's top edge: ─ three or more times, maybe in a box's corners.
+priv fn top_rule(line: str) -> bool {
+    let t = bp.rs.trim(line)
+    let from: u64 = 0
+    while from < t.len() {
+        let d = std.text.decode_char(t, from)
+        if d.c != 0x256d { break }
+        from += d.len
+    }
+    let end = t.len()
+    while end > from {
+        let at = std.text.char_start_before(t, end)
+        let d = std.text.decode_char(t, at)
+        if d.c != 0x256e { break }
+        end = at
+    }
+    let u: view str = t[from..end]
+    let count: u64 = 0
+    let all = true
+    for c in u.chars() {
+        count += 1
+        if c != 0x2500 {
+            all = false
+            break
+        }
+    }
+    count >= 3 && all
+}
+
+/// Any rule: a line of ─, ━, ╌, ┄ or -.
+priv fn rule(line: str) -> bool {
+    let t = bp.rs.trim(line)
+    let from: u64 = 0
+    while from < t.len() {
+        let d = std.text.decode_char(t, from)
+        if d.c != 0x256d && d.c != 0x2570 { break }
+        from += d.len
+    }
+    let end = t.len()
+    while end > from {
+        let at = std.text.char_start_before(t, end)
+        let d = std.text.decode_char(t, at)
+        if d.c != 0x256e && d.c != 0x256f { break }
+        end = at
+    }
+    let u: view str = t[from..end]
+    let count: u64 = 0
+    let all = true
+    for c in u.chars() {
+        if !(c == 0x2500 || c == 0x2501 || c == 0x254c || c == 0x2504 || c == '-') {
+            all = false
+            break
+        }
+        count += 1
+    }
+    count >= 3 && all
+}
+
+/// The line without a box's │ at either edge.
+pub fn unboxed(line: str) -> str {
+    let t: view str = bp.rs.trim_end(line)
+    let s: view str = bp.rs.trim_start(t)
+    let u: view str = if s.starts_with("│") { s[3..] } else { s }
+    let v: view str = if u.ends_with("│") { u[..u.len() - 3] } else { u }
+    bp.rs.trim_end(v).to_owned()
+}
+
+/// A screen line without its escape codes (colours and the like).
+pub fn plain(line: str) -> str {
+    let out = std.text.with_capacity(line.len())
+    let n = line.len()
+    let at: u64 = 0
+    while at < n {
+        let d = std.text.decode_char(line, at)
+        at += d.len
+        let c = d.c
+        if c != 0x1b {
+            if !(c <= 0x1f || (c >= 0x7f && c <= 0x9f)) || c == 9 {
+                out.push_scalar(c)
+            }
+            continue
+        }
+        if at >= n { break }
+        let e = std.text.decode_char(line, at)
+        at += e.len
+        if e.c == '[' {
+            // a CSI: parameters and intermediates up to its final byte
+            while at < n {
+                let x = std.text.decode_char(line, at)
+                at += x.len
+                if x.c >= '@' && x.c <= '~' { break }
+            }
+        } else if e.c == ']' {
+            // an OSC: up to BEL or ST
+            while at < n {
+                let x = std.text.decode_char(line, at)
+                at += x.len
+                if x.c == 0x07 { break }
+                if x.c == 0x1b {
+                    if at < n {
+                        let y = std.text.decode_char(line, at)
+                        if y.c == '\\' {
+                            at += y.len
+                            break
+                        }
+                    }
+                }
+            }
+        }
+    }
+    out
+}

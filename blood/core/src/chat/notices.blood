@@ -1,0 +1,169 @@
+/// The news lines in a `<task-notification>`: what a monitor or a Stop hook said.
+namespace bp.chat.notices
+
+/// The news in a notice: a monitor's `<event>…</event>`, or what a Stop hook hands a
+/// coordinator after "Stop hook blocking error from command …: ". In either, a news
+/// line starts where `bullpen · ` opens a line, and the lines after it, up to the
+/// next, are its own. A guide change's diff comes behind a margin (marks.rs), so what
+/// its lines quote opens nothing. One from before the margin is its line's until its
+/// hunks end, even where its lines quote news: the Stop hook keeps a diff line's
+/// leading ` `, `+` or `-`, so news there is any line that opens with `bullpen · `; a
+/// monitor trims its lines and drops blank ones, so there the hunks' line counts say
+/// where the diff ends, allowing for one dropped blank line.
+pub fn news_in(text: str) -> Vec<str> {
+    let lines = bp.rs.lines(text)
+    let out: Vec<str> = []
+    let form: Option<Form> = .None
+    let mine = false
+    let diff = Diff.No
+    for i in 0..lines.len() {
+        let line: view str = lines[i]
+        let margin = mine && bp.marks.behind_margin(line).is_some()
+        if !margin {
+            match block_start(line) {
+                .Some(entry) => {
+                    form = .Some(entry.0)
+                    mine = false
+                    diff = Diff.No
+                    line = entry.1
+                },
+                .None => {},
+            }
+        }
+        let f: Form = match form {
+            .Some(f) => f,
+            .None => continue,
+        }
+        let closes = false
+        match block_end(line, f, margin) {
+            .Some(p) => {
+                let cut: view str = line[..p]
+                line = cut
+                closes = true
+            },
+            .None => {},
+        }
+        let next: view str = if closes || i + 1 >= lines.len() { "" } else { lines[i + 1] }
+        if opens_news(line, f, diff, next) {
+            out.push(line.to_owned())
+            mine = true
+            diff = Diff.No
+        } else if mine && out.len() > 0 {
+            diff = Diff.after(diff, line)
+            let last = out.len() - 1
+            out[last].push("\n")
+            out[last].push(line)
+        }
+        if closes { form = .None }
+    }
+    let res: Vec<str> = []
+    for i in 0..out.len() {
+        let n = out[i]
+        res.push(unescape(bp.rs.trim_end(n)))
+    }
+    res
+}
+
+/// How a block brings its lines: a monitor's event trims each and drops blank ones;
+/// the Stop hook passes them as they are.
+@derive(Copy, Eq)
+priv enum Form {
+    Monitor
+    Hook
+}
+
+/// Where a news line's guide diff is.
+@derive(Copy, Eq)
+priv enum Diff {
+    /// none has started, or it has ended
+    No
+    /// its `---` and `+++` lines, before a hunk
+    Header
+    /// in a hunk, with this many lines of the old side (kept or removed) to come
+    Hunk(u32)
+}
+
+priv fn Diff.after(d: Diff, line: view str) -> Diff {
+    if line.starts_with("@@ ") {
+        // a header that can't be read runs to the block's end
+        return .Hunk(old_lines(line) ?? std.u32.MAX)
+    }
+    match d {
+        .No => if line.starts_with("--- ") || line.starts_with("+++ ") { .Header } else { .No },
+        .Header => .Header,
+        .Hunk(n) if line.starts_with("+") || line.starts_with("\\") => .Hunk(n),
+        .Hunk(0) => Diff.after(.No, line),
+        .Hunk(n) => .Hunk(n - 1),
+    }
+}
+
+/// Whether this line opens a news line, `next` being the block's line after it.
+priv fn opens_news(line: view str, form: Form, diff: Diff, next: view str) -> bool {
+    if !line.starts_with(bp.marks.NEWS) { return false }
+    match (form, diff) {
+        (Form.Hook, _) | (_, Diff.No) | (_, Diff.Header) | (_, Diff.Hunk(0)) => true,
+        // one line to come may be a blank one the monitor dropped, unless the hunk
+        // plainly goes on
+        (Form.Monitor, Diff.Hunk(1)) => !(next.starts_with("@@ ") || next.starts_with("+")),
+        (Form.Monitor, Diff.Hunk(_)) => false,
+    }
+}
+
+/// The old side's line count in a hunk header: 7 in `@@ -102,7 +102,8 @@`, 1 in
+/// `@@ -5 +5 @@`.
+priv fn old_lines(header: view str) -> Option<u32> {
+    if !header.starts_with("@@ -") { return .None }
+    let rest: view str = header["@@ -".len()..]
+    let sp = rest.find(" ") ?? rest.len()
+    let old: view str = rest[..sp]
+    let at = old.find(",") ?? {
+        let parsed: Option<u32> = try std.num.parse_u32(old)
+        if parsed.is_some() { return .Some(1) }
+        return .None
+    }
+    let n: view str = old[at + 1..]
+    let parsed: Option<u32> = try std.num.parse_u32(n)
+    parsed
+}
+
+/// Where a block of news starts on this line, and the block's form: what follows
+/// `<event>`, or the Stop hook's "…from command "Stop": ".
+priv fn block_start(line: view str) -> Option<(Form, view str)> from { line } {
+    let p = line.find("<event>") ?? {
+        let p = line.find(STOP_HOOK) ?? { return .None }
+        let after: view str = line[p + STOP_HOOK.len()..]
+        let q = after.find(": ") ?? { return .None }
+        return .Some((Form.Hook, after[q + 2..]))
+    }
+    .Some((Form.Monitor, line[p + "<event>".len()..]))
+}
+
+/// Where the block ends on this line, if it does. A line behind the margin may quote an
+/// ending: the Stop hook's own stands on a line of its own, so it never ends there; a
+/// monitor's comes right after its last line, which quotes one only escaped.
+priv fn block_end(line: view str, form: Form, margin: bool) -> Option<u64> {
+    if margin {
+        if form is .Hook { return .None }
+        for end in BLOCK_ENDS { if line.ends_with(end) { return .Some(line.len() - end.len()) } }
+        return .None
+    }
+    for end in BLOCK_ENDS {
+        let p = line.find(end) ?? { continue }
+        return .Some(p)
+    }
+    .None
+}
+
+const STOP_HOOK: str = "Stop hook blocking error from command "
+const BLOCK_ENDS: [str; 3] = ["</event>", "</system-reminder>", "</task-notification>"]
+
+/// A notification's text with its XML escapes undone.
+priv fn unescape(s: view str) -> str {
+    let owned = s.to_owned()
+    let a = owned.replace("&lt;", "<")
+    let b = a.replace("&gt;", ">")
+    let c = b.replace("&quot;", "\"")
+    let d = c.replace("&#39;", "'")
+    let e = d.replace("&apos;", "'")
+    e.replace("&amp;", "&")
+}

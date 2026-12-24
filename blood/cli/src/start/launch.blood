@@ -1,0 +1,515 @@
+/// Starting a task's worker: its worktree, setup and brief, the
+/// agent's pane, and handing a worker a message: `start`, `resume` and `tell`, with
+/// `start_task`, the worker's brief (`write_full`), its pane (`launch`) and `hand_back`.
+namespace cmd.start.launch
+
+const SESSION: str = "the Rex session for its pane (default: the coordinator's)"
+const PANE: str = "where its worker's pane goes, over config --workers: float, tab, tabs or background"
+const FROM_COORDINATOR: str = "Coordinator: "
+
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+priv fn session_arg() -> cmd.args.Arg { cmd.args.value("--session", "SESSION", SESSION) }
+
+priv fn pane_arg() -> cmd.args.Arg { cmd.args.value("--pane", "PANE", PANE).choices(bp.settings.PLACES) }
+
+priv fn start_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.value("--model", "MODEL", "claude's --model for this task's worker, over the config's"),
+        session_arg(),
+        cmd.args.flag("--force", "start even while the usage limit is reached or what it waits on isn't done"),
+        cmd.args.flag(
+            "--auto-accept",
+            "accept it by itself once review approves it, whatever config --auto-accept says",
+        ),
+        cmd.args.flag("--no-auto-accept", "keep it for you to accept even with config --auto-accept on"),
+        pane_arg(),
+    ]
+}
+
+priv fn resume_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.pos("message", .Maybe, "what to type to it first (default: carry on with your brief)"),
+        session_arg(),
+        pane_arg(),
+    ]
+}
+
+priv fn tell_args() -> Vec<cmd.args.Arg> {
+    [
+        id_arg(),
+        cmd.args.pos("message", .Many, "the words to type"),
+        cmd.steer.now_flag(),
+        cmd.steer.queued_flag(),
+        cmd.steer.others_flag(),
+    ]
+}
+
+/// `start`: make a task's worktree and start its worker.
+pub fn cmd_start(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("start", argv, start_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "starting it")?
+    let to_start = with_own_model(t, a.opt("--model") ?? "")
+    may_start(repo, to_start, a.flag("--force"))?
+    let past_limit = a.flag("--force") && cmd.limit_scope.holding_worker(repo, to_start)?.is_some()
+    let rule = cmd.chief.rules.start(past_limit, full(repo)?)
+    if cmd.chief.gate.gate("start", argv, repo, t, "", rule)? is .Asked { return 0 }
+    cmd.chief.word.mark_before_start(repo, bp.json.s(t, "id"))?
+    let now = start(argv)?
+    cmd.chief.word.started(repo, now)?
+    let id = bp.json.s(now, "id")
+    if cmd.chief.gate.cleared() {
+        cmd.news.tell_coordinator(repo, now, .Started, "$id started by the chief")?
+    }
+    let at = "branch ${bp.json.s(now, "branch")}, pane ${bp.json.s(now, "block")}"
+    bp.println("$id started in ${bp.json.s(now, "worktree")} ($at)")
+    0
+}
+
+pub fn start(argv: Vec<str>) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("start", argv, start_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let id = bp.json.s(t, "id").to_owned()
+    let model = a.opt("--model") ?? ""
+    may_start(repo, with_own_model(t, model), a.flag("--force"))?
+    let given: Option<str> = if a.opt("--session") is .Some(g) { .Some(g.to_owned()) } else { .None }
+    let session = cmd.coordinators.session_for(repo, given)?
+    if session.is_empty() { fail bp.said("no Rex session: run `bullpen up` first or pass --session") }
+    let auto: Option<bool> = if a.last(["--auto-accept", "--no-auto-accept"]) is .Some(f) {
+        .Some(f == "--auto-accept")
+    } else {
+        .None
+    }
+    bp.task.set_auto_accept(mut t, auto)
+    set_placement(mut t, a.opt("--pane") ?? "")
+    let own: Option<str> = if model.is_empty() { .None } else { .Some(model.to_owned()) }
+    if !start_task(repo, mut t, session, own)? {
+        let log = cmd.hooks.hook_log(repo, t, "setup")
+        fail bp.said("$id's setup failed, so its worker didn't start: see $log")
+    }
+    t
+}
+
+/// Make the task's worktree, set it up, write its brief and start its worker. Returns
+/// false, with the task stopped (saved, news sent), if its setup failed.
+pub fn start_task(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    session: str,
+    model: Option<str>,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if !bp.json.yes(t, "worktree") {
+        bp.json.set(mut t, "needs_setup", .Bool(true)) // until its setup succeeds: a retry runs it again
+        make_worktree(repo, mut t)?
+        cmd.saves.save(repo, mut t)? // setup can take minutes: if bullpen dies in it, a retry knows the worktree
+    }
+    if bp.json.yes(t, "needs_setup") && !cmd.hooks.set_up(repo, mut t)? { return false }
+    let id = bp.json.s(t, "id").to_owned()
+    // committed on its base, not the worktree's copy: a restarted task may have edited it
+    let committed = cmd.rules.committed_rules_on(repo, cmd.modes.task_base_ref(repo, t)?)?
+    let rules = cmd.rules.rules_text(cmd.rules.rule_sources(repo, committed, "")?)
+    bp.files.write("${repo.dir}/briefs/$id.rules.md", if rules.is_empty() { "" } else { "$rules\n" })?
+    let first = opening(id, write_full(repo, t, rules)?)
+    if model is .Some(m) { bp.json.set(mut t, "worker_model", .Str(m.clone())) } // this task's own, over the config's
+    launch(repo, mut t, session, first, false)?
+    cmd.issues.write.started(repo, mut t)? // an issue's task: `bullpen: started` on it
+    true
+}
+
+/// Write the brief the worker reads (briefs/<ID>.full.md): the task's brief
+/// (briefs/<ID>.md), what it builds on, the repository's rules and the worker's footer.
+/// Its path. `start` writes it, and `brief` again when the task's brief changes.
+pub fn write_full(repo: bp.repo.Repo, t: [bp.json.Field], rules: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let briefs = "${repo.dir}/briefs"
+    let brief = read_text("$briefs/$id.md")?
+    let full = "$briefs/$id.full.md"
+    let text = "# $id: ${bp.json.s(t, "title")}\n\n$brief\n${deps_section(repo, t)?}"
+    if !rules.is_empty() { text.push("## Rules for this repository\n\n$rules\n\n") }
+    text.push(footer(repo, t)?)
+    bp.files.write(full, text)?
+    full
+}
+
+/// A name in a prompt's text, and what fills it in.
+pub struct Fill {
+    pub name: str
+    pub value: str
+}
+
+/// str.format with named fields: {name} filled in, {{ and }} as { and }.
+pub fn py_format(text: str, fields: [Fill]) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < text.len() {
+        let c = text.byte(at)
+        if c != '{' && c != '}' {
+            let from = at
+            while at < text.len() && text.byte(at) != '{' && text.byte(at) != '}' { at += 1 }
+            out.push(text[from..at])
+            continue
+        }
+        if at + 1 < text.len() && text.byte(at + 1) == c {
+            out.push(text[at..at + 1])
+            at += 2
+            continue
+        }
+        if c == '{' {
+            if filled(text[at + 1..], fields) is .Some(f) {
+                out.push(f.value)
+                at += f.name.len() + 2
+                continue
+            }
+        }
+        out.push(text[at..at + 1])
+        at += 1
+    }
+    out
+}
+
+pub fn worker_command(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<str> {
+    let worker = bp.json.strs(repo.cfg, "worker")
+    let model: Option<str> = .None
+    for o in [t, repo.cfg.view_of()] {
+        if model.is_none() && bp.json.at(o, "worker_model") is .Some(v) {
+            if bp.task.usable_model(worker, v) { model = .Some(bp.json.py_str(v)) }
+        }
+    }
+    bp.task.with_model(worker, model)
+}
+
+/// Start the task's worker (in a new pane, on Rex), with first as its first message (resume:
+/// continuing its own conversation, chat_ids.blood), and save it as working.
+pub fn launch(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    session: str,
+    first: str,
+    resume: bool,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let command = worker_command(repo, t)
+    let running: Option<str> = if bp.task.supports_model(command) { bp.task.model_in(command) } else { .None }
+    bp.json.set(mut t, "model", bp.json.opt(running))
+    let hooked = cmd.stop_hook.file_of(t)
+    cmd.stop_hook.install(repo, mut t, command) // what it waits on when its turn ends
+    let argv = bp.proc.resolve(bp.task.for_folder(command, bp.json.s(t, "worktree")))
+    let resumed: Option<cmd.chat_ids.Chat> = if resume { cmd.chat_ids.resume_in(repo, command, t) } else { .None }
+    let words = if resume && resumed.is_none() {
+        "${opening(id, "${repo.dir}/briefs/$id.full.md")}\n$first"
+    } else {
+        first.clone()
+    }
+    let chat = resumed ?? cmd.chat_ids.start(command) ?? cmd.chat_ids.Chat { id: .None, flags: [] }
+    for f in chat.flags { argv.push(f.clone()) }
+    bp.json.set(mut t, "chat", bp.json.opt(chat.id)) // its conversation (chat_ids.blood)
+    bp.task.AgentKind.note(mut t, command)
+    let run = bp.task.launch_argv(argv, "$id: ${bp.json.s(t, "title")}", words)
+    bp.repo.unindex_block(bp.json.s(t, "block"))?
+    let (worker, at) = cmd.host.for_new(repo, t).start(repo, t, session, "bullpen: $id", run, "worker")?
+    cmd.persons.index_agent(worker, repo, id)?
+    bp.task.set_status(mut t, "working", .None, .None)
+    worker.record(mut t)
+    bp.json.set(mut t, "last", .Null)
+    bp.json.set(mut t, "pane", .Str(at))
+    cmd.saves.save(repo, mut t)?
+    cmd.acp.mirror.started(repo, id)
+    if hooked is .Some(was) {
+        if bp.json.s(t, "stop_hook") != was.stop_hook() { was.unignore(repo)? }
+    }
+}
+
+/// Give the task's worker msg to act on, marked as bullpen's own (marks.blood): typed into
+/// its pane, or, with its pane gone, resumed in a new one with msg. Once the worker has
+/// it the task is working (saved), and its next event is never taken for a repeat.
+/// Returns None, or why the message didn't reach the worker: the task is left as it was,
+/// unsaved. A Fail when a new pane can't be started. back: why it goes back to work, for
+/// its timeline ("review", "rebase", "person", "pr", "limit").
+pub fn hand_back(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    msg: str,
+    back: str,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let marked = bp.marks.from_bullpen(msg)
+    if !cmd.host.Agent.of(t).alive()? {
+        bp.timeline.send_back(mut t, back)
+        let session = cmd.coordinators.session_for(repo, .None)?
+        if session.is_empty() { session = bp.json.s(t, "session").to_owned() }
+        launch(repo, mut t, session, marked, true)?
+        return .None
+    }
+    if cmd.host.Agent.of(t).tell(marked)? is .Some(failed) { return .Some(failed) }
+    if bp.json.s(t, "status") != "working" {
+        bp.task.back_to_work(mut t)
+        bp.timeline.send_back(mut t, back)
+    }
+    bp.json.set(mut t, "last", .Null)
+    cmd.saves.save(repo, mut t)?
+    .None
+}
+
+/// `resume`: restart a stopped worker, continuing its conversation.
+pub fn cmd_resume(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("resume", argv, resume_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "resuming it")?
+    let id = bp.json.s(t, "id").to_owned()
+    if cmd.host.Agent.of(t).alive()? { fail bp.said("$id's agent is still running; use `tell`") }
+    if !bp.json.yes(t, "worktree") { fail bp.said("$id never started; use `start`") }
+    if cmd.chief.gate.gate("resume", argv, repo, t, "", .None)? is .Asked { return 0 }
+    set_placement(mut t, a.opt("--pane") ?? "")
+    let given: Option<str> = if a.opt("--session") is .Some(g) { .Some(g.to_owned()) } else { .None }
+    let session = cmd.coordinators.session_for(repo, given)?
+    if session.is_empty() { session = bp.json.s(t, "session").to_owned() }
+    if bp.json.yes(t, "needs_setup") {
+        // its worker never ran: set it up and start it afresh
+        if !start_task(repo, mut t, session, .None)? {
+            fail bp.said("$id's setup failed again: see ${cmd.hooks.hook_log(repo, t, "setup")}")
+        }
+        bp.println("$id set up and started in pane ${bp.json.s(t, "block")}")
+        return 0
+    }
+    let msg = (a.arg("message") ?? "").to_owned()
+    if msg.is_empty() {
+        let carry_on = "You were stopped before finishing. Check where you were and carry on with your brief."
+        msg = bp.marks.from_bullpen(carry_on)
+    }
+    launch(repo, mut t, session, msg, true)?
+    bp.println("$id resumed in pane ${bp.json.s(t, "block")}")
+    if cmd.chief.gate.cleared() { cmd.news.tell_coordinator(repo, t, .Started, "$id resumed by the chief")? }
+    0
+}
+
+/// `tell`: type a message to a task's worker; never into a prompt's menu (its keys would
+/// answer it), Antigravity's included, or into something half-typed in its input, which it
+/// would send along.
+pub fn cmd_tell(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("tell", argv, tell_args())?
+    let steer = cmd.steer.asked(a)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "telling its worker something")?
+    let id = bp.json.s(t, "id").to_owned()
+    let worker = cmd.host.Agent.of(t)
+    if !worker.alive()? { fail bp.said("$id's agent isn't running; use `resume $id \"...\"`") }
+    let words = told(std.text.join(a.args("message"), " "), cmd.coordinators.calling_coordinator(repo).is_some())
+    if steer.queued {
+        bp.println(cmd.steer.send_queued(worker, words, id, steer)?)
+        return 0
+    }
+    if worker.question()?.is_some() {
+        fail bp.said("$id's agent is at a prompt: answer it first (`bullpen prompt $id`); nothing was sent")
+    }
+    match worker.holds()? {
+        .Some(.Draft) => {
+            let half = "something is half-typed in $id's pane"
+            fail bp.said("$half: nothing was sent (it would have gone with it)")
+        },
+        .Some(.Menu) => {
+            let menu = "$id's agent is at a menu, where Enter would choose"
+            fail bp.said("$menu: answer it in its pane first; nothing was sent")
+        },
+        .None => {},
+    }
+    cmd.typing.typing(try {
+        worker.send(words)?
+        let status = bp.json.s(t, "status")
+        let done = status == "ready" || status == "finished"
+        if done || status == "needs" || status == "triage" {
+            if done { bp.timeline.send_back(mut t, "person") } // a ready task told more: sent back
+            bp.task.back_to_work(mut t)
+            bp.json.set(mut t, "last", .Null)
+            cmd.saves.save(repo, mut t)?
+        }
+        bp.println(cmd.steer.typed(cmd.host.Agent.of(t), words, "sent", id, steer))
+    })?
+}
+
+priv fn startable(t: [bp.json.Field]) fails { bp.Fail } {
+    let status = bp.json.s(t, "status")
+    if status == "todo" || status == "stopped" { return }
+    if bp.json.yes(t, "needs_setup") && (status == "needs" || status == "triage") { return }
+    fail bp.said("${bp.task.is_status(t)}; use `resume` or `tell`")
+}
+
+priv fn may_start(repo: bp.repo.Repo, t: [bp.json.Field], force: bool) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    startable(t)?
+    if force { return }
+    if bp.json.s(t, "status") == "todo" {
+        let said: Vec<str> = []
+        for d in bp.words.open_deps(t, bp.words.every(repo.tasks()?)) {
+            let how = match d.1 {
+                .Some("done") => "closed with its branch kept, not merged",
+                .Some(st) => bp.task.status_words(st),
+                .None => "no such task",
+            }
+            said.push("${d.0} ($how)")
+        }
+        if !said.is_empty() {
+            let waits = "$id waits on ${std.text.join(said, ", ")}: it starts by itself once they're accepted"
+            fail bp.said("$waits; `start $id --force` starts it now")
+        }
+    }
+    if cmd.limit_scope.holding_worker(repo, t)? is .Some(h) {
+        let why = "${bp.text.upper_first(cmd.limit_scope.reached(h.scope, h.lim))}: a worker started now would stop at"
+        let then = "once. `start` works again after the reset, or once a limited worker is working again"
+        fail bp.said("$why $then; `start $id --force` starts it anyway")
+    }
+}
+
+/// t with its own worker's model, when one is given.
+priv fn with_own_model(t: [bp.json.Field], model: str) -> Vec<bp.json.Field> {
+    let own = t.to_vec()
+    if !model.is_empty() { bp.json.set(mut own, "worker_model", .Str(model.clone())) }
+    own
+}
+
+priv fn full(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let most: i64 = if bp.json.at(repo.cfg, "max_running") is .Some(.Int(n)) { n } else { 3 }
+    cmd.start.queue.running_count(repo.tasks()?) >= most
+}
+
+/// --pane: where the task's worker pane goes from its next start on, over the `workers`
+/// setting (panes.for_new reads it). Its reviewer's too, with `--reviewers same`.
+priv fn set_placement(mut t: Vec<bp.json.Field>, pane: str) {
+    if !pane.is_empty() { bp.json.set(mut t, "placement", .Str(pane.clone())) }
+}
+
+/// Make the task's branch and worktree, on its base as origin has it now.
+priv fn make_worktree(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    let base = bp.json.py_str(bp.json.cloned(t, "base"))
+    let start_point = base.clone()
+    if bp.proc.git(repo.root, ["remote", "get-url", "origin"], false)?.ok() {
+        let _ = bp.proc.git(repo.root, ["fetch", "-q", "origin", base.clone()], false)?
+        let on_origin = "origin/$base"
+        if bp.proc.git(repo.root, ["rev-parse", "-q", "--verify", on_origin.clone()], false)?.ok() {
+            start_point = on_origin
+        }
+    }
+    let branch = "bullpen/${bp.rs.lower(bp.json.s(t, "id"))}-${bp.task.slug(bp.json.s(t, "title"), 40)}"
+    bp.json.set(mut t, "branch", .Str(branch.clone()))
+    let wt = repo.worktree_dir(t)
+    bp.files.make_dirs(wt[..wt.rfind("/") ?? 0])?
+    let add: Vec<str> = ["worktree", "add", "-q", "--no-track", "-b", branch, wt.clone(), start_point]
+    let _ = bp.proc.git(repo.root, add, true)?
+    bp.json.set(mut t, "worktree", .Str(wt))
+}
+
+/// A file's text, as Path.read_text() reads it (universal newlines).
+priv fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let text = try { std.sys.Fs.read_text(path)? } catch {
+        std.sys.IoError { kind, path: at } => fail cmd.start.unread(std.sys.IoError { kind, path: at }, path),
+        std.Malformed { .. } => fail bp.said("[Errno 0] stream did not contain valid UTF-8: '$path'"),
+    }
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+/// For the brief of a task with dependencies: what each one landed.
+priv fn deps_section(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let after = bp.json.strs(t, "after")
+    if after.is_empty() { return "" }
+    let tasks = cmd.start.by_id(repo)?
+    let parts: Vec<str> = []
+    for d in after {
+        if (try tasks.get(d)) is .Ok(o) { parts.push(landed(repo, d, o)) }
+    }
+    if parts.is_empty() { return "" }
+    let head = "## What this builds on\n\nThis task waited on these tasks. Their work is on your base branch now "
+    "${head}(unless marked otherwise): read it before you start.\n\n${std.text.join(parts, "\n\n")}\n\n"
+}
+
+/// What task o, by id d, landed: its title, how it ended, its summary and its findings.
+priv fn landed(repo: bp.repo.Repo, d: str, o: [bp.json.Field]) -> str needs { bp.Sys } {
+    let status = bp.json.s(o, "status")
+    let state = if status != "done" {
+        "$status, not accepted yet"
+    } else if bp.json.yes(o, "kept") {
+        "closed with its branch kept, not merged"
+    } else if bp.json.yes(o, "closed") {
+        "finished with nothing to merge, closed"
+    } else {
+        "accepted"
+    }
+    let at = if bp.json.yes(o, "pr") {
+        bp.task.pr_short(bp.json.s(o, "pr"))
+    } else if bp.json.yes(o, "merged") {
+        "merged into ${bp.json.py_str(bp.json.cloned(o, "base"))}"
+    } else {
+        ""
+    }
+    if !at.is_empty() { at = ", $at" }
+    let summary = if bp.json.yes(o, "summary") { bp.json.py_str(bp.json.cloned(o, "summary")) } else { "No summary." }
+    let out = "### $d: ${bp.json.s(o, "title")} ($state$at)\n\n${bp.text.strip(summary)}"
+    let findings = findings_of(repo, d)
+    if !findings.is_empty() { out.push("\n\nReview findings: ${std.text.join(findings, ", ")}") }
+    out
+}
+
+/// The paths of task d's review findings (<d>.review-*.findings.md), in order.
+priv fn findings_of(repo: bp.repo.Repo, d: str) -> Vec<str> needs { bp.Sys } {
+    let dir = "${repo.dir}/briefs"
+    let head = "$d.review-"
+    let tail = ".findings.md"
+    let out: Vec<str> = []
+    let found = std.sys.Fs.list(dir) ?? { return [] }
+    for e in found {
+        if e.name.len() >= head.len() + tail.len() && e.name.starts_with(head) && e.name.ends_with(tail) {
+            out.push("$dir/${e.name}")
+        }
+    }
+    out.sort()
+    out
+}
+
+/// The repo's workers' agent, by name: the one whose memory and settings a worker leaves alone.
+priv fn agent_name(repo: bp.repo.Repo) -> str {
+    match bp.task.AgentKind.of_cmd(bp.json.strs(repo.cfg, "worker")) {
+        .Some(.Agy) => bp.task.AgentKind.title(.Agy),
+        .Some(.OpenCode) => bp.task.AgentKind.title(.OpenCode),
+        _ => "Claude",
+    }
+}
+
+/// The worker's footer (prompts/worker-footer.md), filled in for t.
+priv fn footer(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let text = read_text("${bp.paths.prompts()}/worker-footer.md")?
+    let wt = bp.json.s(t, "worktree")
+    let at = if wt.is_empty() { repo.root.clone() } else { wt.to_owned() }
+    py_format(text, [
+        Fill { name: "id", value: bp.json.s(t, "id").to_owned() },
+        Fill { name: "title", value: bp.json.s(t, "title").to_owned() },
+        Fill { name: "worktree", value: bp.json.py_str(bp.json.cloned(t, "worktree")) },
+        Fill { name: "branch", value: bp.json.py_str(bp.json.cloned(t, "branch")) },
+        Fill { name: "base", value: bp.json.py_str(bp.json.cloned(t, "base")) },
+        Fill { name: "bin", value: bp.paths.self_bin() },
+        Fill { name: "root", value: repo.root_str() },
+        Fill { name: "agent", value: agent_name(repo) },
+        Fill { name: "verify", value: cmd.verify_skill.brief_line(at, "- ") },
+    ])
+}
+
+/// The field that fills in what rest starts with, `name}`.
+priv fn filled(rest: str, fields: [Fill]) -> Option<view Fill> from { fields } {
+    let end = rest.find("}") ?? { return .None }
+    for i in 0..fields.len() {
+        if fields[i].name == rest[..end] { return .Some(fields[i]) }
+    }
+    .None
+}
+
+/// A worker's first words: what it is, and its brief (core's chat/agy.blood knows it by these).
+priv fn opening(id: str, brief: str) -> str {
+    "You are the worker for bullpen task $id. Read your brief at $brief and follow it."
+}
+
+/// What `tell` types: the words bare from the person, and after `Coordinator: ` from a
+/// coordinator's pane, so the worker knows who is typing (its footer says so).
+priv fn told(words: str, coordinator: bool) -> str {
+    if coordinator && !words.starts_with(FROM_COORDINATOR) { return "$FROM_COORDINATOR$words" }
+    words.clone()
+}

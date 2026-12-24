@@ -1,0 +1,106 @@
+/// Saving a task, and what a save sets off: core writes it (`Repo::save_task`, which
+/// returns the task as it was), then the hooks run in order (`save`): the run queue and
+/// then pickup (both at later-time), the
+/// person's notification (notifications.rs), the PR to follow (for prs.rs's `_prs`), the
+/// capsule's mark to keep (for panes/marks.rs's `_marks`).
+/// Work that waits for the command's own work to be done (the run queue starting the
+/// next task) goes in `later`, and main runs it when the command returns (`run_later`).
+namespace cmd.saves
+
+/// Where the work that waits is kept, in order.
+const LATER: str = "saves.later"
+
+/// Work that waits for the command's own work to be done.
+@derive(Eq)
+pub enum Later {
+    /// the run queue of the repo at root, for the task that freed a slot and how it did, then its
+    /// pickup
+    Queue { root: str, by: Vec<bp.json.Field>, how: str }
+    /// the pickup of the repo at root
+    Pickup { root: str }
+}
+
+/// Do it once the command's work is done (run_later). A later one with the same key (its kind and
+/// repo) replaces it, and runs once, in the place of the newest.
+pub fn later(l: Later) needs { bp.Sys } {
+    let v: bp.json.Value = match l {
+        .Queue { root, by, how } => .List([.Str("queue"), bp.json.text(root), .Dict(by.clone()), bp.json.text(how)]),
+        .Pickup { root } => .List([.Str("pickup"), bp.json.text(root)]),
+    }
+    let left: Vec<bp.json.Value> = []
+    for o in waiting() { if !same_key(o, v) { left.push(o.clone()) } }
+    left.push(v)
+    let _ = bp.Mem.swap(LATER, .Some(.List(left)))
+}
+
+priv fn waiting() -> Vec<bp.json.Value> needs { bp.Sys } {
+    if bp.Mem.get(LATER) is .Some(.List(l)) { l.clone() } else { [] }
+}
+
+/// The same work, for the same repo?
+priv fn same_key(a: bp.json.Value, b: bp.json.Value) -> bool {
+    let .List(x) = a else { return false }
+    let .List(y) = b else { return false }
+    x[0] == y[0] && x[1] == y[1]
+}
+
+priv fn run(work: bp.json.Value) needs { bp.Sys } fails { bp.Fail } {
+    let .List(w) = work else { return }
+    let .Str(root) = w[1] else { return }
+    if w.len() > 2 && w[2] is .Dict(by) && w[3] is .Str(how) {
+        // the queue first: tasks waiting on this one go before the backlog
+        let _ = cmd.start.queue.start_queued(bp.repo.Repo.new(root)?, by, how)?
+    }
+    let _ = cmd.backlog.pickup.pickup(bp.repo.Repo.new(root)?)?
+}
+
+/// Save the task, then run what the save sets off, in one fixed order.
+pub fn save(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    let old = repo.save_task(mut t)?
+    cmd.copies.note_command(repo)
+    move_queue(repo, t, old)
+    cmd.notifications.notify(repo, t, old)
+    cmd.acp.tidy.saved(repo, t, old)
+    follow_saved(t)?
+    cmd.panes.marks.note_saved(repo, t)?
+}
+
+/// move_queue: the run queue hears of every status change. When a task frees a slot or
+/// closes, the queue starts the next queued tasks once the command's own work is done,
+/// reading the tasks fresh then; then pickup may start a backlog item (backlog/pickup.rs).
+priv fn move_queue(repo: bp.repo.Repo, t: [bp.json.Field], old: [bp.json.Field]) needs { bp.Sys } {
+    let .Some(how) = cmd.start.slot_freed(old, t) else { return }
+    later(.Queue { root: repo.root_str(), by: t.to_vec(), how })
+}
+
+/// Does the watcher look at this task's PR? Only an open PR of a task that
+/// waits on review or the person: a working task is about to push anyway.
+pub fn followed(t: [bp.json.Field]) -> bool {
+    let open = if bp.json.at(bp.json.obj(t, "gh"), "state") is .Some(v) { v == .Str("open") } else { true }
+    if !bp.json.yes(t, "pr") || bp.json.yes(t, "local") || !open { return false }
+    match bp.json.s(t, "status") {
+        "review" | "ready" | "needs" | "triage" => true,
+        _ => false,
+    }
+}
+
+/// follow_saved: a saved task whose PR the watcher looks at marks it to follow
+/// (<state>/prs exists while some task's PR may need a look: the watcher only calls
+/// `_prs` then).
+priv fn follow_saved(t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    if !followed(t) { return }
+    let state = bp.paths.state()
+    bp.files.make_dirs(state)?
+    cmd.news.touch(std.path.join(state, "prs"))?
+}
+
+/// Run what `later` holds, first in first out, including what those add.
+pub fn run_later() needs { bp.Sys } {
+    loop {
+        let all = waiting()
+        if all.is_empty() { return }
+        let next = all[0].clone()
+        let _ = bp.Mem.swap(LATER, .Some(.List(all.slice(1, all.len()))))
+        if (try run(next)) is .Err(e) { cmd.lines.eprintln("bullpen: $e") }
+    }
+}

@@ -1,0 +1,53 @@
+namespace cmd.host.rex
+
+test "an agent with no block isn't alive and Rex isn't asked" {
+    // with no block there is nothing to ask Rex: BULLPEN_REX is never run
+    provide { bp.Testing } { assert !cmd.host.Agent.on_rex("s1", "").alive()? }
+}
+
+test "Rex keeps a pane's label for its title" {
+    // a no-op: the label is how a pane is found again after a Rex restart
+    provide { bp.Testing } { cmd.host.Agent.on_rex("s1", "blk1").set_title("✔ BP-12 low · title")? }
+}
+
+/// A turn by this record and a real pane's screen (cli/src/screen/tests/input).
+priv fn turn_by(msg: str, screen: str) -> cmd.host.Turn needs { bp.Sys } fails { bp.Fail } {
+    let text = bp.files.read("../cli/src/screen/tests/input/spin_$screen.txt")? ?? ""
+    assert !text.is_empty()
+    turn_of([
+        bp.json.of("state", .Str("working")),
+        bp.json.of("app", .Str("claude-code")),
+        bp.json.of("msg", bp.json.text(msg)),
+        bp.json.of("updated_at", .Str("T")),
+    ], text)
+}
+
+priv fn runs(secs: Option<u64>, line: bool, doing: Option<cmd.screen.spinner.Doing>, tool: str) -> cmd.host.Turn {
+    let last: Option<(str, str)> = if tool.is_empty() { .None } else { .Some((tool.clone(), "T")) }
+    .Runs(cmd.host.Running { secs, line, doing, tool: last })
+}
+
+test "a turn is the record's and the screen's line together" {
+    provide { bp.Testing } {
+        assert turn_by("", "started")? == runs(.None, true, .None, "")
+        assert turn_by("", "thinking")? == runs(.Some(1), true, .Some(.Thinking), "")
+        assert turn_by("Reading a.txt", "tool")? == runs(.Some(5), true, .None, "Reading a.txt")
+        assert turn_by("", "none")? == runs(.None, false, .None, "")
+        assert turn_by("", "compacting")? == runs(.Some(2), true, .Some(.Compacting), "")
+        // another Claude Code's record says so itself
+        assert turn_by("Compacting conversation…", "started")? == runs(.None, true, .Some(.Compacting), "")
+    }
+}
+
+test "a turn that's over but for the background is idle" {
+    provide { bp.Testing } {
+        assert turn_by("1 shell still running", "shell")? == .Idle
+        assert turn_by("1 shell, 2 monitors still running", "none")? == .Idle
+        assert turn_by("", "agent")? == .Idle
+        // its message may be behind a new turn's line
+        assert turn_by("1 shell still running", "thinking")? == runs(.Some(1), true, .Some(.Thinking), "")
+        // a tool's words aren't that message
+        assert turn_by("Check what is still running", "none")? ==
+            runs(.None, false, .None, "Check what is still running")
+    }
+}

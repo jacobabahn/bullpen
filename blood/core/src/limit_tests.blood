@@ -1,0 +1,377 @@
+namespace bp.limit
+
+priv fn as_limit(move fields: Vec<bp.json.Field>) -> Vec<bp.json.Field> { fields }
+
+priv fn cmd(items: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for a in items { out.push(a.clone()) }
+    out
+}
+
+priv const HOLDS: str =
+    r#"{"at": "2026-11-12T14:00:00-06:00", "resets": "2026-11-12T16:00:00-06:00", "text": "x"}"#
+
+priv fn models_text() -> str {
+    let s: str = ""
+    s.push("gemini-4-neon-high\tGemini 4 Neon (High)\n")
+    s.push("gemini-4-neon-low\tGemini 4 Neon (Low)\n")
+    s.push("gemini-pro-orchestrator-neon\tOrchestrator (Neon)\n")
+    s.push("gemini-pro-orchestrator\tOrchestrator (Carbon)\n")
+    s.push("gemini-pro-orchestrator-argon\tOrchestrator (Argon)\n")
+    s.push("claude-opus-5-5-low\tClaude Opus 5.5 (Low)\n")
+    s.push("claude-opus-5-5-high\tClaude Opus 5.5 (High)\n")
+    s
+}
+
+test "a limit holds until its reset or for a while with none" {
+    provide { bp.Testing } {
+        let at = bp.timeutil.parse("2026-11-12T15:00:00-06:00")
+        assert holds(as_limit([
+            bp.json.of("at", bp.json.text("2026-11-12T14:00:00-06:00")),
+            bp.json.of("resets", bp.json.text("2026-11-12T16:00:00-06:00")),
+        ]), at)
+        assert !holds(as_limit([
+            bp.json.of("at", bp.json.text("2026-11-12T12:00:00-06:00")),
+            bp.json.of("resets", bp.json.text("2026-11-12T14:00:00-06:00")),
+        ]), at)
+        assert holds(as_limit([bp.json.of("at", bp.json.text("2026-11-12T11:00:00-06:00"))]), at)
+        assert !holds(as_limit([bp.json.of("at", bp.json.text("2026-11-12T09:00:00-06:00"))]), at)
+    }
+}
+
+test "a limit that names a model is that model's and any other is global" {
+    let cases: [(str, str); 11] = [
+        ("You've hit your Fable limit · resets Dec 11, 11am", "fable"),
+        ("You've hit your Opus limit · resets 9am", "opus"),
+        ("You've hit your Sonnet weekly limit · resets Mon 12:00am", "sonnet"),
+        ("You've hit your 5-hour limit · resets 3pm", GLOBAL),
+        ("You've hit your weekly limit · resets Mon 12:00am", GLOBAL),
+        ("You've hit your session limit · resets 3:45pm", GLOBAL),
+        ("You've hit your limit · resets 3pm", GLOBAL),
+        ("Claude usage limit reached. Your limit will reset at 3pm", GLOBAL),
+        ("Usage limit reached", GLOBAL),
+        ("İ You've hit your Fable limit · resets 9am", "fable"),
+        ("İ You've hit your éFable limit · resets 9am", GLOBAL),
+    ]
+    for pair in cases {
+        assert scope_of(pair.0, .None) == pair.1
+    }
+}
+
+test "a word that names no model the agent could run is global" {
+    let opus: Option<str> = .Some("claude-opus-5-5")
+    for text in [
+        "You've hit your Claude limit",
+        "You've hit your Max plan limit",
+        "You've hit your Extra usage limit",
+        "You've hit your Pro limit",
+        "You've hit your monthly API limit",
+        "You've hit your Mythos limit",
+    ] {
+        assert scope_of(text, opus) == GLOBAL
+    }
+    assert scope_of("You've hit your Opus limit", opus) == "opus"
+    assert scope_of("You've hit your Mythos limit", .Some("claude-mythos-1")) == "mythos"
+}
+
+test "a model's limit holds only its agents and the global one every claude agent" {
+    let fable = Runs.Claude(.Some("claude-fable-5-2"))
+    let opus = Runs.Claude(.Some("opus"))
+    let picked = Runs.Claude(.None)
+    assert applies("fable", fable)
+    assert !applies("fable", opus)
+    assert !applies("fable", picked)
+    assert !applies("fable", Runs.Agy(.None))
+    assert applies(GLOBAL, fable) && !applies(AGY, fable)
+    assert applies(GLOBAL, opus) && !applies(AGY, opus)
+    assert applies(GLOBAL, picked) && !applies(AGY, picked)
+    assert !applies(GLOBAL, Runs.Agy(.None))
+    assert applies(AGY, Runs.Agy(.None))
+    assert name(GLOBAL) == "the usage limit"
+    assert name("fable") == "Fable's limit"
+    assert mark(GLOBAL) == "Usage limit"
+    assert mark("fable") == "Fable limit"
+}
+
+test "an antigravity model's limit holds its agents whatever their effort and those that name none" {
+    let neon = agy_scope(.Some("gemini-4-neon-high"))
+    assert neon == "antigravity:gemini-4-neon"
+    assert agy_scope(.Some("gemini-4-neon-xhigh")) == neon
+    let opus = agy_scope(.Some("claude-opus-5-5-high"))
+    assert opus == "antigravity:claude-opus-5-5"
+    assert applies(opus, Runs.Agy(.Some("claude-opus-5-5-low")))
+    assert agy_scope(.None) == AGY && agy_scope(.Some(" ")) == AGY
+    assert applies(neon, Runs.Agy(.Some("gemini-4-neon-high")))
+    assert applies(neon, Runs.Agy(.None))
+    assert !applies(neon, Runs.Agy(.Some("gemini-4-carbon-high")))
+    assert applies(AGY, Runs.Agy(.Some("gemini-4-carbon-high")))
+    let claudes: [Runs; 2] = [Runs.Claude(.None), Runs.Claude(.Some("antigravity"))]
+    for claude in claudes {
+        assert !applies(neon, claude) && !applies(AGY, claude)
+    }
+    assert name(neon) == "Antigravity's gemini-4-neon limit"
+    assert mark(neon) == "Antigravity gemini-4-neon limit"
+}
+
+test "a model's name in its footer is its id's scope by agy models or none" {
+    let cases: [(str, str); 6] = [
+        ("Gemini 4 Neon", "gemini-4-neon-high"),
+        ("Gemini 4 Neon (Low)", "gemini-4-neon-low"),
+        ("Claude Opus 5.5", "claude-opus-5-5-high"),
+        ("Orchestrator (Neon)", "gemini-pro-orchestrator-neon"),
+        ("Orchestrator (Carbon)", "gemini-pro-orchestrator"),
+        ("Orchestrator (Argon)", "gemini-pro-orchestrator-argon"),
+    ]
+    for pair in cases {
+        let name = pair.0
+        let id = pair.1
+        let found = agy_id(models_text(), name)
+        let scope = agy_scope(found)
+        assert scope == agy_scope(.Some(id.clone()))
+        assert applies(scope, Runs.Agy(.Some(id.clone())))
+    }
+    let orchestrators: Vec<str> = []
+    for o in ["Neon", "Carbon", "Argon"] {
+        let name = "Orchestrator ($o)"
+        let found = agy_id(models_text(), name)
+        orchestrators.push(agy_scope(found))
+    }
+    assert orchestrators == [
+        "antigravity:gemini-pro-orchestrator-neon",
+        "antigravity:gemini-pro-orchestrator",
+        "antigravity:gemini-pro-orchestrator-argon",
+    ]
+    for unknown in ["Orchestrator", "Gemini 9 Ultra", ""] {
+        let found = agy_id(models_text(), unknown)
+        assert agy_scope(found) == AGY
+    }
+    assert agy_id("", "Gemini 4 Neon") is .None
+}
+
+test "an old limit json is read as global" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/limit.json"
+        let at = bp.timeutil.parse("2026-11-12T15:00:00-06:00")
+        assert in_force(file, at)?.len() == 0
+        std.sys.write_text(file, "{}")?
+        assert in_force(file, at)?.len() == 0
+        std.sys.write_text(file, HOLDS)?
+        let got = holding(file, Runs.Claude(.None), at)?
+        match got {
+            .Some(item) => {
+                assert item.0 == GLOBAL
+                assert bp.json.s(item.1, "resets") == "2026-11-12T16:00:00-06:00"
+            },
+            .None => assert false,
+        }
+        assert holding(file, Runs.Agy(.None), at)? is .None
+    }
+}
+
+test "each scope is kept and holds by itself" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/limit.json"
+        let at = bp.timeutil.parse("2026-11-12T15:00:00-06:00")
+        std.sys.write_text(file, HOLDS)?
+        change(file, { mut all =>
+            bp.json.set(mut all, "fable", bp.json.parse(HOLDS)?)
+            let _ = bp.json.remove(mut all, GLOBAL)
+        })?
+        let fable = Runs.Claude(.Some("fable"))
+        match holding(file, fable, at)? {
+            .Some(item) => assert item.0 == "fable",
+            .None => assert false,
+        }
+        assert holding(file, Runs.Claude(.Some("opus")), at)? is .None
+        change(file, { mut all => all.clear() })?
+        assert !std.sys.Fs.exists(file)?
+        std.sys.write_text(file, "{")?
+        assert (try noted(file)) is .Err(_)
+    }
+}
+
+test "opencode and antigravity scopes trim and fold their models" {
+    assert opencode_scope(.None) == "opencode"
+    assert opencode_scope(.Some("")) == "opencode"
+    assert opencode_scope(.Some("  ")) == "opencode"
+    assert opencode_scope(.Some("  big/pickle  ")) == "opencode:big/pickle"
+    assert opencode_scope(.Some("big/pickle")) == "opencode:big/pickle"
+    assert agy_scope(.None) == "antigravity"
+    assert agy_family("  GEMINI  4 Neon HIGH ") == "gemini-4-neon"
+    assert agy_scope(.Some("  GEMINI  4 Neon HIGH ")) == "antigravity:gemini-4-neon"
+    assert agy_family("opus-ultra") == "opus-ultra"
+    assert agy_family("opus--high") == "opus-"
+    assert agy_family("-high") == ""
+    assert agy_scope(.Some("-high")) == "antigravity"
+    assert agy_family("  ") == ""
+    assert agy_scope(.Some("  ")) == "antigravity"
+}
+
+test "names and marks of global and server scopes" {
+    assert name(GLOBAL) == "the usage limit"
+    assert name("") == "the usage limit"
+    assert name(AGY) == "Antigravity's limit"
+    assert name("antigravity:gemini-4-neon") == "Antigravity's gemini-4-neon limit"
+    assert name(OPENCODE) == "OpenCode's limit"
+    assert name("opencode:big/pickle") == "OpenCode's big/pickle limit"
+    assert mark(GLOBAL) == "Usage limit"
+    assert mark("") == "Usage limit"
+    assert mark(AGY) == "Antigravity limit"
+    assert mark("antigravity:gemini-4-neon") == "Antigravity gemini-4-neon limit"
+    assert mark(OPENCODE) == "OpenCode limit"
+    assert mark("opencode:big/pickle") == "OpenCode big/pickle limit"
+}
+
+test "scope of names a model only when the text says hit your and a model word" {
+    let mythos: Option<str> = .Some("Claude-MYTHOS-1")
+    assert scope_of("You've hit your Mythos limit", mythos) == "mythos"
+    assert scope_of("You've hit your Mythos barrier limit", mythos) == "mythos"
+    assert scope_of("You've hit your limit", .None) == GLOBAL
+    assert scope_of("You've hit your", .None) == GLOBAL
+    assert scope_of("You hit your Fable limit", .None) == "fable"
+    assert scope_of("You hit Fable limit", .None) == GLOBAL
+    assert scope_of("You've hit your Fable", .None) == GLOBAL
+    assert scope_of("You've hit your Opus plan limit", .None) == "opus"
+    assert scope_of("You've hit your Plan limit", .None) == GLOBAL
+    assert scope_of("You've hit your Fable limit", .None) == "fable"
+    assert scope_of("You've hit your FABLE limit", .None) == "fable"
+    assert scope_of("You've hit your Mythos limit", .None) == GLOBAL
+}
+
+test "opencode limits hold opencode agents and claude limits hold claude agents" {
+    assert applies(GLOBAL, Runs.Claude(.None))
+    assert !applies("fable", Runs.Claude(.None))
+    assert !applies(GLOBAL, Runs.OpenCode(.None))
+    assert applies(OPENCODE, Runs.OpenCode(.None))
+    assert applies(OPENCODE, Runs.OpenCode(.Some("opencode/big-pickle")))
+    assert applies("opencode:x/y", Runs.OpenCode(.Some("x/y")))
+    assert applies("opencode:x/y", Runs.OpenCode(.None))
+    assert !applies("opencode:x/y", Runs.OpenCode(.Some("other")))
+    assert !applies("opencode:x/y", Runs.Agy(.None))
+    assert !applies("opencode:x/y", Runs.Claude(.Some("opencode/x/y")))
+    assert !applies("antigravity:gemini", Runs.Claude(.Some("antigravity:gemini")))
+    assert applies("sonnet", Runs.Claude(.Some("claude-sonnet-4")))
+    assert applies("sonnet", Runs.Claude(.Some("claude-SONNET-4")))
+    assert !applies("sonnet", Runs.OpenCode(.Some("claude-sonnet-4")))
+    assert applies("opus", Runs.Claude(.Some("claude-opus-5-5")))
+    assert !applies("opus", Runs.Claude(.Some("claude-sonnet-4")))
+    assert applies(GLOBAL, Runs.Claude(.Some("anything")))
+    assert applies("antigravity", Runs.Agy(.Some("whatever")))
+    assert !applies("antigravity:gemini", Runs.Agy(.Some("whatever")))
+    assert applies("i\u{307}", Runs.Claude(.Some("İx")))
+}
+
+test "scope_in reads scope or global" {
+    let lim = as_limit([bp.json.of("scope", bp.json.text("fable"))])
+    assert scope_in(lim) == "fable"
+    let empty: Vec<bp.json.Field> = []
+    assert scope_in(empty) == GLOBAL
+    let nulled = as_limit([bp.json.of("scope", .Null)])
+    assert scope_in(nulled) == GLOBAL
+    let numbered = as_limit([bp.json.of("scope", .Int(3))])
+    assert scope_in(numbered) == GLOBAL
+}
+
+test "says limit knows the phrases and unicode folds" {
+    assert says_limit("You've hit your limit · resets 3pm")
+    assert says_limit("You've hit your limit")
+    assert says_limit("you've hit your limit")
+    assert says_limit("YOU'VE HIT YOUR LIMIT")
+    assert says_limit("You’ve hit your limit")
+    assert says_limit("Claude usage limit reached. Your limit will reset at 3pm")
+    assert says_limit("Usage limit reached")
+    assert says_limit("limit will reset")
+    assert says_limit("Out of usage credits")
+    assert says_limit("Uſage limit reached")
+    assert says_limit("You've hİt your limit")
+    assert says_limit("You've hıt your limit")
+    assert !says_limit("You have hit your limit")
+    assert !says_limit("nothing here")
+    assert !says_limit("")
+}
+
+test "the limit matcher folds case by a code point's simple fold" {
+    assert ci('a', 'A') && ci('A', 'a') && ci('z', 'Z')
+    assert ci('0', '0') && ci('-', '-')
+    assert !ci('a', 'b') && !ci(0xE9, 0xC9)
+    assert ci(0x130, 0x130)
+    assert ci(0x130, 'i') && ci(0x130, 'I')
+    assert ci(0x131, 'i') && ci(0x131, 'I')
+    assert ci(0x17f, 's') && ci(0x17f, 'S')
+    assert ci(0x212a, 'k') && ci(0x212a, 'K')
+    assert !ci(0x130, 's')
+    assert !ci('i', 0x130)
+    let t: Vec<u32> = [89u32, 111u32, 117u32]
+    assert (lit(t, 0, "you") ?? 0) == 3
+    assert lit(t, 1, "you") is .None
+    assert lit(t, 3, "") is .Some(3)
+    assert lit(t, 4, "") is .None
+}
+
+test "says limit walks over words between hit your and limit" {
+    assert says_limit("You've hit your Fable limit")
+    assert says_limit("You've hit your 5-hour limit")
+    assert says_limit("You've hit your O'Neil limit")
+    assert !says_limit("You've hit your Fable.bar limit")
+}
+
+test "noted orders limits and change writes and removes the file under its lock" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/limit.json"
+        std.sys.write_text(
+            file,
+            "{\"zeta\": {\"x\": 1}, \"global\": {\"x\": 2}, \"alpha\": {\"x\": 3}, \"empty\": {}}",
+        )?
+        let got = noted(file)?
+        assert got.len() == 3
+        assert got[0].0 == "global" && got[1].0 == "alpha" && got[2].0 == "zeta"
+        let old = "${env.dir}/old.json"
+        std.sys.write_text(old, "{\"at\": \"x\", \"resets\": \"y\"}")?
+        let got = noted(old)?
+        assert got.len() == 1 && got[0].0 == "global"
+        assert bp.json.s(got[0].1, "at") == "x"
+        let notobj = "${env.dir}/list.json"
+        std.sys.write_text(notobj, "[]")?
+        assert noted(notobj)?.len() == 0
+        change(file, { mut all =>
+            let _ = bp.json.remove(mut all, "empty")
+            bp.json.set(mut all, "mid", bp.json.dict([bp.json.of("x", .Int(4))]))
+        })?
+        let got = noted(file)?
+        assert got.len() == 4
+        assert got[0].0 == "global" && got[1].0 == "alpha" && got[2].0 == "mid" && got[3].0 == "zeta"
+        assert std.sys.Fs.exists("${env.dir}/limit.json.lock")?
+        change(file, { mut all => all.clear() })?
+        assert !std.sys.Fs.exists(file)?
+        assert std.sys.Fs.exists("${env.dir}/limit.json.lock")?
+        std.sys.write_text(file, "{")?
+        assert (try noted(file)) is .Err(_)
+    }
+}
+
+test "what each command runs on" {
+    assert runs_of(cmd(["claude", "--model", "opus"])) == Runs.Claude(.Some("opus"))
+    assert runs_of(cmd(["claude"])) == Runs.Claude(.None)
+    assert runs_of(cmd(["codex", "--model", "opus"])) == Runs.Claude(.None)
+    assert runs_of(cmd(["agy", "--model", "gemini-4-neon-high"])) == Runs.Agy(.Some("gemini-4-neon-high"))
+    assert runs_of(cmd(["agy"])) == Runs.Agy(.None)
+    assert runs_of(cmd(["opencode", "--model", "opencode/big-pickle"]))
+        == Runs.OpenCode(.Some("opencode/big-pickle"))
+    assert runs_of(cmd(["opencode", "--model", "bare"])) == Runs.OpenCode(.None)
+    assert runs_of(cmd(["opencode"])) == Runs.OpenCode(.None)
+    assert Runs.model(Runs.Claude(.Some("opus"))) is .Some(m) && m == "opus"
+    assert Runs.model(Runs.Agy(.None)) is .None
+    assert Runs.model(Runs.OpenCode(.Some("x/y"))) is .Some(m) && m == "x/y"
+}
+
+test "agy id keeps one scope for consecutive families and none for two" {
+    assert agy_id("a\tSame\na\tSame", "Same") is .Some(f) && f == "a"
+    assert agy_id("a\tSame\nb\tOther\nc\tSame", "Same") is .None
+    assert agy_id("line without tab\na\tSame", "Same") is .Some(f) && f == "a"
+}

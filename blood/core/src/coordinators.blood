@@ -1,0 +1,54 @@
+/// A repo's coordinators as its settings list them, and who sees to a task: the rule
+/// the command line (cli/src/coordinators.rs, asking Rex whether each pane is alive) and
+/// the board (which takes a listed coordinator as running) both go by.
+///
+/// cfg["coordinators"] lists them, oldest (the primary) first. A task belongs to the one
+/// that added it (t["coordinator"]).
+namespace bp.coordinators
+
+/// The repo's coordinators, oldest (the primary) first (an entry that isn't an object
+/// is left out). cfg: the repo's settings.
+pub fn list(cfg: [bp.json.Field]) -> Vec<[bp.json.Field]> from { cfg } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(cfg, "coordinators") is .Some(items) {
+        for v in items {
+            if v is .Dict(o) {
+                out.push(o.view_of())
+            }
+        }
+    }
+    out
+}
+
+/// The coordinators who see to a task, of these: its owner while the owner's pane is running
+/// (alive, asked of a coordinator), else every running coordinator, else none (the task needs the
+/// person).
+pub fn sees_to(
+    move cs: Vec<[bp.json.Field]>,
+    t: [bp.json.Field],
+    alive: [bp.json.Field] -> bool fails E,
+) -> Vec<[bp.json.Field]> from { cs } fails E {
+    let id = bp.json.s(t, "coordinator")
+    let n = cs.len()
+    let own = n
+    for i in 0..n {
+        if !id.is_empty() && bp.json.s(cs[i], "id") == id {
+            own = i
+            break
+        }
+    }
+    if own < n {
+        if alive(cs[own])? {
+            let out: Vec<[bp.json.Field]> = []
+            out.push(cs[own].clone())
+            return out
+        }
+    }
+    let out: Vec<[bp.json.Field]> = []
+    for i in 0..n {
+        if alive(cs[i])? {
+            out.push(cs[i].clone())
+        }
+    }
+    out
+}

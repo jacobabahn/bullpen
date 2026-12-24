@@ -1,0 +1,202 @@
+namespace bp.backlog
+
+priv fn ids(b: Backlog) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..b.items.len() {
+        out.push(bp.json.s(b.items[i], "id").to_owned())
+    }
+    out
+}
+
+test "item ids" {
+    assert norm_id("l7") == .Some("L7")
+    assert norm_id("L007") == .Some("L7")
+    assert norm_id("7") == .Some("L7")
+    assert norm_id("L") == .None
+    assert norm_id("Later") == .None
+    assert is_item_id("l12")
+    assert !is_item_id("12")
+    assert !is_item_id("Lint the docs")
+}
+
+test "adds in order and on top of the open ones" {
+    provide { bp.Testing } {
+    let b = Backlog { next: 1, items: [] }
+    assert b.add("One", "person", "kept", false) == "L1"
+    let _ = b.add("Two", "person", "kept", false)
+    let i1 = b.index("L1")?
+    bp.json.set(mut b.items[i1], "state", .Str("started"))
+    assert b.add("Urgent", "c1", "kept", true) == "L3"
+    assert ids(b) == ["L1", "L3", "L2"]
+    let item = b.item("L3")?
+    assert (bp.json.s(item, "by"), bp.json.s(item, "state")) == ("c1", "kept")
+    assert bp.json.at(item, "brief") is .Some(.Null)
+    let open = b.open()
+    let open_ids: Vec<str> = []
+    for i in 0..open.len() {
+        open_ids.push(bp.json.s(open[i], "id").to_owned())
+    }
+    assert open_ids == ["L3", "L2"]
+    let no_l9 = try {
+        let _ = b.item("L9")?
+        false
+    } catch {
+        bp.Fail.Said { msg } => msg.contains("no item L9"),
+        _ => false,
+    }
+    assert no_l9
+    }
+}
+
+test "moves among the open items" {
+    provide { bp.Testing } {
+    let b = Backlog { next: 1, items: [] }
+    for t in ["a", "b", "c", "d"] {
+        let _ = b.add(t, "person", "kept", false)
+    }
+    let i2 = b.index("L2")?
+    bp.json.set(mut b.items[i2], "state", .Str("dropped"))
+    // open: L1 L3 L4
+    assert b.move_item("L4", .Up)?
+    assert ids(b) == ["L1", "L2", "L4", "L3"]
+    assert b.move_item("L1", .Down)?
+    assert ids(b) == ["L2", "L4", "L1", "L3"]
+    assert b.move_item("L3", .Top)?
+    assert ids(b) == ["L2", "L3", "L4", "L1"]
+    assert b.move_item("L3", .Bottom)?
+    assert ids(b) == ["L2", "L4", "L1", "L3"]
+    assert !b.move_item("L3", .Down)?
+    assert !b.move_item("L4", .Top)?
+    let not_open = try {
+        let _ = b.move_item("L2", .Top)?
+        false
+    } catch {
+        bp.Fail.Said { msg } => msg.contains("only an open item moves"),
+        _ => false,
+    }
+    assert not_open
+    }
+}
+
+test "saved under its lock and read back" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = bp.repo.Repo.new("/home/u/dev/proj")?
+        assert load(repo)? == Backlog { next: 1, items: [] }
+        let id = change(repo, { mut b => b.add("Tidy", "person", "kept", false) })?
+        assert id == "L1"
+        let failed: Result<(), bp.Fail> = try change(repo, { mut b =>
+            let _ = b.add("Lost", "person", "kept", false)
+            fail bp.said("no")
+        })
+        assert failed.is_err()
+        let b = load(repo)?
+        assert (b.next, ids(b)) == (2, ["L1"])
+        let text = std.sys.Fs.read_text(path(repo))?
+        assert text.starts_with("{\n  \"next\": 2,\n  \"items\": [\n    {\n      \"id\": \"L1\",")
+    }
+}
+
+test "the pieces work over a backlog built by hand" {
+    let b = Backlog { next: 1, items: [] }
+    let a: Vec<bp.json.Field> = [bp.json.of("id", .Str("L1")), bp.json.of("state", .Str("kept"))]
+    let c: Vec<bp.json.Field> = [bp.json.of("id", .Str("L2")), bp.json.of("state", .Str("started"))]
+    let d: Vec<bp.json.Field> = [bp.json.of("id", .Str("L3")), bp.json.of("state", .Str("asks"))]
+    b.items.push(a)
+    b.items.push(c)
+    b.items.push(d)
+    assert is_open(b.items[0]) && !is_open(b.items[1]) && is_open(b.items[2])
+    assert ids(b) == ["L1", "L2", "L3"]
+    assert b.index("L2")? == 1
+    assert b.move_item("L3", .Top)?
+    assert ids(b) == ["L3", "L1", "L2"]
+    let open = b.open()
+    assert open.len() == 2
+    assert bp.json.s(open[0], "id") == "L3" && bp.json.s(open[1], "id") == "L1"
+}
+
+test "change persists and leaves a failed change alone" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let repo = bp.repo.Repo {
+            root: "/home/u/dev/proj",
+            dir: "${env.dir}/state/repos/home-u-dev-proj",
+            cfg: [],
+            own: Set.new(),
+        }
+        assert load(repo)?.next == 1
+        let n = change(repo, { mut b =>
+            b.next = 7
+            b.next
+        })?
+        assert n == 7
+        let b = load(repo)?
+        assert b.next == 7 && b.items.is_empty()
+        let failed: Result<i64, bp.Fail> = try change(repo, { mut b =>
+            b.next = 99
+            fail bp.said("no")
+        })
+        assert failed.is_err()
+        assert load(repo)?.next == 7
+        let text = std.sys.Fs.read_text(path(repo))?
+        assert text == "{\n  \"next\": 7,\n  \"items\": []\n}\n"
+    }
+}
+
+test "moves follow the open ones without add" {
+    let b = Backlog { next: 5, items: [] }
+    for name in ["a", "b", "c", "d"] {
+        let item: Vec<bp.json.Field> = [bp.json.of("state", .Str("kept"))]
+        b.items.push(item)
+        let _ = name
+    }
+    let names = ["L1", "L2", "L3", "L4"]
+    for i in 0..b.items.len() {
+        b.items[i].push(bp.json.of("id", .Str(names[i].clone())))
+    }
+    bp.json.set(mut b.items[1], "state", .Str("dropped"))
+    // open: L1 L3 L4
+    assert b.move_item("L4", .Up)?
+    assert ids(b) == ["L1", "L2", "L4", "L3"]
+    assert b.move_item("L1", .Down)?
+    assert ids(b) == ["L2", "L4", "L1", "L3"]
+    assert b.move_item("L3", .Top)?
+    assert ids(b) == ["L2", "L3", "L4", "L1"]
+    assert b.move_item("L3", .Bottom)?
+    assert ids(b) == ["L2", "L4", "L1", "L3"]
+    assert !b.move_item("L3", .Down)?
+    assert !b.move_item("L4", .Top)?
+    let not_open = try {
+        let _ = b.move_item("L2", .Top)?
+        ""
+    } catch {
+        bp.Fail.Said { msg } => msg,
+        _ => "",
+    }
+    assert not_open == "L2 isn't on the list (dropped): only an open item moves"
+    let missing = try {
+        let _ = b.index("L9")?
+        false
+    } catch {
+        bp.Fail.Said { msg } => msg == "no item L9 in the backlog: `bullpen later` lists them",
+        _ => false,
+    }
+    assert missing
+}
+
+test "read keeps objects in order and skips others" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/backlog.json"
+        assert read(file)?.next == 1
+        std.sys.write_text(file, "{\"next\": 4, \"items\": [{\"id\": \"L2\"}, \"x\", {\"id\": \"L3\"}]}\n")?
+        let b = read(file)?
+        assert b.next == 4 && ids(b) == ["L2", "L3"]
+        std.sys.write_text(file, "{\"next\": \"x\", \"items\": 1}\n")?
+        let c = read(file)?
+        assert c.next == 1 && c.items.is_empty()
+    }
+}

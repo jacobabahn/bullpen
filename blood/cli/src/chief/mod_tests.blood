@@ -1,0 +1,11 @@
+/// Tests of the chief's command. (What the Rust's tests keep in step, its subcommands' names and
+/// its usage's choices, are one list here.)
+namespace cmd.chief
+
+test "its first message says who it is and where bullpen is" {
+    provide { bp.Testing } {
+        let said = cmd.chief.start.first_message("/b/bullpen")
+        assert said.starts_with("You are the bullpen chief. The bullpen CLI is /b/bullpen.")
+        assert said.contains("`/b/bullpen repos`")
+    }
+}

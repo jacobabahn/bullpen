@@ -1,0 +1,13 @@
+namespace web.crew
+
+test "a round has one thread at a time" {
+    provide { Crew.Live } {
+        assert Crew.begin(.Panels)
+        assert !Crew.begin(.Panels)
+        assert Crew.begin(.Transcripts) // each is apart from the others
+        Crew.over(.Panels)
+        assert Crew.begin(.Panels)
+        assert !Crew.begin(.Transcripts)
+        Crew.close()
+    }
+}

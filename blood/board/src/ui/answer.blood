@@ -1,0 +1,188 @@
+/// The prompt a task's agent is at (`i`), drawn as bullpen web's permission card is
+/// (docs/web-look.md): who asks and about what, with an amber dot; the end of its screen
+/// above the prompt as it was; then the command as a terminal's band across the board,
+/// `$` before a Bash command's lines and what it's for under them, and a warning as a red
+/// band right under it; then the question and its options, each with the key that
+/// presses it. What it asks about is core's (asked.rs), which web's card reads too.
+namespace board.ui.answer
+
+/// `i` on a task at a prompt (`id`, its title `title`): its card, from the top, and the
+/// foot. `prompt` is None until its screen is read.
+pub fn draw_answer(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, id: str, title: str,
+    prompt: Option<board.model.Prompt>,
+    picked: [str],
+) {
+    let w = area.width.to_u64()
+    let parts = parts_of(prompt, picked, w)
+    let who = if prompt is .Some(p) { p.who.clone() } else { "" }
+    board.ui.put(mut buf, area, 0, 1, head(id, who, parts.about, w))
+    board.ui.put_span(
+        mut buf, area, 1, 3, board.screen.span(board.model.fit(title, w.saturating_sub(4)), board.ui.dim())
+    )
+    // the head, its title and a gap; then the screen, a gap and the card at the foot
+    let room = h.saturating_sub(4)
+    let from = parts.ask.len().saturating_sub(room)
+    let lower = parts.bands.fit(room.saturating_sub(parts.ask.len() - from + 1))
+    if !lower.is_empty() { lower.push(board.screen.line([])) }
+    for i in from..parts.ask.len() { lower.push(parts.ask[i].clone()) }
+    let above = room.saturating_sub(lower.len() + 1)
+    let start = parts.screen.len().saturating_sub(above)
+    for i in start..parts.screen.len() {
+        board.ui.put(mut buf, area, 3 + i - start, 1, board.ui.overlay.screen_line(parts.screen[i]))
+    }
+    let y = h.saturating_sub(1 + lower.len())
+    for j in 0..lower.len() { board.ui.put(mut buf, area, y + j, 0, lower[j]) }
+    let several = prompt is .Some(p) && p.several
+    let foot = if several {
+        "live · a key checks or unchecks · s sends · ⏎ opens its pane · esc returns"
+    } else {
+        "live · ⏎ opens its pane · esc returns"
+    }
+    let said = board.screen.span(board.model.fit(foot, w.saturating_sub(2)), board.ui.dim())
+    board.ui.put_span(mut buf, area, h.saturating_sub(1), 1, said)
+}
+
+/// The most rows a band's command takes, and its description and each warning.
+priv const COMMAND_ROWS: u64 = 6
+priv const DESC_ROWS: u64 = 2
+priv const WARN_ROWS: u64 = 2
+
+/// "● BP-3 needs your answer · Bash command": the dot amber, the ID bold, what it's
+/// about dim; a reviewer's prompt is "BP-3's reviewer needs your answer".
+priv fn head(id: str, who: str, what: str, w: u64) -> board.screen.Line {
+    let asks = if who == "reviewer" { "'s reviewer needs your answer" } else { " needs your answer" }
+    let about = if what.is_empty() { "" } else { " · $what" }
+    let room = w.saturating_sub(4 + board.model.width(id))
+    let said = board.model.fit(asks, room)
+    let rest = board.model.fit(about, room.saturating_sub(board.model.width(said)))
+    let spans: Vec<board.screen.Span> = [
+        board.screen.span("● ", board.ui.bold().ink(board.ui.AMBER)), board.screen.span(id, board.ui.bold()),
+        board.screen.raw(said), board.screen.span(rest, board.ui.dim()),
+    ]
+    board.screen.line(move spans)
+}
+
+/// A prompt's card in parts: the screen above it, what it asks about, its bands, and
+/// under them its question and options (or what's said instead). A short pane loses the
+/// screen first, then rows of the bands (`Bands.fit`), and keeps the options.
+priv struct Parts {
+    screen: Vec<str> = []
+    about: str = ""
+    bands: Bands = Bands {}
+    ask: Vec<board.screen.Line> = []
+}
+
+/// The band's rows: the command's, what it's for, and the warnings'.
+priv struct Bands {
+    command: Vec<board.screen.Line> = []
+    desc: Vec<board.screen.Line> = []
+    warns: Vec<board.screen.Line> = []
+}
+
+/// At most `n` rows of the bands, in their order: the warnings kept first, then the
+/// command's first rows, then what it's for.
+priv fn Bands.fit(b: Bands, n: u64) -> Vec<board.screen.Line> {
+    let warns = std.num.min(b.warns.len(), n)
+    let command = std.num.min(b.command.len(), n - warns)
+    let desc = std.num.min(b.desc.len(), n - warns - command)
+    let out: Vec<board.screen.Line> = []
+    for i in 0..command { out.push(b.command[i].clone()) }
+    for i in 0..desc { out.push(b.desc[i].clone()) }
+    for i in 0..warns { out.push(b.warns[i].clone()) }
+    out
+}
+
+priv fn said(text: str, style: board.screen.Style, w: u64) -> Vec<board.screen.Line> {
+    [board.screen.line_of(" ${board.model.fit(text, w.saturating_sub(2))}", style)]
+}
+
+priv fn parts_of(prompt: Option<board.model.Prompt>, picked: [str], w: u64) -> Parts {
+    let p = prompt ?? { return Parts { ask: said("Reading its screen…", board.ui.dim(), w) } }
+    let question = p.question ?? ""
+    if p.question is .None || p.options.is_empty() {
+        return Parts {
+            screen: p.screen.clone(), ask: said("No prompt to answer on its screen now.", board.ui.bold(), w)
+        }
+    }
+    let plain: Vec<str> = []
+    for l in p.screen { plain.push(bp.asked.unboxed(bp.asked.plain(l))) }
+    let out = Parts { screen: p.screen.clone() }
+    if bp.asked.asked(plain, question) is .Some(found) {
+        out.screen = until_blank(p.screen, found.start)
+        let band = found.band()
+        out.about = band.what.clone()
+        out.bands = bands(band, w)
+    }
+    for l in wrapped(question, w.saturating_sub(2), 2) { out.ask.push(board.screen.line_of(" $l", board.ui.bold())) }
+    for o in p.options {
+        let mark = if p.several { "[ ] " } else { "" }
+        for key in picked { if p.several && key == o.0 { mark = "[x] " } }
+        out.ask.push(option(o.0, mark, o.1, w))
+    }
+    out
+}
+
+/// The screen's first `n` lines without the blank ones at their end.
+priv fn until_blank(screen: [str], n: u64) -> Vec<str> {
+    let end = n
+    while end > 0 && bp.rs.trim(bp.asked.plain(screen[end - 1])).is_empty() { end -= 1 }
+    [screen[i].clone() for i in 0..end]
+}
+
+/// The terminal's band (the command's lines and what it's for) and the red band under
+/// it (each warning), each across the board.
+priv fn bands(band: bp.asked.Band, w: u64) -> Bands {
+    let text = w.saturating_sub(4)
+    let term = board.screen.Style.new().on(board.ui.TINT)
+    let out = Bands {}
+    for l in band.command {
+        for row in wrapped(l, text, COMMAND_ROWS) {
+            if out.command.len() == COMMAND_ROWS { break }
+            let bash = band.bash && out.command.is_empty()
+            let lead = if bash {
+                board.screen.span(" $$ ", board.ui.dim().on(board.ui.TINT))
+            } else {
+                board.screen.span("   ", term)
+            }
+            let spans: Vec<board.screen.Span> = [lead, board.screen.span(board.model.pad(row, text + 1), term)]
+            out.command.push(board.screen.line(move spans))
+        }
+    }
+    if band.desc is .Some(d) {
+        for row in wrapped(d, text, DESC_ROWS) {
+            let spans: Vec<board.screen.Span> = [
+                board.screen.span("   ", term), board.screen.span(board.model.pad(row, text + 1), term)
+            ]
+            out.desc.push(board.screen.line(move spans))
+        }
+    }
+    let red = board.screen.Style.new().ink(.Red).plus(board.screen.REVERSED | board.screen.BOLD)
+    for warn in band.warns {
+        let lead = " ⚠ "
+        for row in wrapped(warn, text, WARN_ROWS) {
+            let spans: Vec<board.screen.Span> = [
+                board.screen.span(lead, red), board.screen.span(board.model.pad(row, text + 1), red)
+            ]
+            out.warns.push(board.screen.line(move spans))
+            lead = "   "
+        }
+    }
+    out
+}
+
+/// An option: its key bold, then its label ("No…" dim, as the card's second ink).
+priv fn option(key: str, mark: str, label: str, w: u64) -> board.screen.Line {
+    let style = if label.starts_with("No") { board.ui.dim() } else { board.screen.Style.new() }
+    let shown = board.model.fit(label, w.saturating_sub(4 + board.model.width(key) + board.model.width(mark)))
+    let spans: Vec<board.screen.Span> = [
+        board.screen.raw(" "), board.screen.span(key, board.ui.bold()), board.screen.raw("  "), board.screen.raw(mark),
+        board.screen.span(shown, style),
+    ]
+    board.screen.line(move spans)
+}
+
+/// Text wrapped to `w` columns in at most `rows` rows (the last cut short).
+priv fn wrapped(text: str, w: u64, rows: u64) -> Vec<str> {
+    if board.model.width(text) <= w { ["$text"] } else { board.model.wrap(text, w, rows) }
+}

@@ -1,0 +1,94 @@
+/// What the person types in a T3 thread, given to its agent in Rex (docs/acp.md, Typing in
+/// a T3 thread): `Agent::tell`, as `bullpen say` and `tell` type it, never where it would
+/// run as a command (the chief through `bullpen chief tell`), and not at all, with why,
+/// when the agent's pane is gone, at a question or a menu, or has something half-typed. The
+/// turn it starts is that prompt's run. The agent's lock (`t3-ID.lock`) is held while it's
+/// typed and `sent` is noted at where that turn starts, so the mirror, which takes the same
+/// lock, sends no run of its own for it; once the run ends, a note no turn came of is taken
+/// back, so the next turn gets its own. `Panes` is how a run reaches the panes (typing, and
+/// Escape for a run stopped in T3), so the tests can stand in for Rex.
+namespace cmd.acp.typing
+
+/// Type words to the agent in pane, in Rex; why it wasn't.
+pub fn tell_in_rex(pane: cmd.host.Agent, words: str) -> Result<(), str> needs { bp.Sys } {
+    try {
+        if !pane.alive()? { return .Err("its pane in Rex is gone") }
+        if pane.question()? is .Some(_) { return .Err("it's waiting on an answer in Rex: answer it there first") }
+        match pane.holds()? {
+            .Some(.Draft) => return .Err("something is half-typed in its pane in Rex"),
+            .Some(.Menu) => return .Err("it's at a menu in Rex: answer it there first"),
+            .None => {},
+        }
+        if pane.tell(words)? is .Some(why) { .Err(why) } else { .Ok(()) }
+    } catch { e => .Err("$e") }
+}
+
+pub fn interrupt_in_rex(pane: cmd.host.Agent) -> Result<(), str> needs { bp.Sys } {
+    try {
+        pane.interrupt()?
+        .Ok(())
+    } catch { e => .Err("$e") }
+}
+
+pub fn typed(mut run: cmd.acp.stream.Run, prompt: str) -> cmd.acp.stream.Stop needs { cmd.acp.link.Served } {
+    let id = cmd.acp.map.by_session(run.repo, run.session) ?? {
+        run.note("unbound", "_This thread isn't one of bullpen's agents: nothing was sent._")
+        return .EndTurn
+    }
+    let a = run.agent(id) ?? { return .EndTurn }
+    let words = cmd.acp.marker.words(prompt)
+    if words.is_empty() {
+        run.note("empty", "_Nothing to send._")
+        return .EndTurn
+    }
+    match deliver(run, a, words) {
+        .Err(why) => {
+            run.note("unsent", "_Not sent to $id: $why._")
+            .EndTurn
+        },
+        .Ok(starts) => {
+            let stop = cmd.acp.stream.live(mut run, a, true)
+            if starts is .Some(s) { forget_unstarted(run, id, s) }
+            stop
+        },
+    }
+}
+
+/// Where the turn that what was typed starts begins: the transcript, and the place in it.
+struct Starts {
+    path: str
+    at: u64
+}
+
+priv fn forget_unstarted(run: cmd.acp.stream.Run, id: str, s: Starts) needs { bp.Sys } {
+    let held = cmd.acp.map.hold(run.repo, id)
+    defer bp.lock.release_any(move held)
+    let past = cmd.acp.map.Cursor.of(cmd.acp.map.entry(run.repo, id)).in_file(s.path) > s.at
+    if past || !run.from_cursor(id, s.path).turns.is_empty() { return }
+    cmd.acp.stream.unsend(run.repo, id, s.path, s.at)
+}
+
+/// Type words to the agent, its lock held, and note where the turn they start begins.
+priv fn deliver(run: cmd.acp.stream.Run, a: cmd.acp.agent.Agent, words: str) -> Result<Option<Starts>, str>
+    needs { cmd.acp.link.Served } {
+    let pane = a.pane(run.repo) ?? { return .Err("it has no pane in Rex") }
+    let held = cmd.acp.map.hold(run.repo, a.id)
+    defer bp.lock.release_any(move held)
+    let starts: Option<Starts> = if a.transcript(run.homes) is .Some(path) {
+        .Some(Starts { path: path.clone(), at: run.from_cursor(a.id, path).ended_at() })
+    } else {
+        .None
+    }
+    let said = match a.whose {
+        .Chief => cmd.acp.chief.tell(run, words),
+        _ => cmd.acp.link.Bullpen.tell(pane, words),
+    }
+    if said is .Err(why) { return .Err(why.clone()) }
+    if starts is .Some(s) {
+        cmd.acp.map.change(run.repo, a.id, { mut e =>
+            bp.json.set(mut e, "sent", .Int(s.at.to_i64()))
+            bp.json.set(mut e, "sent_in", bp.json.text(s.path))
+        })
+    }
+    .Ok(starts)
+}

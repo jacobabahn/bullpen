@@ -1,0 +1,562 @@
+/// The waiter with a clock of the test's own: every look is given its time.
+namespace cmd.news.waiter
+
+/// A repo whose state folder is dir, with coordinators c1 (pane blk1) and c2 (blk2).
+priv fn config(dir: str, news: str) needs { bp.Sys } fails { bp.Fail } { config_with(dir, news, "")? }
+
+/// `config`, with more settings (JSON, a comma after each).
+priv fn config_with(dir: str, news: str, more: str) needs { bp.Sys } fails { bp.Fail } {
+    let c1 = "{\"id\": \"c1\", \"block\": \"blk1\", \"session\": \"s\", \"board\": null}"
+    let c2 = "{\"id\": \"c2\", \"block\": \"blk2\", \"session\": \"s\", \"board\": null}"
+    bp.files.write("$dir/config.json", "{\"news\": \"$news\", $more\"coordinators\": [$c1, $c2]}")?
+}
+
+priv fn repo(dir: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    bp.repo.Repo { root: "/proj", dir: dir.clone(), cfg: bp.config.load_config(dir)?, own: Set.new() }
+}
+
+/// Such a repo, its news by wake and c1's cursor at the start: its state folder.
+priv fn home(e: bp.testenv.Env, name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let dir = "${e.dir}/$name"
+    bp.files.make_dirs(dir)?
+    config(dir, "wake")?
+    cmd.news.read.set_news_cursor(repo(dir)?, 0, "c1")?
+    dir
+}
+
+priv fn t(n: i64) -> bp.timeutil.Stamp needs { bp.Sys } fails { bp.Fail } {
+    let at = bp.timeutil.parse("2026-11-16T10:00:00-08:00") ?? { fail bp.said("no stamp") }
+    at.ns += n * 1000000000
+    at
+}
+
+priv fn stamp(n: i64) -> str needs { bp.Sys } fails { bp.Fail } { bp.timeutil.iso_seconds(t(n)?) }
+
+priv fn started(dir: str, event: str, at: i64) -> Option<Waiter> needs { bp.Sys } fails { bp.Fail } {
+    Waiter.take(repo(dir)?, "blk1", event, "sess", TIMEOUT, t(at)?, "$dir/limit.json")?
+}
+
+priv fn waiter(dir: str, event: str, at: i64) -> Waiter needs { bp.Sys } fails { bp.Fail } {
+    started(dir, event, at)? ?? { fail bp.said("no waiter") }
+}
+
+priv fn log(dir: str, at: i64, task: str, event: str) needs { bp.Sys } fails { bp.Fail } {
+    log_to(dir, "c1", at, task, event)?
+}
+
+priv fn log_to(dir: str, to: str, at: i64, task: str, event: str) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.append("$dir/news.log", "${stamp(at)?} [$to] $task $event: bullpen · $task $event\n")?
+}
+
+priv fn wait(dir: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.wake.wait_file(repo(dir)?, "c1")
+}
+
+priv fn set_wait(dir: str, key: str, v: bp.json.Value) needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.wake.update_wait(repo(dir)?, "c1", { mut w => bp.json.set(mut w, key, v.clone()) })?
+}
+
+priv fn woke_at(at: i64) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
+    .Dict([bp.json.of("at", .Str(stamp(at)?))])
+}
+
+priv fn cursor(dir: str) -> Option<u64> needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.read.news_cursor(repo(dir)?, "c1")?
+}
+
+priv fn look_at(mut w: Waiter, at: i64) -> Step needs { bp.Sys } fails { bp.Fail } {
+    w.step(t(at)?, { _ => true })?
+}
+
+/// Look once a second from..=to: the second it woke at, and what it said.
+priv fn woke(mut w: Waiter, from: i64, to: i64) -> Option<(i64, str)> needs { bp.Sys } fails { bp.Fail } {
+    for at in from..to + 1 {
+        match look_at(mut w, at)? {
+            .Wait => {},
+            .Quit => fail bp.said("it quit at $at"),
+            .Wake(said) => return .Some((at, said)),
+        }
+    }
+    .None
+}
+
+/// Only when.
+priv fn woke_when(mut w: Waiter, from: i64, to: i64) -> Option<i64> needs { bp.Sys } fails { bp.Fail } {
+    if woke(mut w, from, to)? is .Some(got) { .Some(got.0) } else { .None }
+}
+
+test "news wakes it once the batch has settled, with what rode along" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        assert woke(mut w, 0, 100)? is .None
+        log(h, 100, "BP-1", "started")?
+        assert woke(mut w, 100, 200)? is .None // bookkeeping wakes nobody
+        log(h, 200, "BP-2", "ready")?
+        log_to(h, "c2", 200, "BP-9", "ready")? // another coordinator's
+        assert woke(mut w, 200, 300)? == .Some((203, "bullpen · BP-1 started\nbullpen · BP-2 ready"))
+        assert cursor(h)? == .Some(cmd.news.read.news_size(repo(h)?))
+        let after = wait(h)?
+        assert !bp.json.has(after, "waiter")
+        assert bp.json.s(bp.json.obj(after, "woke"), "at") == stamp(203)?
+    }
+}
+
+test "news for another coordinator wakes nobody" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        log_to(h, "c2", 1, "BP-9", "ready")?
+        assert woke(mut w, 1, 60)? is .None
+    }
+}
+
+test "news logged before it started wakes it too" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        log(h, -30, "BP-2", "ready")? // during the turn
+        let w = waiter(h, "Stop", 0)?
+        assert woke_when(mut w, 0, 60)? == .Some(3)
+    }
+}
+
+test "a batch still growing waits twenty seconds at most" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        for i in 0..11 {
+            let at: i64 = 10 + 2 * i.to_i64()
+            log(h, at, "BP-2", "ready")?
+            let got = woke_when(mut w, at, at + 1)?
+            assert if at < 30 { got is .None } else { got == .Some(30) }
+        }
+    }
+}
+
+test "the newest waiter wins, and the older goes quietly" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let old = waiter(h, "Stop", 0)?
+        assert look_at(mut old, 1)? == .Wait
+        let new = waiter(h, "Stop", 2)?
+        log(h, 3, "BP-2", "ready")?
+        assert look_at(mut old, 3)? == .Quit
+        old.leave()? // not its wait to give up
+        assert woke_when(mut new, 3, 10)? == .Some(6)
+    }
+}
+
+test "one wake a minute" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let first = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "ready")?
+        assert woke_when(mut first, 1, 10)? == .Some(4)
+        let w = waiter(h, "Stop", 10)? // the woken turn ended
+        log(h, 11, "BP-3", "ready")?
+        assert woke(mut w, 11, 200)? == .Some((64, "bullpen · BP-3 ready")) // a minute after the last wake
+    }
+}
+
+test "after an API error it waits five minutes, and says the lost news again" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let first = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "ready")?
+        assert woke_when(mut first, 1, 10)? == .Some(4)
+        let failed = waiter(h, "StopFailure", 10)? // the woken turn failed
+        log(h, 20, "BP-3", "ready")?
+        let said = "bullpen · $AGAIN\nbullpen · BP-2 ready\nbullpen · BP-3 ready"
+        assert woke(mut failed, 10, 1000)? == .Some((304, said.clone()))
+        // it fails again, with nothing new: the same news, five minutes on, not sooner
+        let again = waiter(h, "StopFailure", 310)?
+        assert woke(mut again, 310, 1000)? == .Some((604, said))
+        // a turn that ends well has heard it
+        let well = waiter(h, "Stop", 610)?
+        assert woke(mut well, 610, 2000)? is .None
+        let lone = waiter(h, "StopFailure", 2000)? // an error with no wake before it
+        assert woke(mut lone, 2000, 3000)? is .None
+    }
+}
+
+/// A usage limit noted from second `at` to `resets`, as limit.json has it.
+priv fn limit(at: i64, resets: i64) -> str needs { bp.Sys } fails { bp.Fail } {
+    "{\"at\": \"${stamp(at)?}\", \"resets\": \"${stamp(resets)?}\", \"text\": \"limit\"}"
+}
+
+test "no wake before a usage limit resets" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        bp.files.write("$h/limit.json", limit(0, 500)?)?
+        let w = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "limit")?
+        assert woke_when(mut w, 1, 1000)? == .Some(500)
+    }
+}
+
+test "a model's limit holds the wakes of a coordinator on that model alone" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        bp.files.write("$h/limit.json", "{\"fable\": ${limit(0, 500)?}}")?
+        let other = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "limit")?
+        assert woke_when(mut other, 1, 1000)? == .Some(4)
+        config_with(h, "wake", "\"coordinator_cmd\": [\"claude\", \"--model\", \"fable\"], ")?
+        let after = waiter(h, "Stop", 600)?
+        log(h, 601, "BP-3", "limit")?
+        assert woke_when(mut after, 601, 1000)? == .Some(604)
+        bp.files.write("$h/limit.json", "{\"fable\": ${limit(700, 1500)?}}")?
+        let held = waiter(h, "Stop", 1000)?
+        log(h, 1001, "BP-4", "limit")?
+        assert woke_when(mut held, 1001, 2000)? == .Some(1500)
+    }
+}
+
+test "a usage limit with no known reset paces wakes as an error does" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        bp.files.write("$h/limit.json", "{\"at\": \"${stamp(0)?}\", \"resets\": null, \"text\": \"limit\"}")?
+        set_wait(h, "woke", woke_at(-10)?)?
+        let w = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "ready")?
+        assert woke_when(mut w, 1, 1000)? == .Some(290)
+    }
+}
+
+test "a repeat of triage's line wakes once in fifteen minutes, and rides along" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let a = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "quiet")?
+        assert woke_when(mut a, 1, 10)? == .Some(4)
+        let b = waiter(h, "Stop", 10)?
+        log(h, 180, "BP-2", "quiet")? // the same, 3 minutes on
+        assert woke(mut b, 10, 400)? is .None
+        log(h, 400, "BP-3", "quiet")? // another task's wakes
+        assert woke(mut b, 400, 500)? == .Some((403, "bullpen · BP-2 quiet\nbullpen · BP-3 quiet"))
+        let c = waiter(h, "Stop", 410)?
+        assert woke(mut c, 410, 999)? is .None
+        log(h, 1000, "BP-2", "quiet")? // over 15 minutes after it last woke
+        assert woke_when(mut c, 1000, 1100)? == .Some(1003)
+        // `ready` twice is never a repeat
+        for at in [1100i64, 1200] {
+            let w = waiter(h, "Stop", at - 90)?
+            assert woke(mut w, at - 90, at - 1)? is .None
+            log(h, at, "BP-4", "ready")?
+            assert woke_when(mut w, at, at + 100)? == .Some(at + 3)
+        }
+    }
+}
+
+test "it ends a minute before its timeout" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let quiet = waiter(h, "Stop", 0)?
+        let last: i64 = 86400 - 60
+        assert look_at(mut quiet, last - 1)? == .Wait
+        assert look_at(mut quiet, last)? == .Quit
+        // with news held back by a bound, it hands it over rather than be killed with it
+        set_wait(h, "woke", woke_at(last + 99)?)?
+        let w = waiter(h, "Stop", 100)?
+        log(h, last + 99, "BP-2", "ready")?
+        assert look_at(mut w, last + 99)? == .Wait
+        assert look_at(mut w, last + 100)? is .Wake(_)
+    }
+}
+
+test "a pause ends it, and none starts while paused" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        assert live(wait(h)?, t(0)?)
+        set_wait(h, "paused", .Str(stamp(1)?))?
+        log(h, 1, "BP-2", "ready")?
+        assert look_at(mut w, 5)? == .Quit
+        w.leave()?
+        let after = wait(h)?
+        assert bp.json.has(after, "paused") && !bp.json.has(after, "waiter")
+        assert started(h, "Stop", 6)? is .None
+        assert cursor(h)? == .Some(0)
+    }
+}
+
+test "none starts unless news is wake, or in another pane" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        assert Waiter.take(repo(h)?, "blk9", "Stop", "", TIMEOUT, t(0)?, "$h/limit.json")? is .None
+        for news in ["type", "monitor"] {
+            config(h, news)?
+            assert started(h, "Stop", 0)? is .None
+            assert !bp.json.has(wait(h)?, "waiter")
+        }
+    }
+}
+
+test "it goes when news becomes typed" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        config(h, "type")?
+        log(h, 1, "BP-2", "ready")? // typed as well: not this waiter's to say
+        assert look_at(mut w, 1)? == .Quit
+        assert cursor(h)? == .Some(0)
+    }
+}
+
+test "a reader holding the news lock is left to read" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "ready")?
+        {
+            let held = bp.lock.lock(cmd.news.wake.lock_path(repo(h)?, "c1"))? // a `news --follow`
+            defer bp.lock.release(move held)
+            assert woke(mut w, 1, 30)? is .None
+            cmd.news.read.set_news_cursor(repo(h)?, cmd.news.read.news_size(repo(h)?), "c1")? // it read the line
+        }
+        assert woke(mut w, 30, 60)? is .None
+        log(h, 60, "BP-3", "ready")?
+        assert woke(mut w, 60, 130)? is .Some(_)
+    }
+}
+
+/// A wait file naming the waiter pid, until then.
+priv fn named(pid: i64, until: i64) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    [bp.json.of("waiter", .Dict(in_file(pid, "x", t(until)?, "Stop", "")))]
+}
+
+test "a waiter is live while its process runs and it hasn't expired" {
+    provide { bp.Testing } {
+        let me = std.sys.Process.pid().to_i64()
+        assert live(named(me, 60)?, t(0)?)
+        assert !live(named(me, -60)?, t(0)?)
+        assert !live(named(2147483647, 60)?, t(0)?)
+        assert !live([], t(0)?)
+    }
+}
+
+test "news nobody reads stays unread" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-2", "ready")?
+        // the session died: its end of stderr is closed
+        assert w.step(t(1)?, { _ => false })? == .Wait
+        assert w.step(t(4)?, { _ => false })? == .Quit
+        w.leave()?
+        assert cursor(h)? == .Some(0)
+        assert wait(h)?.is_empty() // no wake noted, and the wait given up
+    }
+}
+
+test "a cursor past the end of a cut log stays when nobody reads" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        log(h, 1, "BP-2", "ready")?
+        let past = cmd.news.read.news_size(repo(h)?) + 500
+        cmd.news.read.set_news_cursor(repo(h)?, past, "c1")? // the log was cut: what's there is new to `bullpen news`
+        set_wait(h, "woke", .Dict([bp.json.of("at", .Str(stamp(0)?)), bp.json.of("from", .Int(0))]))?
+        let w = waiter(h, "StopFailure", 1)?
+        let said = false
+        let step = w.step(
+            t(400)?,
+            { _ =>
+                said = true
+                false
+            },
+        )?
+        assert step == .Quit
+        assert said // it got as far as saying the failed turn's news again
+        assert cursor(h)? == .Some(past)
+    }
+}
+
+test "lines that ask wake it, and one that needs nothing rides along" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        // the keys line, pickup's asks, the queue's "couldn't start", an After line with a
+        // task not rebased, auto-accept's accepts and closes: each wakes it by itself
+        for event in [
+            "keys", "pickup-ask", "queue-failed", "not-rebased", "accepted-elsewhere", "auto-accepted", "auto-closed",
+        ] {
+            let h = home(e, event)?
+            let w = waiter(h, "Stop", 0)?
+            log(h, 1, "BP-2", event)?
+            assert woke(mut w, 1, 60)? == .Some((4, "bullpen · BP-2 $event"))
+        }
+        // the coordinator's own accept, "not auto-accepted (nothing to do ...)", and old logs' lines of the split
+        // events
+        for event in ["accepted", "not-auto-accepted", "pickup", "queue", "rebased"] {
+            let h = home(e, event)?
+            let w = waiter(h, "Stop", 0)?
+            log(h, 1, "BP-2", event)?
+            assert woke(mut w, 1, 120)? is .None
+            log(h, 200, "BP-3", "ready")?
+            assert woke(mut w, 200, 260)? == .Some((203, "bullpen · BP-2 $event\nbullpen · BP-3 ready"))
+        }
+    }
+}
+
+priv fn set_mode(dir: str, mode: str) needs { bp.Sys } fails { bp.Fail } {
+    let _ = bp.proc.run(["chmod", mode.clone(), dir.clone()], true)?
+}
+
+/// Look at both waits, at second `at`.
+priv fn look_all(mut waiters: Vec<Waiter>, at: i64) -> Option<u8> needs { bp.Sys } fails { bp.Fail } {
+    look(mut waiters, t(at)?, { _ => true })?
+}
+
+test "a wake stays one when another wait can't be given up" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let one = home(e, "one")?
+        let two = home(e, "two")?
+        let both: Vec<Waiter> = [waiter(one, "Stop", 0)?, waiter(two, "Stop", 0)?]
+        set_mode(two, "555")?
+        defer { let _ = try set_mode(two, "755") }
+        log(one, 1, "BP-1", "needs")?
+        assert look_all(mut both, 1)? is .None
+        assert look_all(mut both, 10)? == .Some(2)
+        assert bp.json.has(wait(one)?, "woke")
+    }
+}
+
+test "a wake stays one when its own notes can't be written" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        let w = waiter(h, "Stop", 0)?
+        log(h, 1, "BP-1", "needs")?
+        assert look_at(mut w, 1)? == .Wait
+        bp.files.remove("$h/news-c1.wait.lock")?
+        bp.files.make_dirs("$h/news-c1.wait.lock")? // the wait file can't be changed
+        assert look_at(mut w, 10)? is .Wake(_)
+    }
+}
+
+test "nothing is said when the cursor can't be written" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let shut = home(e, "shut")?
+        let open = home(e, "open")?
+        let both: Vec<Waiter> = [waiter(shut, "Stop", 0)?, waiter(open, "Stop", 0)?]
+        // there, as once anything has read its news
+        bp.files.write(cmd.news.wake.lock_path(repo(shut)?, "c1"), "")?
+        log(shut, 1, "BP-9", "needs")?
+        let said: Vec<str> = []
+        {
+            set_mode(shut, "555")?
+            defer { let _ = try set_mode(shut, "755") }
+            for at in [1i64, 10, 11, 20] {
+                if at == 11 { log(open, 11, "BP-1", "needs")? }
+                let code = look(
+                    mut both,
+                    t(at)?,
+                    { lines =>
+                        said.push(lines.clone())
+                        true
+                    },
+                )?
+                assert code == (if at == 20 { .Some(2) } else { .None })
+            }
+        }
+        assert said == ["bullpen · BP-1 needs"]
+        assert cursor(shut)? == .Some(0) // its line is the next reader's
+    }
+}
+
+test "one that fails goes, and the rest wait on" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        for broken in 0..2 {
+            let homes = [home(e, "a$broken")?, home(e, "b$broken")?]
+            let both: Vec<Waiter> = [waiter(homes[0], "Stop", 0)?, waiter(homes[1], "Stop", 0)?]
+            log(homes[broken], 1, "BP-9", "started")?
+            bp.files.write("${homes[broken]}/config.json", "{")?
+            assert look_all(mut both, 1)? is .None
+            assert both.len() == 1
+            log(homes[1 - broken], 2, "BP-1", "needs")?
+            assert look_all(mut both, 2)? is .None
+            assert look_all(mut both, 10)? == .Some(2)
+        }
+        // alone, its error is the hook's
+        let h = home(e, "alone")?
+        let alone: Vec<Waiter> = [waiter(h, "Stop", 0)?]
+        log(h, 1, "BP-9", "started")?
+        bp.files.write("$h/config.json", "{")?
+        let got = try look_all(mut alone, 1)
+        assert got is .Err(_)
+    }
+}
+
+priv fn waited(dir: str) -> Option<Waiter> needs { bp.Sys } fails { bp.Fail } {
+    Waiter.take_waited(repo(dir)?, "blk1", "sess", TIMEOUT)?
+}
+
+test "a wait for Antigravity is paced by its settling alone" {
+    provide { bp.Testing } {
+        let e = bp.testenv.new()?
+        defer bp.testenv.close(move e)
+        let h = home(e, "h")?
+        config_with(h, "wake", "\"coordinator_cmd\": [\"claude\"], ")?
+        assert waited(h)? is .None
+        config_with(h, "wake", "\"coordinator_cmd\": [\"agy\"], ")?
+        for at in [1i64, 11] {
+            let w = waited(h)? ?? { fail bp.said("no wait") }
+            log(h, at, "BP-$at", "ready")?
+            assert woke(mut w, at, at + 9)? == .Some((at + 3, "bullpen · BP-$at ready"))
+        }
+        // it ends once news comes another way, its news left for that
+        let w = waited(h)? ?? { fail bp.said("no wait") }
+        assert w.still_waits()?
+        config_with(h, "type", "\"coordinator_cmd\": [\"agy\"], ")?
+        assert !w.still_waits()?
+        log(h, 21, "BP-4", "ready")?
+        assert look_at(mut w, 21)? == .Quit
+        config_with(h, "wake", "\"coordinator_cmd\": [\"agy\"], ")?
+        let next = waited(h)? ?? { fail bp.said("no wait") }
+        let (_, left) = Waiter.unread(next)?
+        assert left.len() == 1
+    }
+}

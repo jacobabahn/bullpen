@@ -1,0 +1,282 @@
+/// The list as pieces, so moving the selection sends a small image, not the list. The
+/// list's rows are drawn once with nothing selected (the base image, ui/rows.rs's
+/// `unselected`), and the selected task's block (its card and its lines) is an image of
+/// its own over the cells it's in. A block is laid out the same selected or not
+/// (render.rs), so there's one layout, and nothing under the block moves: the base image
+/// is placed as two crops, the cells above the block's and the cells under them. The
+/// base image is a window of the list, kept while the rows shown are in it, so scrolling
+/// moves the crops too: the page when the list changed where it's shown, and two pages
+/// at a page's steps when it scrolls out. So the base image is sent only when what it
+/// shows of the rows shown changes or the list scrolls out of the window, and a j or k
+/// sends the selected block's image (or places one sent before) and moves the two
+/// crops. Every piece draws its rows where they are in the whole list (render's
+/// `Cut::at`), so they match it to the bit.
+///
+/// The list shows only whole rows: the crops end at the cell where the last whole row
+/// ends, that cell is an image of its own (the tail), and the cells after it are empty.
+/// With rows scrolled off above, the first cell is one too (the cap), so nothing of
+/// theirs shows. Everything here is worked out from the rows laid
+/// out (render.rs) and a cell's height; nothing touches the terminal.
+namespace board.image.pieces
+
+/// A window of the list: the pixels [y, y + h) from its top.
+@derive(Copy, Eq, Show)
+pub struct Window {
+    pub y: u32
+    pub h: u32
+}
+
+/// A crop of the base image: the pixel of it that it starts at, the list's cell it's placed on, and
+/// how many cells.
+@derive(Copy, Eq, Show)
+pub struct Crop {
+    pub from: u32
+    pub at: u16
+    pub n: u16
+}
+
+/// Cells of the list: the first, and how many.
+@derive(Copy, Eq, Show)
+pub struct Cells {
+    pub at: u16
+    pub n: u16
+}
+
+/// The list's block of cells, as pieces.
+@derive(Eq, Show)
+pub struct Plan {
+    /// The rows shown, [top, end), and the tasks a page has.
+    pub top: u64
+    pub end: u64
+    pub page: u64
+    /// The rows laid out: the same with nothing selected.
+    pub laid: board.image.render.Laid
+    /// The base image draws the rows as they are: nothing selected is shown.
+    pub whole: bool
+    /// The base image: of the rows [first, past), the first `win_at` pixels down the list, the
+    /// pixels [win_y, win_y + win_h) from the first one's top (window).
+    pub first: u64
+    pub past: u64
+    pub win_at: u32
+    pub win_y: u32
+    pub win_h: u32
+    pub crops: Vec<Crop>
+    /// The selected block's cells, the tail's, and the cap's, drawn from `laid`.
+    pub sel: Option<Cells>
+    pub tail: Option<Cells>
+    pub cap: Option<Cells>
+    /// Where each row shown starts, in pixels from the list's top.
+    pub ys: Vec<u32>
+    pub scroll: board.image.render.Marks
+}
+
+/// Where row i starts, in pixels from the list's top (a row shown).
+pub fn Plan.y(p: Plan, i: u64) -> u32 { p.ys[i - p.top] }
+
+/// How far the first row shown is from the whole list's first (render's `Cut.at`).
+pub fn Plan.at(p: Plan) -> u32 { p.laid.tall(0, p.top) }
+
+/// Lay the list out as pieces in its `rows_n` cells, scrolled from `v.top` to keep
+/// the selection in view; the base image's window is `prev`, the one on the terminal, while the
+/// rows shown are in it.
+pub fn plan(v: board.image.View, c: board.image.render.Canvas, f: draw.font.Fonts, prev: Option<Window>) -> Plan {
+    let ch = c.grid.cell_h
+    let rows_n = v.rows_n
+    let n = v.rows.rows.len()
+    let room = rows_n.to_u32() * ch
+    let laid = board.image.render.lay(v.rows, c, f)
+    let top = board.ui.list.scroll_by(v.rows.rows, v.top, laid.heights, room)
+    let end = board.image.render.fitting(laid, top, room)
+    let page: u64 = 0
+    let ys: Vec<u32> = []
+    let y: u32 = 0
+    for i in top..end {
+        if v.rows.rows[i].is_entry() { page += 1 }
+        ys.push(y)
+        y += laid.heights[i]
+    }
+    let sel = block(v.rows, v.base)
+    if sel is .Some(b) && (b.0 < top || b.0 >= end) { sel = .None }
+    let (first, past, win_y, win_h) = window(laid, top, room, prev)
+    let win_at = laid.tall(0, first)
+    let at0 = laid.tall(0, top) - win_at - win_y
+    // the cells of whole rows
+    let last = std.num.min(y / ch, rows_n.to_u32()).to_u16()
+    let p = Plan {
+        top, end, page: std.num.max(page, 1), laid, whole: sel is .None, first, past, win_at, win_y, win_h, crops: [],
+        sel: .None,
+        tail: .None, cap: .None, ys, scroll: board.image.render.Marks { up: top > 0, down: end < n },
+    }
+    let from: u16 = 0
+    if sel is .Some(b) {
+        // the cells the block is in (its card ends where its last row does): the base
+        // image's are above them and under them, where they were
+        let y_s = p.y(b.0)
+        let at = (y_s / ch).to_u16()
+        let foot = y_s + p.laid.tall(b.0, b.1)
+        from = std.num.min((foot + ch - 1) / ch, rows_n.to_u32()).to_u16()
+        if at > 0 { p.crops.push(Crop { from: at0, at: 0, n: at }) }
+        p.sel = .Some(Cells { at, n: from - at })
+    }
+    // (with nothing selected in view the base image is the list)
+    if last > from { p.crops.push(Crop { from: at0 + from.to_u32() * ch, at: from, n: last - from }) }
+    if last >= from && last < rows_n { p.tail = .Some(Cells { at: last, n: 1 }) }
+    if top > 0 { cap(mut p, ch) }
+    p
+}
+
+/// The selected block in the rows, [first, past): its task's (or item's) row and the
+/// lines under it. None when the rows with nothing selected aren't the same rows but
+/// for the selection (then the list is drawn whole, as the rows are).
+priv fn block(rows: board.ui.rows.Rows, base: board.ui.rows.Rows) -> Option<(u64, u64)> {
+    let n = rows.rows.len()
+    let first: u64 = 0
+    while first < n && !rows.rows[first].is_selected() { first += 1 }
+    if first == n || base.rows.len() != n { return .None }
+    let past = first + 1
+    while past < n && rows.rows[past].is_detail() { past += 1 }
+    for i in 0..n {
+        let same = if i >= first && i < past { alike(rows.rows[i], base.rows[i]) } else { rows.rows[i] == base.rows[i] }
+        if !same { return .None }
+    }
+    .Some((first, past))
+}
+
+/// Are they the same row but for the selection: laid out the same?
+priv fn alike(a: board.ui.rows.Row, b: board.ui.rows.Row) -> bool {
+    match a {
+        .Task(x) => b is .Task(y) && x.title == y.title && x.yours == y.yours && x.age == y.age && x.risk == y.risk &&
+                x.agents == y.agents,
+        .Agent(_) => b is .Agent(_),
+        .Item(x) => b is .Item(y) && x.title == y.title,
+        .Detail(x) => b is .Detail(y) && x.text == y.text && x.lines == y.lines && x.lead == y.lead &&
+                x.stale == y.stale
+            && x.risk == y.risk && x.stat == y.stat,
+        .ItemDetail { text: x, lines: n, .. } => b is .ItemDetail { text: y, lines: m, .. } && x == y && n == m,
+        _ => false,
+    }
+}
+
+/// With rows scrolled off above the list, its first cell is an image of its own (the
+/// cap), drawn from the rows shown: the base image has the rows above too, and what of
+/// theirs reaches down (the card) mustn't show.
+priv fn cap(mut p: Plan, ch: u32) {
+    for i in 0..p.crops.len() {
+        let c = p.crops[i]
+        if c.at != 0 { continue }
+        if c.n > 1 { p.crops[i] = Crop { from: c.from + ch, at: 1, n: c.n - 1 } } else { let _ = try p.crops.remove(i) }
+        p.cap = .Some(Cells { at: 0, n: 1 })
+        return
+    }
+}
+
+/// The base image's window of the rows laid out, for a list scrolled to `top` with
+/// `room` pixels: its rows [first, past), and the pixels from the first one's top it shows. `prev`
+/// (the window on the terminal) while the rows shown are in it. Scrolled out of it, two
+/// pages at a page's steps (`grid`), so scrolling on sends the image again a page on,
+/// not at each row, and the window a page wants is the same however it got there. With
+/// no window (the list changed where it's shown), the page alone, so a change sends what
+/// it did when the image was the page.
+priv fn window(l: board.image.render.Laid, top: u64, room: u32, prev: Option<Window>) -> (u64, u64, u32, u32) {
+    let y0 = l.tall(0, top)
+    let total = l.tall(0, l.heights.len())
+    let w = match prev {
+        .Some(w) => if w.y <= y0 && std.num.min(y0 + room, total) <= w.y + w.h { w } else { grid(y0, room) },
+        .None => Window { y: y0, h: room },
+    }
+    rows_of(l, w)
+}
+
+/// The window of two pages, at a page's steps, that a page starting `y0` pixels down the
+/// list is in.
+pub fn grid(y0: u32, room: u32) -> Window {
+    let room = std.num.max(room, 1)
+    Window { y: y0 / room * room, h: 2 * room }
+}
+
+/// The window of the rows laid out, cut to the list's end: its rows [first, past) (those it
+/// shows, and one more each way for what reaches in), the pixels from the first one's
+/// top it starts at, and its height.
+priv fn rows_of(l: board.image.render.Laid, w: Window) -> (u64, u64, u32, u32) {
+    let n = l.heights.len()
+    let total = std.num.max(l.tall(0, n), 1)
+    let y = std.num.min(w.y, total - 1)
+    let h = std.num.max(std.num.min(w.h, total - y), 1)
+    // the first row that ends past the window's top, and where it starts
+    let first: u64 = 0
+    let at: u32 = 0
+    while first < n && at + l.heights[first] <= y {
+        at += l.heights[first]
+        first += 1
+    }
+    // the first row that starts at its foot or under it
+    let past = first
+    let foot = at
+    while past < n && foot < y + h {
+        foot += l.heights[past]
+        past += 1
+    }
+    if first > 0 {
+        first -= 1
+        at -= l.heights[first]
+    }
+    (first, std.num.min(past + 1, n), y - at, h)
+}
+
+/// The same plan with the base image's window (what drawing ahead sends
+/// before the list scrolls into it; the crops are this plan's).
+pub fn Plan.with_window(p: Plan, w: Window) -> Plan {
+    let (first, past, win_y, win_h) = rows_of(p.laid, w)
+    Plan { first, past, win_at: p.laid.tall(0, first), win_y, win_h, ..p.clone() }
+}
+
+/// Which rows' marks are left out of the list's images, for a sprite to place: one that turns
+/// (with motion), or a task's settling in (its `who`, and since when).
+pub struct Bare {
+    pub motion: bool = false
+    pub settling: Map<str, u64> = Map.new()
+}
+
+pub fn Bare.is(b: Bare, row: board.ui.rows.Row) -> bool {
+    b.motion && match row {
+        .Task(t) => board.image.sprite.turns(t.mark) || b.settling.contains(t.who()),
+        .Item(i) => i.job,
+        _ => false,
+    }
+}
+
+/// When a bare mark's animation began (ms since the board started).
+pub fn Bare.began(b: Bare, row: board.ui.rows.Row) -> u64 {
+    if row is .Task(t) && !board.image.sprite.turns(t.mark) && (try b.settling.get(t.who())) is .Ok(at) {
+        at
+    } else {
+        0
+    }
+}
+
+/// The mark a sprite draws for a row whose mark is bare.
+pub fn sprite_mark(row: board.ui.rows.Row) -> Option<board.ui.rows.Mark> {
+    match row {
+        .Task(t) => .Some(t.mark.clone()),
+        .Item(i) => if i.job { .Some(.Job) } else { .None },
+        _ => .None,
+    }
+}
+
+/// Where row i's mark's centre is, in whole pixels from the list's top.
+pub fn mark_y(p: Plan, i: u64, c: board.image.render.Canvas) -> u32 {
+    p.y(i) + board.image.render.mark_at(c).1.floor().to_u32()
+}
+
+/// The rows of `p.laid` an image of the list's cells shows, each with where it starts in it: what
+/// that image's key hashes.
+pub fn rows_in(p: Plan, c: board.image.render.Canvas, cells: Cells) -> Vec<(u64, i64)> {
+    let ch = c.grid.cell_h.to_i64()
+    let (y0, y1) = (cells.at.to_i64() * ch, (cells.at + cells.n).to_i64() * ch)
+    let out: Vec<(u64, i64)> = []
+    for i in p.top..p.end {
+        let y = p.y(i).to_i64()
+        if y < y1 && y + p.laid.heights[i].to_i64() > y0 { out.push((i, y - y0)) }
+    }
+    out
+}

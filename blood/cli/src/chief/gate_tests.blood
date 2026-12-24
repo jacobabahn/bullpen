@@ -1,0 +1,28 @@
+/// Tests of gate.blood.
+namespace cmd.chief.gate
+
+test "the reason is taken off an act's arguments, before a double dash" {
+    provide { bp.Testing } {
+        let a: Vec<str> = ["BP-3", "--reason", "you asked", "--force"]
+        take_reason(mut a)
+        assert a == ["BP-3", "--force"] && reason() == "you asked"
+        let b: Vec<str> = ["--reason=it's done", "BP-4"]
+        take_reason(mut b)
+        assert b == ["BP-4"] && reason() == "it's done"
+        let c: Vec<str> = ["BP-5", "--", "--reason", "x"]
+        take_reason(mut c)
+        assert c == ["BP-5", "--", "--reason", "x"]
+    }
+}
+
+test "an act is named as doing it" {
+    let doing = [
+        ("accept", "accepting"), ("close", "closing"), ("drop", "dropping"), ("revert", "reverting"),
+        ("resume", "resuming"), ("answer", "answering"), ("reply", "replying"), ("start", "starting"),
+    ]
+    for d in doing { assert ing(d.0) == d.1 }
+}
+
+test "outside the chief's pane nothing is cleared, and news says nothing of it" {
+    provide { bp.Testing } { assert !cleared() && by() == "" }
+}

@@ -1,0 +1,74 @@
+namespace bp.coordinators
+
+priv fn o(v: str) -> Vec<bp.json.Field> {
+    let val: bp.json.Value = bp.json.parse(v) ?? .Null
+    match val {
+        .Dict(d) => d,
+        _ => [],
+    }
+}
+
+priv fn ids(cs: Vec<[bp.json.Field]>) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..cs.len() {
+        out.push(bp.json.s(cs[i], "id").to_owned())
+    }
+    out
+}
+
+priv fn task(owner: str) -> Vec<bp.json.Field> {
+    if owner.is_empty() {
+        o("{\"id\": \"BP-1\", \"coordinator\": null}")
+    } else {
+        o("{\"id\": \"BP-1\", \"coordinator\": \"$owner\"}")
+    }
+}
+
+test "the list is oldest first and skips what isnt a coordinator" {
+    let cfg = o("{\"coordinators\": [{\"id\": \"c1\"}, \"x\", {\"id\": \"c2\"}]}")
+    assert ids(list(cfg)) == ["c1", "c2"]
+    assert list(o("{}")).is_empty()
+}
+
+priv fn alive_all(_: [bp.json.Field]) -> bool fails { bp.Fail } { true }
+
+priv fn alive_not_c2(c: [bp.json.Field]) -> bool fails { bp.Fail } { bp.json.s(c, "id") != "c2" }
+
+priv fn alive_none(_: [bp.json.Field]) -> bool fails { bp.Fail } { false }
+
+test "its running owner sees to a task else every running coordinator" {
+    let cfg = o("{\"coordinators\": [{\"id\": \"c1\"}, {\"id\": \"c2\"}, {\"id\": \"c3\"}]}")
+    let got = sees_to(list(cfg), task("c2"), alive_all)?
+    assert ids(got) == ["c2"]
+    let gone = sees_to(list(cfg), task("c2"), alive_not_c2)?
+    assert ids(gone) == ["c1", "c3"]
+    let unknown = sees_to(list(cfg), task("c9"), alive_all)?
+    assert ids(unknown) == ["c1", "c2", "c3"]
+    let none_owner = sees_to(list(cfg), task(""), alive_not_c2)?
+    assert ids(none_owner) == ["c1", "c3"]
+    let none = sees_to(list(cfg), task("c1"), alive_none)?
+    assert none.is_empty()
+}
+
+test "a non-list coordinators setting is no coordinators" {
+    assert list(o("{\"coordinators\": \"c1\"}")).is_empty()
+    assert list(o("{\"coordinators\": {\"id\": \"c1\"}}")).is_empty()
+    assert list(o("{\"coordinators\": []}")).is_empty()
+}
+
+priv fn alive_fails_c2(c: [bp.json.Field]) -> bool fails { bp.Fail } {
+    if bp.json.s(c, "id") == "c2" { fail bp.said("gone") }
+    true
+}
+
+test "an alive failure propagates" {
+    let cfg = o("{\"coordinators\": [{\"id\": \"c1\"}, {\"id\": \"c2\"}, {\"id\": \"c3\"}]}")
+    let err = try {
+        let _ = sees_to(list(cfg), task(""), alive_fails_c2)?
+        false
+    } catch {
+        bp.Fail.Said { msg } => msg == "gone",
+        _ => false,
+    }
+    assert err
+}

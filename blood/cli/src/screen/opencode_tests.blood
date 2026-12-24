@@ -1,0 +1,186 @@
+/// Screens as OpenCode 2.5.1 draws them, captured from a real `opencode` at 120×40 in a
+/// scratch folder (input/opencode_*; the `.vt` ones in colour).
+namespace cmd.screen.opencode
+
+priv fn input(name: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text("../cli/src/screen/tests/input/$name")?
+    } catch {
+        std.sys.IoError { .. } => {
+            assert false
+            return ""
+        },
+        std.Malformed { .. } => {
+            assert false
+            return ""
+        },
+    }
+}
+
+priv fn opts(p: cmd.screen.prompt.Prompt) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    for (k, l) in p.options { out.push((k.clone(), l.clone())) }
+    out
+}
+
+priv fn must(move o: Option<cmd.screen.prompt.Prompt>) -> cmd.screen.prompt.Prompt fails { NotFound } {
+    o ?? { fail NotFound {} }
+}
+
+priv fn replacen1(s: str, from: str, to: str) -> str {
+    let at = match (try s.find(from)) {
+        .Ok(v) => v,
+        .Err(_) => return s.clone(),
+    }
+    "${s[..at]}$to${s[at + from.len()..]}"
+}
+
+priv fn skip_join(text: str, n: u64) -> str {
+    let lines = bp.rs.lines(text)
+    let start = if lines.len() > n { n } else { lines.len() }
+    let out = ""
+    let i = start
+    while i < lines.len() {
+        if i > start { out.push("\n") }
+        out.push(lines[i])
+        i += 1
+    }
+    out
+}
+
+test "its box is read empty or with a draft" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let idle = input("opencode_idle.txt")
+        assert typed_in(idle) == .Some("")
+        assert !has_draft(idle) && !shows_menu(idle)
+        let draft = input("opencode_idle_draft.txt")
+        assert typed_in(draft) == .Some("a half-typed draft")
+        assert has_draft(draft)
+        let new = replacen1(
+            idle,
+            "┃\n  ┃\n  ┃  Build",
+            "┃\n  ┃  Ask anything… \"Fix a TODO in the codebase\"\n  ┃  Build",
+        )
+        assert typed_in(new) == .Some("")
+    }
+}
+
+test "a turn runs while its footer says esc interrupts" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in [
+            "opencode_working_shell",
+            "opencode_steered",
+            "opencode_esc_again",
+            "opencode_subagent_woke",
+        ] {
+            let file = "$name.txt"
+            assert state(input(file)) == .Some("working")
+        }
+        for name in ["opencode_idle", "opencode_idle_draft", "opencode_subagents_idle"] {
+            let file = "$name.txt"
+            assert state(input(file)) == .Some("idle")
+        }
+        for name in [
+            "opencode_ask",
+            "opencode_ask_several",
+            "opencode_ask_submit",
+            "opencode_permission",
+        ] {
+            let file = "$name.txt"
+            assert state(input(file)) == .Some("blocked")
+        }
+        assert state("some other program's screen\n$ \n") == .None
+    }
+}
+
+test "one escape arms its interrupt and its footer says so" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert interrupt_armed(input("opencode_esc_again.txt"))
+        for name in ["opencode_working_shell", "opencode_steered", "opencode_idle"] {
+            let file = "$name.txt"
+            assert !interrupt_armed(input(file))
+        }
+    }
+}
+
+test "its shells are counted and its sub agents are not" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert shell_running(input("opencode_working_shell.txt"))
+        assert shell_running(input("opencode_esc_again.txt"))
+        assert !shell_running(input("opencode_subagents_idle.txt"))
+        assert !shell_running(input("opencode_idle.txt"))
+    }
+}
+
+test "a question is answered by its digit and its own answer is left out" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let p = must(read_menu(input("opencode_ask.txt")))?
+        assert p.question == "Which color do you prefer?"
+        assert opts(p) == [("1", "Red"), ("2", "Blue"), ("3", "Green")]
+        assert p.chosen == .None
+        assert p.checked == .None
+        let again = must(read_menu(input("opencode_ask.vt")))?
+        assert again == p
+    }
+}
+
+test "several answers say which are checked under one id" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let before = must(read_menu(input("opencode_ask_several.txt")))?
+        assert before.question == "Which fruits do you like?"
+        assert opts(before) == [("1", "Apple"), ("2", "Banana"), ("3", "Cherry")]
+        assert before.checked == .Some([])
+        let after = must(read_menu(input("opencode_ask_toggled.txt")))?
+        assert after.checked == .Some(["1", "3"])
+        assert after.id == before.id
+        assert read_menu(input("opencode_ask_submit.txt")) == .None
+        assert shows_menu(input("opencode_ask_submit.txt"))
+    }
+}
+
+test "a permission is its buttons and the one chosen by its colour" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let p = must(read_menu(input("opencode_permission.vt")))?
+        assert p.question == "Permission required: Read .env"
+        assert opts(p) == [("1", "Allow once"), ("2", "Always allow"), ("3", "Reject")]
+        assert p.chosen == .Some(0)
+        let moved = replacen1(
+            input("opencode_permission.vt"),
+            "\x1b[48;2;35;52;75m Allow once \x1b[48;2;32;32;32m  Always allow ",
+            " Allow once   \x1b[48;2;35;52;75mAlways allow\x1b[48;2;32;32;32m ",
+        )
+        let q = must(read_menu(moved))?
+        assert q.chosen == .Some(1)
+        assert q.id == p.id
+        assert must(read_menu(input("opencode_permission.txt")))?.chosen == .None
+    }
+}
+
+test "a live screen has enough with its box or its menus heading" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let idle = input("opencode_idle.txt")
+        assert on_screen(idle)
+        let cut = skip_join(idle, 33)
+        assert !on_screen(cut)
+        assert on_screen(input("opencode_ask.txt"))
+        let ask = input("opencode_ask.txt")
+        let menu = skip_join(ask, 27)
+        assert !on_screen(menu)
+    }
+}

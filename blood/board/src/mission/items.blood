@@ -1,0 +1,250 @@
+/// What mission control lists, apart from how it draws it: the chief's asks that wait,
+/// then every repo's tasks as one inbox (what needs you, then what's ready, longest wait
+/// first), then each repo with its coordinators and its other open tasks in the board's
+/// order. All of it comes from the fleet snapshot (bullpen_core::fleet).
+namespace board.mission.items
+
+/// A task on the screen: fleet.repos[repo].open[task].
+@derive(Copy, Eq, Show)
+pub struct Item {
+    pub repo: u64
+    pub task: u64
+}
+
+@derive(Copy, Eq, Show)
+pub enum Pick {
+    Task(Item)
+    Ask(u64)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Head { Asks, NeedsYou, Ready }
+
+/// A part's heading as text: "NEEDS YOU".
+pub fn Head.text(h: Head) -> str {
+    match h {
+        .Asks => "THE CHIEF ASKS",
+        .NeedsYou => "NEEDS YOU",
+        .Ready => "READY",
+    }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Row {
+    Head(Head)
+    Ask(u64)
+    /// A task; in the inbox it names its repo.
+    Task { item: Item, inbox: bool }
+    /// A repo's line: its name, root, coordinators and how many are open.
+    Repo(u64)
+    Gap
+}
+
+/// The chief's asks that wait.
+pub fn asks(f: bp.fleet.Fleet) -> Vec<[bp.json.Field]> from { f } {
+    let out: Vec<[bp.json.Field]> = []
+    if f.chief is .Some(c) { for i in 0..c.asks.len() { out.push(c.asks[i].view_of()) } }
+    out
+}
+
+pub fn status(t: bp.fleet.TaskState) -> view str from { t } { bp.json.s(t.task, "status") }
+
+pub fn id(t: bp.fleet.TaskState) -> view str from { t } { bp.json.s(t.task, "id") }
+
+/// Is it in the inbox: it needs you (needs, stopped), or waits on your
+/// accept or close (ready, finished): core's rules, by status.
+pub fn in_inbox(t: bp.fleet.TaskState) -> bool {
+    let st = status(t)
+    bp.task.needs_you(st) || bp.task.awaits_accept(st)
+}
+
+/// When it entered its current status, for "longest wait first"; one that isn't known sorts last.
+priv fn since(t: bp.fleet.TaskState) -> (bool, i64) needs { bp.Sys } {
+    if bp.task.stamp(t.task) is .Some(at) && bp.timeutil.parse(at) is .Some(when) { return (false, when.ns) }
+    (true, 0)
+}
+
+priv struct Waits {
+    at: (bool, i64)
+    item: Item
+}
+
+/// The inbox's tasks of this part, every repo's, longest wait first
+/// (the order `go --next --all-repos` takes), then by repo and the board's order.
+priv fn inbox_part(f: bp.fleet.Fleet, head: Head) -> Vec<Item> needs { bp.Sys } {
+    let found: Vec<Waits> = []
+    for ri in 0..f.repos.len() {
+        for ti in 0..f.repos[ri].open.len() {
+            let st = status(f.repos[ri].open[ti])
+            let is_in = if head is .NeedsYou { bp.task.needs_you(st) } else { bp.task.awaits_accept(st) }
+            if is_in { found.push(Waits { at: since(f.repos[ri].open[ti]), item: Item { repo: ri, task: ti } }) }
+        }
+    }
+    // a stable sort: same-time tasks keep the repos' and the board's order
+    found.sort_by_key { w => w.at }
+    [w.item for w in found]
+}
+
+pub fn rows(f: bp.fleet.Fleet) -> Vec<Row> needs { bp.Sys } {
+    let rows: Vec<Row> = []
+    let n = asks(f).len()
+    if n > 0 {
+        rows.push(.Head(.Asks))
+        for i in 0..n { rows.push(.Ask(i)) }
+    }
+    let parts: [Head; 2] = [.NeedsYou, .Ready]
+    for head in parts {
+        let items = inbox_part(f, head)
+        if !items.is_empty() { rows.push(.Head(head)) }
+        for item in items { rows.push(.Task { item, inbox: true }) }
+    }
+    for ri in 0..f.repos.len() {
+        if !rows.is_empty() { rows.push(.Gap) }
+        rows.push(.Repo(ri))
+        for ti in 0..f.repos[ri].open.len() {
+            if !in_inbox(f.repos[ri].open[ti]) { rows.push(.Task { item: Item { repo: ri, task: ti }, inbox: false }) }
+        }
+    }
+    rows
+}
+
+pub fn picks(rows: [Row]) -> Vec<Pick> {
+    let out: Vec<Pick> = []
+    for r in rows {
+        match r {
+            .Task { item, .. } => out.push(.Task(item)),
+            .Ask(n) => out.push(.Ask(n)),
+            _ => {},
+        }
+    }
+    out
+}
+
+pub fn needs_you_at(f: bp.fleet.Fleet, p: Pick) -> bool {
+    match p {
+        .Ask(_) => true,
+        .Task(i) => bp.task.needs_you(status(f.repos[i.repo].open[i.task])),
+    }
+}
+
+pub fn ask_act(a: [bp.json.Field]) -> str {
+    let out = "${bp.json.s(a, "act")} "
+    let on = ""
+    for w in [bp.json.s(a, "task"), bp.json.s(a, "coordinator")] {
+        if w.is_empty() { continue }
+        if !on.is_empty() { on.push(" ") }
+        on.push(w)
+    }
+    out.push(on)
+    "${bp.rs.trim_end(out)}"
+}
+
+pub fn ask_detail(a: [bp.json.Field]) -> str {
+    let rule = "asks first: ${bp.json.s(a, "rule")}"
+    let why = bp.json.s(a, "why")
+    if why.is_empty() { rule } else { "$why · $rule" }
+}
+
+/// The totals on the top line: needs you, ready, running (working or in review), open,
+/// and how many repos.
+@derive(Copy, Eq, Show)
+pub struct Totals {
+    pub needs: u64 = 0
+    pub ready: u64 = 0
+    pub running: u64 = 0
+    pub open: u64 = 0
+    pub repos: u64 = 0
+    /// Coordinators blocked on a question in their panes.
+    pub blocked: u64 = 0
+    pub asks: u64 = 0
+}
+
+pub fn totals(f: bp.fleet.Fleet) -> Totals {
+    let t = Totals { repos: f.repos.len(), asks: asks(f).len() }
+    for r in f.repos {
+        t.needs += r.counts.needs
+        t.ready += r.counts.ready
+        t.running += r.counts.running
+        t.open += r.open.len()
+        for c in r.coordinators { if c.word() == "blocked" { t.blocked += 1 } }
+    }
+    t
+}
+
+/// Is one of a repo's coordinators blocked on a question in its pane: it waits on you.
+pub fn coordinator_blocked(r: bp.fleet.RepoState) -> bool { r.coordinators.any(|c| c.word() == "blocked") }
+
+pub fn asks_words(n: u64) -> str { if n == 1 { "1 ask from the chief" } else { "$n asks from the chief" } }
+
+pub fn totals_words(t: Totals) -> str {
+    let parts: Vec<str> = []
+    if t.asks > 0 { parts.push(asks_words(t.asks)) }
+    if t.blocked > 0 { parts.push(blocked_words(t.blocked)) }
+    if t.needs > 0 { parts.push(bp.words.count_phrase(t.needs, "needs")) }
+    if t.ready > 0 { parts.push(bp.words.count_phrase(t.ready, "ready")) }
+    if t.running > 0 {
+        parts.push("${t.running} of ${t.open} running")
+    } else if t.open > 0 {
+        parts.push("${t.open} open")
+    }
+    parts.push(repos_words(t.repos))
+    std.text.join(parts, " · ")
+}
+
+pub fn blocked_words(n: u64) -> str { if n == 1 { "1 coordinator blocked" } else { "$n coordinators blocked" } }
+
+pub fn repos_words(n: u64) -> str { if n == 1 { "1 repo" } else { "$n repos" } }
+
+pub fn totals_marks(t: Totals) -> str {
+    let parts: Vec<str> = []
+    if t.asks > 0 { parts.push("?${t.asks}") }
+    if t.blocked > 0 { parts.push("c●${t.blocked}") }
+    if t.needs > 0 { parts.push("●${t.needs}") }
+    if t.ready > 0 { parts.push("✔${t.ready}") }
+    if t.open > 0 { parts.push("${t.running}/${t.open}") }
+    std.text.join(parts, " ")
+}
+
+/// A coordinator's mark and word: "●" working, "●" blocked (at a question in its pane),
+/// "○" idle, "✕" gone, "?" when its note can't be read.
+pub fn coordinator_mark(c: bp.fleet.Coordinator) -> str {
+    match c.word() {
+        "working" | "blocked" => "●",
+        "gone" => "✕",
+        "unknown" => "?",
+        _ => "○",
+    }
+}
+
+/// A repo's coordinators in words: "c3 ● working", "c1 ○ idle, c2 ✕ gone", or
+/// "no coordinator". `short`: marks only ("c3 ●").
+pub fn coordinators_words(r: bp.fleet.RepoState, short: bool) -> str {
+    if r.coordinators.is_empty() { return "no coordinator" }
+    let out = ""
+    for c in r.coordinators {
+        if !out.is_empty() { out.push(", ") }
+        out.push("${c.id} ${coordinator_mark(c)}")
+        if !short { out.push(" ${c.word()}") }
+    }
+    out
+}
+
+/// How many of a repo's tasks are open, in words: "5 open", "nothing open"; with the
+/// task files that don't parse: "5 open · 1 file doesn't parse".
+pub fn open_words(r: bp.fleet.RepoState) -> str {
+    let open = if r.open.is_empty() { "nothing open" } else { "${r.open.len()} open" }
+    match r.broken.len() {
+        0 => open,
+        1 => "$open · 1 file doesn't parse",
+        n => "$open · $n files don't parse",
+    }
+}
+
+pub fn tilde(path: str) -> str needs { bp.Sys } {
+    let home = bp.Env.var("HOME") ?? ""
+    if !home.is_empty() && path.starts_with(home) {
+        let rest: view str = path[home.len()..]
+        if rest.is_empty() || rest.starts_with("/") { return "~$rest" }
+    }
+    "$path"
+}

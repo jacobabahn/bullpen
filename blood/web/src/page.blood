@@ -1,0 +1,143 @@
+/// The page's files (web/src/page/), compiled in by pages.c, and the screen's stylesheet, made by
+/// screen.blood: each is served at its own name, the page itself at `/`. A script is added by
+/// writing it, naming it here, in pages.c (in the same order) and in index.html. Also the page's
+/// version, made from those files: index.html has the one it was served with, and each event
+/// stream says the server's, so an open page knows when there's another (page/update.js). And its
+/// icons (docs/web.md, Icons): favicon.svg, and the PNGs and the ICO that web/icons/make.py draws,
+/// among them `/favicon.ico`, which browsers ask for unbidden.
+namespace web.page
+
+const HTML: str = "text/html; charset=utf-8"
+const JS: str = "text/javascript; charset=utf-8"
+pub const CSS: str = "text/css; charset=utf-8"
+pub const SVG: str = "image/svg+xml"
+const PNG: str = "image/png"
+const ICO: str = "image/x-icon"
+
+/// Each file: where it's served and its type, in pages.c's order.
+pub const FILES: [(str, str); 48] = [
+    ("/", HTML),
+    ("/app.css", CSS),
+    ("/rows.css", CSS),
+    ("/cards.css", CSS),
+    ("/mission.css", CSS),
+    ("/panels.css", CSS),
+    ("/agents.css", CSS),
+    ("/themes.css", CSS),
+    ("/themes.js", JS),
+    ("/base.js", JS),
+    ("/width.js", JS),
+    ("/bars.js", JS),
+    ("/lanes.js", JS),
+    ("/sections.js", JS),
+    ("/side.js", JS),
+    ("/agents.js", JS),
+    ("/subcard.js", JS),
+    ("/order.js", JS),
+    ("/chat.js", JS),
+    ("/news.js", JS),
+    ("/head.js", JS),
+    ("/strip.js", JS),
+    ("/stream.js", JS),
+    ("/act.js", JS),
+    ("/confirm.js", JS),
+    ("/handoff.js", JS),
+    ("/drawers.js", JS),
+    ("/tour.js", JS),
+    ("/sends.js", JS),
+    ("/steer.js", JS),
+    ("/cards.js", JS),
+    ("/composer.js", JS),
+    ("/suggest.js", JS),
+    ("/working.js", JS),
+    ("/term.js", JS),
+    ("/inbox.js", JS),
+    ("/chief.js", JS),
+    ("/mission.js", JS),
+    ("/tabs.js", JS),
+    ("/panels.js", JS),
+    ("/jump.js", JS),
+    ("/keys.js", JS),
+    ("/update.js", JS),
+    ("/app.js", JS),
+    ("/favicon.svg", SVG),
+    ("/favicon-32.png", PNG),
+    ("/favicon.ico", ICO),
+    ("/apple-touch-icon.png", PNG),
+]
+
+pub shareable extern service C {
+    fn len(which: u32) -> u32 = "bullpen_page_len";
+    fn copy(which: u32, mut into: [u8]) = "bullpen_page_copy";
+}
+
+/// The bytes of FILES[which], as they are in page/.
+priv fn raw(which: u64) -> std.bytes.Bytes needs { web.Web } {
+    let out = std.bytes.Bytes.zeroed(C.len(which.to_u32()).to_u64()).into_vec()
+    C.copy(which.to_u32(), mut out)
+    std.bytes.Bytes.from_vec(out)
+}
+
+/// The page itself, as it's served.
+pub fn front() -> str needs { web.Web } { body(0).into_str_lossy() }
+
+/// Each file's type.
+pub fn kinds() -> Vec<str> {
+    let out: Vec<str> = []
+    for (_, kind) in FILES { out.push(kind.clone()) }
+    out
+}
+
+/// A file's bytes as it's served: a text's `{{version}}` (index.html's, the first) is the version.
+pub fn body(which: u64) -> std.bytes.Bytes needs { web.Web } {
+    let bytes = raw(which)
+    if which > 0 { return bytes }
+    let text = bytes.into_str_lossy()
+    std.bytes.Bytes.from_vec(std.bytes.of_str(text.replace("{{version}}", version())))
+}
+
+/// The version of the page this program serves: another only when a file of page/ is.
+pub fn version() -> str needs { web.Web } {
+    if bp.Mem.get("web.page.version") is .Some(.Str(v)) { return v }
+    let names: Vec<str> = []
+    for f in FILES { names.push(f.0.clone()) }
+    let h = std.hash.fnv1a(b"")
+    // a file at a time: all of them at once is memory the server then keeps
+    for i in in_order(names) { h = hashed(h, names[i], raw(i)) }
+    let v = shown(h)
+    let _ = bp.Mem.swap("web.page.version", .Some(.Str(v.clone())))
+    v
+}
+
+/// Where each name is, in the names' order.
+priv fn in_order(names: [str]) -> Vec<u64> {
+    let order: Vec<u64> = []
+    for i in 0..names.len() {
+        let at = order.len()
+        while at > 0 && names[i] < names[order[at - 1]] { at -= 1 }
+        order.insert(at, i) ?? ()
+    }
+    order
+}
+
+/// The 64-bit FNV-1a hash so far, and a file's name and bytes.
+priv fn hashed(h: u64, name: str, bytes: std.bytes.Bytes) -> u64 {
+    let out = std.hash.fnv1a_from(h, name)
+    out = std.hash.fnv1a_from(out, b"\0")
+    out = std.hash.fnv1a_from(out, bytes.view_of())
+    std.hash.fnv1a_from(out, b"\0")
+}
+
+priv fn shown(h: u64) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_hex(h, 16, .Lower)
+    out.into_str_lossy()
+}
+
+/// `/screen.css`: the classes of a pane's screen, made once.
+pub fn screen_css() -> str needs { web.Web } {
+    if bp.Mem.get("web.page.screen_css") is .Some(.Str(v)) { return v }
+    let v = web.screen.css()
+    let _ = bp.Mem.swap("web.page.screen_css", .Some(.Str(v.clone())))
+    v
+}

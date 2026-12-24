@@ -1,0 +1,437 @@
+/// The images on the terminal, and where each is placed: a frame says the images it
+/// wants (what each shows, as a key, and its placements), and only what changed is
+/// written. The frame's new images are all sent before any placement moves, and the
+/// old ones taken off after, so an update doesn't flicker or leave cells blank; a
+/// placement that moved is placed again (a few dozen bytes, the image isn't sent); one
+/// no longer wanted is taken off, and an image the frame doesn't want is hidden, its
+/// data kept to place again.
+///
+/// An image a frame replaces isn't deleted at once: the last few are kept on the
+/// terminal, hidden (at most KEEP of them, one of the list's base images, which are
+/// big, and all the images, shown and kept, under bullpen-draw's `cut::BUDGET` bytes),
+/// so going back to what one showed (k after j) only places it again; the oldest is
+/// deleted past that. Images drawn ahead (`preload`, what a j or k would want next) are
+/// kept the same way, sent but not placed. All of them are deleted when the board is
+/// text again or quits.
+///
+/// The budget is because Rex's terminal keeps 128 MiB of images a pane (`cut::QUOTA`)
+/// and deletes the oldest not on screen past that without a word: an image the board
+/// believes it kept would be placed and show nothing. So the board deletes the oldest it
+/// keeps itself, before it sends what would take it past the budget, and what it hasn't
+/// deleted is there to place.
+///
+/// An image over the terminal's limit (bullpen-draw's cut.rs: Rex draws none over
+/// 10,000,000 bytes, and the list's window of two pages is several times that on a tall
+/// pane) is sent as pieces, each an image of its own with its own ID, and each placement
+/// of it is placed as its pieces' (`cut::split`), so it shows as one image would.
+namespace board.image.shown
+
+@derive(Eq, Hash, Ord, Show)
+pub enum Slot {
+    /// The top line.
+    Head
+    /// The list's rows with nothing selected (pieces.blood), placed as crops.
+    List
+    /// The bottom rows.
+    Foot
+    /// The page beside mission control's list.
+    Side
+    /// The selected block's cells, the cell where the last whole row ends, and the
+    /// list's first cell when rows are scrolled off above it.
+    Sel
+    Tail
+    Cap
+    /// A small image placed over the list: a mark's frames, the scroll marks.
+    Sprite(board.image.sprite.Sprite)
+}
+
+/// An image a frame wants: what it shows, the image when it's to be sent (what it shows
+/// changed: its pieces' PNGs), and its placements of the whole image (their `id` is
+/// filled in here).
+pub struct Want {
+    pub slot: Slot
+    pub key: u64
+    pub png: Option<draw.cut.Pngs>
+    pub places: Vec<draw.kitty.Place>
+}
+
+/// An image on the terminal.
+pub struct Shown {
+    pub slot: Slot
+    /// Its pieces' IDs (the first is the image's), where each is in it, and the cell.
+    pub ids: Vec<u32>
+    pub cut: Vec<draw.cut.Piece>
+    pub cell: draw.cut.Cell
+    /// What it shows: a hash of what it draws, the size, the colours and the cells.
+    pub key: u64
+    /// Its placements of the whole image, by their number (`p`) in order.
+    pub places: Vec<draw.kitty.Place>
+    /// Its pixels, its pieces'.
+    pub px: u64
+}
+
+/// The images kept on the terminal, hidden, at most (besides `draw.cut.BUDGET` bytes for
+/// all of them and those shown).
+pub const KEEP: u64 = 16
+
+/// The images sent, by slot in order; those kept, hidden, the latest first; the next ID to give one.
+pub struct Screen {
+    pub shown: Vec<Shown> = []
+    pub kept: Vec<Shown> = []
+    pub next_id: u32
+    pub first: u32
+}
+
+/// Images get IDs from `first` up.
+pub fn Screen.new(first: u32) -> Screen { Screen { next_id: first, first } }
+
+/// Is the slot's image this one, or one kept (so it needn't be drawn)?
+pub fn Screen.has(s: Screen, slot: Slot, key: u64) -> bool {
+    for x in s.shown {
+        if x.slot == slot && x.key == key { return true }
+    }
+    for x in s.kept {
+        if x.slot == slot && x.key == key { return true }
+    }
+    false
+}
+
+/// Would an image of `px` pixels fit under the budget beside the images shown and
+/// those kept but the list's (which a list's image kept replaces)?
+pub fn Screen.fits(s: Screen, px: u64) -> bool {
+    let used: u64 = 0
+    for x in s.shown { used += x.px * 4 }
+    for x in s.kept {
+        if x.slot != .List { used += x.px * 4 }
+    }
+    used + px * 4 <= draw.cut.BUDGET
+}
+
+/// Show what a frame wants, in three steps, so nothing is left blank meanwhile: every
+/// new image sent (which shows nothing yet), then every placement placed, moved or
+/// taken off and the images the frame doesn't want hidden, then the images replaced
+/// taken off and kept. A j or k's new block is up before the list's crops move around
+/// it; one kept (or drawn ahead) is only placed.
+pub fn Screen.show(mut s: Screen, move wants: Vec<Want>, mut out: std.bytes.Bytes) {
+    let old: Vec<Shown> = []
+    for w in wants {
+        let same_shown = false
+        for x in s.shown {
+            if x.slot == w.slot && x.key == w.key { same_shown = true }
+        }
+        if same_shown { continue }
+        let pos: Option<u64> = .None
+        for j in 0..s.kept.len() {
+            if s.kept[j].slot == w.slot && s.kept[j].key == w.key {
+                pos = .Some(j)
+                break
+            }
+        }
+        let new: Shown = if pos is .Some(i) {
+            s.kept.remove(i) ?? bp.never("a kept image")
+        } else if w.png is .Some(png) {
+            s.send(png, w.key, mut out, w.slot)
+        } else {
+            continue
+        }
+        let oi: Option<u64> = .None
+        for j in 0..s.shown.len() {
+            if s.shown[j].slot == w.slot {
+                oi = .Some(j)
+                break
+            }
+        }
+        if oi is .Some(j) {
+            old.push(s.shown.remove(j) ?? bp.never("a shown image"))
+        }
+        let at: u64 = 0
+        while at < s.shown.len() && s.shown[at].slot.cmp(w.slot) is .Less { at += 1 }
+        s.shown.insert(at, new) ?? bp.never("a shown image")
+    }
+    for w in wants {
+        s.place(w, mut out)
+    }
+    for i in 0..s.shown.len() {
+        let wanted = false
+        for w in wants {
+            if w.slot == s.shown[i].slot { wanted = true }
+        }
+        if !wanted && !s.shown[i].places.is_empty() {
+            s.shown[i].hide(mut out)
+        }
+    }
+    for prev in move old {
+        s.keep(move prev, mut out)
+    }
+}
+
+/// Send the images a frame may want next (a j's or a k's), not placed: kept, so that
+/// frame only places them.
+pub fn Screen.preload(mut s: Screen, move wants: Vec<Want>, mut out: std.bytes.Bytes) {
+    // those kept already are the latest now, so sending the others doesn't drop them
+    for w in wants {
+        let pos: Option<u64> = .None
+        for j in 0..s.kept.len() {
+            if s.kept[j].slot == w.slot && s.kept[j].key == w.key {
+                pos = .Some(j)
+                break
+            }
+        }
+        if pos is .Some(i) {
+            let it = s.kept.remove(i) ?? bp.never("a kept image")
+            s.kept.insert(0, move it) ?? bp.never("a kept image")
+        }
+    }
+    for w in wants {
+        if w.png is .Some(png) && !s.has(w.slot, w.key) {
+            let made = s.send(png, w.key, mut out, w.slot)
+            s.keep(move made, mut out)
+        }
+    }
+}
+
+/// The ID of the image the slot shows (its first piece's).
+pub fn Screen.id(s: Screen, slot: Slot) -> Option<u32> {
+    for x in s.shown {
+        if x.slot == slot { return .Some(x.ids[0]) }
+    }
+    .None
+}
+
+/// The terminal may have cleared the screen and the images with it (a resize): the
+/// next frame sends each again (the old one is deleted after, if it's there), and
+/// the kept ones are deleted then.
+pub fn Screen.forget(mut s: Screen) {
+    for i in 0..s.shown.len() {
+        s.shown[i].key = 0
+        s.shown[i].places.clear()
+    }
+    for i in 0..s.kept.len() {
+        s.kept[i].key = 0
+        s.kept[i].places.clear()
+    }
+}
+
+/// Take the images off the screen, keeping them for when the board shows again.
+pub fn Screen.hide(mut s: Screen, mut out: std.bytes.Bytes) {
+    for i in 0..s.shown.len() {
+        if !s.shown[i].places.is_empty() {
+            s.shown[i].hide(mut out)
+        }
+    }
+}
+
+/// Delete the images, the kept ones too: the board is text again, or it quits.
+pub fn Screen.clear(mut s: Screen, mut out: std.bytes.Bytes) {
+    let kept = std.mem.take(mut s.kept)
+    let shown = std.mem.take(mut s.shown)
+    for img in move shown {
+        img.delete(mut out)
+    }
+    for img in move kept {
+        img.delete(mut out)
+    }
+}
+
+/// The IDs of the images kept, hidden (their first pieces').
+pub fn Screen.kept_ids(s: Screen) -> Vec<u32> {
+    let out: Vec<u32> = []
+    for x in s.kept {
+        out.push(x.ids[0])
+    }
+    out
+}
+
+/// The placements of the whole image `at` as its pieces' placements.
+priv fn Shown.split(s: Shown, at: draw.kitty.Place) -> Vec<draw.kitty.Place> {
+    let out: Vec<draw.kitty.Place> = []
+    let parts = draw.cut.split(at, s.cut.view_of(), s.cell)
+    for i in 0..parts.len() {
+        let part = parts[i]
+        out.push(draw.kitty.Place { id: s.ids[part.piece], ..part.place })
+    }
+    out
+}
+
+/// Take the image off the screen, keeping it.
+priv fn Shown.hide(mut s: Shown, mut out: std.bytes.Bytes) {
+    s.places.clear()
+    for id in s.ids {
+        put(mut out, draw.kitty.hide(id))
+    }
+}
+
+/// Delete the image and its data.
+priv fn Shown.delete(s: Shown, mut out: std.bytes.Bytes) {
+    for id in s.ids {
+        put(mut out, draw.kitty.delete(id))
+    }
+}
+
+/// The bytes (decoded) of every image on the terminal, shown or kept.
+pub fn Screen.bytes(s: Screen) -> u64 {
+    let total: u64 = 0
+    for x in s.shown { total += x.px * 4 }
+    for x in s.kept { total += x.px * 4 }
+    total
+}
+
+/// Delete the oldest images kept until `more` bytes fit under the budget (or none is
+/// left to delete).
+priv fn Screen.room(mut s: Screen, more: u64, mut out: std.bytes.Bytes) {
+    loop {
+        if s.bytes() + more <= draw.cut.BUDGET { break }
+        let .Some(img) = s.kept.try_pop() else { break }
+        img.delete(mut out)
+    }
+}
+
+/// Send an image, a piece at a time, each as the next ID, after making room for it.
+priv fn Screen.send(
+    mut s: Screen, png: draw.cut.Pngs, key: u64, mut out: std.bytes.Bytes, slot: Slot,
+) -> Shown {
+    let px: u64 = 0
+    for p in png.pieces {
+        px += p.piece.w.to_u64() * p.piece.h.to_u64()
+    }
+    s.room(px * 4, mut out)
+    let ids: Vec<u32> = []
+    for p in png.pieces {
+        let id = s.next_id
+        s.next_id = if s.next_id == std.u32.MAX { s.first } else { s.next_id + 1 }
+        let up = draw.kitty.upload(id, p.png.view_of())
+        put(mut out, up)
+        ids.push(id)
+    }
+    let cut: Vec<draw.cut.Piece> = []
+    for p in png.pieces {
+        cut.push(p.piece)
+    }
+    Shown { slot: slot.clone(), ids, cut, cell: png.cell, key, places: [], px }
+}
+
+/// Take an image off the screen and keep it, the latest first; delete the oldest
+/// past KEEP images or the budget. One forgotten (a resize) is deleted, and so are
+/// those kept before it.
+priv fn Screen.keep(mut s: Screen, move img: Shown, mut out: std.bytes.Bytes) {
+    if !img.places.is_empty() {
+        img.hide(mut out)
+    }
+    s.kept.insert(0, move img) ?? bp.never("a kept image")
+    let i: u64 = 0
+    while i < s.kept.len() {
+        if s.kept[i].key == 0 {
+            let gone = s.kept.remove(i) ?? bp.never("a kept image")
+            gone.delete(mut out)
+        } else {
+            i += 1
+        }
+    }
+    // one list's image kept (the window before, or the next drawn ahead): they're big
+    let lists: Vec<u64> = []
+    for j in 0..s.kept.len() {
+        if s.kept[j].slot == .List { lists.push(j) }
+    }
+    let k = lists.len()
+    while k > 1 {
+        k -= 1
+        let at = lists[k]
+        let gone = s.kept.remove(at) ?? bp.never("a kept image")
+        gone.delete(mut out)
+    }
+    // the rest by count, then all by bytes
+    let at = std.num.min(KEEP, s.kept.len())
+    while s.kept.len() > at {
+        let gone = s.kept.remove(at) ?? bp.never("a kept image")
+        gone.delete(mut out)
+    }
+    s.room(0, mut out)
+}
+
+/// Place a wanted image's placements, move those that moved, take off the rest: each
+/// as its pieces' placements, a piece's taken off when the new ones don't replace it.
+priv fn Screen.place(mut s: Screen, w: Want, mut out: std.bytes.Bytes) {
+    let si: Option<u64> = .None
+    for i in 0..s.shown.len() {
+        if s.shown[i].slot == w.slot {
+            si = .Some(i)
+            break
+        }
+    }
+    let .Some(index) = si else { return }
+    let now: Vec<draw.kitty.Place> = []
+    let gone: Vec<draw.kitty.Place> = []
+    for k in 0..w.places.len() {
+        let at0 = w.places[k]
+        let at = draw.kitty.Place { id: s.shown[index].ids[0], ..at0 }
+        let pos: Option<u64> = .None
+        for j in 0..s.shown[index].places.len() {
+            if s.shown[index].places[j].p == at.p {
+                pos = .Some(j)
+                break
+            }
+        }
+        let same = if pos is .Some(j) { s.shown[index].places[j] == at } else { false }
+        if !same {
+            let pieces = s.shown[index].split(at)
+            for q in move pieces { now.push(q) }
+            if pos is .Some(j) {
+                let old = s.shown[index].places.remove(j) ?? bp.never("a placement")
+                s.shown[index].places.insert(j, at) ?? bp.never("a placement")
+                gone.push(old)
+            } else {
+                let at_i: u64 = 0
+                while at_i < s.shown[index].places.len() && s.shown[index].places[at_i].p < at.p {
+                    at_i += 1
+                }
+                s.shown[index].places.insert(at_i, at) ?? bp.never("a placement")
+            }
+        }
+    }
+    let off: Vec<u32> = []
+    for j in 0..s.shown[index].places.len() {
+        let p = s.shown[index].places[j].p
+        let wanted = false
+        for k in 0..w.places.len() {
+            if w.places[k].p == p { wanted = true }
+        }
+        if !wanted { off.push(p) }
+    }
+    for q in 0..off.len() {
+        let p = off[q]
+        let pos: Option<u64> = .None
+        for j in 0..s.shown[index].places.len() {
+            if s.shown[index].places[j].p == p {
+                pos = .Some(j)
+                break
+            }
+        }
+        if pos is .Some(j) {
+            let old = s.shown[index].places.remove(j) ?? bp.never("a placement")
+            gone.push(old)
+        }
+    }
+    for k in 0..now.len() {
+        let at = now[k]
+        put(mut out, draw.kitty.place(at))
+    }
+    for g in 0..gone.len() {
+        let old = gone[g]
+        let pieces = s.shown[index].split(old)
+        for k in 0..pieces.len() {
+            let piece = pieces[k]
+            let same = false
+            for j in 0..now.len() {
+                if now[j].id == piece.id && now[j].p == piece.p { same = true }
+            }
+            if !same {
+                put(mut out, draw.kitty.unplace(piece.id, piece.p))
+            }
+        }
+    }
+}
+
+/// Write a command.
+priv fn put(mut out: std.bytes.Bytes, cmd: str) {
+    out.push_str(cmd)
+}

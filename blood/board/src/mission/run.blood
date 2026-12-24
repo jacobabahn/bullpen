@@ -1,0 +1,245 @@
+/// Running mission control: its command line, the loop, and what keeps it current.
+///
+/// One `notify` watch on the whole state folder (every repo's tasks, doing/, a new
+/// repo appearing) reads the snapshot again; so does a check once a second, for an
+/// event missed. Rex is asked about the coordinators' panes on a slower clock, off the
+/// drawing thread: `bullpen repos --json` every ALIVE_EVERY. When its program is
+/// replaced (a rebuild), it execs the new one in place, keeping its selection.
+///
+/// With the image look (`board_look image`) it reads keys as the board does, stopping
+/// while it asks the terminal what the images need (image/term.rs), and draws what a j
+/// or k would show next while it waits for a key.
+///
+/// Usage: bullpen-board --mission --state <state folder> --bullpen <bullpen program>
+/// [--render FILE --cols N --theme dark|light]
+namespace board.mission.run
+
+/// How often Rex is asked whether each coordinator's pane is alive (ms).
+pub const ALIVE_EVERY: u64 = 5_000
+
+@derive(Eq, Show)
+pub struct Args {
+    pub state: str = ""
+    pub bullpen: str = ""
+    pub select: Option<board.mission.Sel> = .None
+    pub reloaded: bool = false
+    /// `--render FILE`: write mission control as the image look draws it, and exit.
+    pub render: Option<str> = .None
+    pub cols: Option<u16> = .None
+    pub theme: Option<draw.theme.Theme> = .None
+}
+
+/// The arguments after `--mission`.
+pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
+    let out = Args {}
+    let repo: Option<str> = .None
+    let task: Option<str> = .None
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i]
+        if i + 1 == argv.len() { fail bp.said("$a needs a value") }
+        let v = argv[i + 1].clone()
+        i += 2
+        match a {
+            "--state" => { out.state = v }
+            "--bullpen" => { out.bullpen = v }
+            "--select-repo" => { repo = .Some(v) }
+            "--select" => { task = .Some(v) }
+            "--reloaded" => { out.reloaded = v == "on" }
+            "--render" => { out.render = .Some(v) }
+            "--cols" => {
+                let n = board.app.number(v, 65535) ?? { fail bp.said("--cols needs a number, not $v") }
+                out.cols = .Some(n.to_u16())
+            }
+            "--theme" => {
+                out.theme = .Some(draw.theme.Theme.named(v) ?? { fail bp.said("--theme is dark or light, not $v") })
+            }
+            _ => fail bp.said("unknown argument $a"),
+        }
+    }
+    if out.state.is_empty() || out.bullpen.is_empty() {
+        fail bp.said(
+            "usage: bullpen-board --mission --state <state folder> --bullpen <program> (`bullpen mission` runs it)"
+        )
+    }
+    if repo is .Some(dir) && task is .Some(id) { out.select = .Some(board.mission.Sel { dir, id }) }
+    out
+}
+
+/// What a reload starts the new program with: these, and the selection.
+pub fn restart_args(m: board.mission.Mission) -> Vec<str> {
+    let a: Vec<str> = ["--mission", "--state", m.state.clone(), "--bullpen", m.bullpen.clone()]
+    if m.sel is .Some(s) {
+        for x in ["--select-repo", s.dir.clone(), "--select", s.id.clone()] { a.push("$x") }
+    }
+    a.push("--reloaded")
+    a.push("on")
+    a
+}
+
+pub fn alive_from(json: str) -> Option<Vec<(str, str, bp.fleet.Asked)>> {
+    let asked = bp.fleet.asked_from(json)?
+    asked.retain(|a| a.1 != "chief")
+    .Some(asked)
+}
+
+/// Run mission control until it quits; `exe` is its own program.
+pub fn main(argv: Vec<str>, exe: Option<str>) -> i32 needs { bp.Threads } {
+    let args = try { parse_args(argv)? } catch { e => {
+        std.sys.Stdio.eprintln("bullpen-board: $e")
+        return 2
+    } }
+    let was: Option<board.app.ExeId> = if exe is .Some(p) { board.app.ExeId.of(p) } else { .None }
+    let m = board.mission.Mission.new(args.state, args.bullpen, args.select)
+    if args.reloaded { m.msg = board.app.info("Reloaded: mission control was rebuilt.") }
+    if args.render is .Some(path) { return render(mut m, path, args.cols, args.theme) }
+    let c = board.crew.Crew.new()
+    let state = m.state.clone()
+    let bullpen = m.bullpen.clone()
+    scope {
+        let threads: Vec<std.tasks.Task<(), std.tasks.NoError>> = Vec.new_linear()
+        threads.push_linear(fork { board.crew.watches(c, state) })
+        threads.push_linear(fork { board.crew.asks_alive(c, bullpen, state) })
+        threads.push_linear(fork { board.crew.reads(c) })
+        threads.push_linear(fork { board.crew.draws(c) })
+        let picture = board.image.Picture { worker: board.image.worker.Worker { on: true } }
+        board.tty.status("state=idle:app=rust")
+        let t = board.tty.Tty.open()
+        let stale = true
+        let read = board.clock.ms()
+        let open = true
+        while open {
+            if stale || board.clock.ms() - read >= 1000 {
+                m.reload()
+                stale = false
+                read = board.clock.ms()
+                if was is .Some(id) && picture.idle(c.gate) && !m.busy() && exe is .Some(path)
+                    && board.app.ExeId.of(path) is .Some(now) && now != id
+                {
+                    let why = board.become(mut t, mut picture, path, restart_args(m))
+                    was = .None // don't try again
+                    m.msg = board.app.failed("Couldn't reload the rebuilt mission control: $why")
+                }
+            }
+            m.peek()
+            let again = show(mut t, mut m, mut picture, c.gate) ?? { break }
+            for w in asked(mut m) {
+                if c.hand(w.clone()) { threads.push_linear(fork { board.crew.works(c) }) }
+            }
+            if again { continue } // the images couldn't be drawn: text now
+            let tick = board.sooner(picture.tick(), m.tick())
+            // nothing waiting: draw what a j or a k would want next, looking for a key between
+            let e = c.waiting()
+            while e is .None {
+                let more = picture.ahead_mission(mut m, t.area(), mut t.out)
+                let _ = t.flush()
+                board.send(c, mut picture)
+                e = if more { c.waiting() } else { c.next(tick) }
+                if !more { break }
+            }
+            // a burst of file events is one read
+            while open && e is .Some(event) {
+                stale = stale || rereads(event)
+                open = handle(mut m, mut picture, c.gate, mut t, event)
+                e = c.waiting()
+            }
+        }
+        // let a command that's still running finish
+        while m.boards.any(|a| !a.running.is_empty()) {
+            m.msg = board.app.info("Waiting for a command to finish…")
+            let _ = show(mut t, mut m, mut picture, c.gate)
+            if c.next(100) is .Some(e) && e is .Board { dir, msg } && !dir.is_empty() {
+                let _ = m.handle(.Board { dir: dir.clone(), msg: msg.clone() })
+            }
+        }
+        board.quit(mut t, mut picture)
+        for x in move threads { std.tasks.Task.join_ok(move x) }
+    }
+    board.crew.Crew.close(move c)
+    0
+}
+
+/// Is the snapshot read again for this: a change, a key (which may have made one), a board's news.
+priv fn rereads(e: board.crew.Event) -> bool {
+    match e {
+        .Board { dir, msg } => !dir.is_empty() || msg is .Changed || msg is .Key(_),
+        _ => false,
+    }
+}
+
+/// What mission control and its boards want run.
+priv fn asked(mut m: board.mission.Mission) -> Vec<board.crew.Work> {
+    let out: Vec<board.crew.Work> = []
+    for i in 0..m.boards.len() {
+        for ask in std.mem.take(mut m.boards[i].asks) {
+            out.push(.Ask { dir: m.boards[i].dir.clone(), ask: ask.clone() })
+        }
+    }
+    for answer in std.mem.take(mut m.asks) {
+        out.push(.Say { bullpen: m.bullpen.clone(), state: m.state.clone(), answer: answer.clone() })
+    }
+    out
+}
+
+/// Draw a frame: the text, then the images after it, in the same write. True when it's to be drawn
+/// again at once (the images couldn't be drawn: text now); None when the terminal is gone.
+priv fn show(
+    mut t: board.tty.Tty, mut m: board.mission.Mission, mut picture: board.image.Picture, gate: board.image.term.Gate,
+) -> Option<bool> needs { bp.Sys } {
+    if t.fit() { picture.resized() }
+    m.image = picture.drawing(m)
+    // each repository's board says its tasks' lines as the image look does
+    for i in 0..m.boards.len() { m.boards[i].image = m.image }
+    board.mission.draw.draw_mission(mut t.term.frame, mut m)
+    t.term.present(mut t.out)
+    let again = picture.show(mut m, gate, mut t.out)
+    if t.flush() { .Some(again) } else { .None }
+}
+
+/// One event: the image look's own (the terminal's answers, an image drawn ahead, a resize), else
+/// mission control's.
+priv fn handle(
+    mut m: board.mission.Mission, mut picture: board.image.Picture, gate: board.image.term.Gate, mut t: board.tty.Tty,
+    e: board.crew.Event,
+) -> bool needs { bp.Sys } {
+    let (dir, msg) = match e {
+        .Alive(list) => return m.handle(.Alive(list.clone())),
+        .Said { ask, yes, ok, out } => return m.handle(.Said { ask: ask.clone(), yes, ok, out: out.clone() }),
+        .Board { dir, msg } => (dir.clone(), msg.clone()),
+    }
+    if !dir.is_empty() { return m.handle(.Board { dir, msg }) }
+    match msg {
+        .Key(k) => return m.handle(.Key(k)),
+        .Paste(text) => return m.handle(.Paste(text.clone())),
+        .Changed => return m.handle(.Changed),
+        .Redraw => return m.handle(.Redraw),
+        .Answered(a) => {
+            picture.answered(a)
+            // what was typed while it read the answers
+            for typed in board.image.term.keys(a.rest) {
+                let went = match typed {
+                    .Key(k) => m.handle(.Key(k)),
+                    .Paste(text) => m.handle(.Paste(text.clone())),
+                }
+                if !went { return false }
+            }
+        }
+        other => board.pictured(mut picture, gate, mut t, other),
+    }
+    true
+}
+
+/// `--render FILE`: mission control as the image look draws it, to FILE.
+priv fn render(mut m: board.mission.Mission, path: str, cols: Option<u16>, theme: Option<draw.theme.Theme>) -> i32
+    needs { bp.Sys }
+{
+    m.reload()
+    let wide = std.num.max(cols ?? 160, 40)
+    try {
+        board.mission.look.render(mut m, wide, draw.cut.Cell { w: 16, h: 34 }, theme ?? draw.theme.Theme.dark(), path)?
+        0
+    } catch { e => {
+        std.sys.Stdio.eprintln("bullpen-board: $e")
+        1
+    } }
+}

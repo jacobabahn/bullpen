@@ -1,0 +1,98 @@
+/// `close --keep-branch` (the person's call): end a task whose work stays on a side
+/// branch and never merges (an experiment, a port tried out). Its branch is pushed first
+/// (to origin in remote mode, else to the push remote), never forced, and a failed push
+/// refuses, so the work can't be lost; with neither, the local branch stays. Then the
+/// close step, keeping the branch: the task is done, with `kept` saying where.
+namespace cmd.keep
+
+/// End t without merging, its branch kept (as name, if given), pushed first if there's
+/// a remote to push to.
+pub fn keep_branch(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    name: Option<str>,
+) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let status = bp.json.s(t, "status")
+    if status == "done" || status == "dropped" { fail bp.said(bp.task.is_status(t)) }
+    let branch = bp.json.s(t, "branch").to_owned()
+    if branch.is_empty() || !has_ref(repo, "refs/heads/$branch")? {
+        fail bp.said("$id has no branch to keep: `drop $id` ends it")
+    }
+    let wt = bp.json.s(t, "worktree").to_owned()
+    if !wt.is_empty() && bp.files.exists(wt) {
+        if !bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], true)?.stdout).is_empty() {
+            let line = "$id has uncommitted changes in $wt: commit them (they're kept with the branch) or "
+            fail bp.said("${line}discard them, then run this again")
+        }
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let ahead = bp.proc.git(repo.root, ["rev-list", "--count", "$base_ref..$branch"], false)?
+    if ahead.ok() && bp.text.strip(ahead.stdout) == "0" {
+        fail bp.said("$id's branch has no commits on $base_ref, so there's nothing to keep: `drop $id` ends it")
+    }
+    let name = if name is .Some(n) { n.clone() } else { branch.clone() }
+    if !bp.proc.git(repo.root, ["check-ref-format", "--branch", name.clone()], false)?.ok() {
+        fail bp.said("$name isn't a name git takes for a branch")
+    }
+    if name != branch && has_ref(repo, "refs/heads/$name")? {
+        fail bp.said("there's a branch $name here already: pick another name with --as")
+    }
+    let remote = keep_remote(repo)?
+    if remote is .Some(r) { push(repo, id, branch, name, r)? }
+    // the PR (remote mode) is closed; its branch on origin goes only when kept under another name
+    cmd.modes.withdraw(repo, t, name != branch)?
+    let kept: Vec<bp.json.Field> = [bp.json.of("branch", bp.json.text(name)), bp.json.of("remote", bp.json.opt(remote))]
+    bp.json.set(mut t, "kept", .Dict(kept))
+    let _ = bp.json.remove(mut t, "keep_branch") // `finish --keep-branch` asked for this: done
+    cmd.close.close<bp.Fail>(repo, mut t, "done", { t =>
+        if name != branch {
+            let _ = bp.proc.git(repo.root, ["branch", "-m", branch.clone(), name.clone()], true)?
+        }
+        let kept = bp.words.kept_detail(bp.json.obj(t, "kept"))
+        if remote.is_some() {
+            bp.println("$id closed. $kept")
+        } else {
+            let none = "There's no remote to push it to: `bullpen config --push-remote <remote>` sets one"
+            bp.println("$id closed. $kept $none")
+        }
+        cmd.news.tell_coordinator(repo, t, .Kept, "$id closed without merging${cmd.chief.gate.by()}. $kept")?
+        cmd.close.waiting_dep(repo, t, "closed with its branch kept, not merged")?
+    }, false, false, [])?
+}
+
+/// Is there a ref by this name?
+priv fn has_ref(repo: bp.repo.Repo, name: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.proc.git(repo.root, ["rev-parse", "-q", "--verify", name.clone()], false)?.ok()
+}
+
+/// Where a kept branch goes: origin in remote mode, else the push remote, else nowhere.
+priv fn keep_remote(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let asked = cmd.asked.Asked.new()
+    if asked.has_origin(repo)? { return .Some("origin") }
+    cmd.modes.push_remote(repo, mut asked)?
+}
+
+/// Push branch to remote as name, never forced. A failure refuses: nothing has changed.
+priv fn push(
+    repo: bp.repo.Repo,
+    id: str,
+    branch: str,
+    name: str,
+    remote: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    if !bp.proc.git(repo.root, ["remote", "get-url", remote.clone()], false)?.ok() {
+        fail bp.said("$id isn't closed: the push remote $remote isn't a remote here (`git remote -v`)")
+    }
+    let p = cmd.modes.push_branch(repo, remote, branch, name)?
+    if p.ok() { return }
+    let out = if p.stderr.is_empty() { p.stdout } else { p.stderr }
+    let rejected = out.contains("[rejected]") || out.contains("non-fast-forward") || out.contains("fetch first")
+    let why = if rejected {
+        let theirs = "$remote has a branch $name with commits this one doesn't (bullpen never force-pushes)"
+        "$theirs: pick another name with --as"
+    } else {
+        cmd.push_remote.push_reason(out, remote, name)
+    }
+    fail bp.said("$id isn't closed, so its work stays: $branch wasn't pushed to $remote: $why")
+}

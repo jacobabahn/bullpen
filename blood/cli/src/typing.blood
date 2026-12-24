@@ -1,0 +1,19 @@
+/// The part of a command that types into a pane (`tell`, `say`, `reply`): from there on a
+/// failure may have left the words typed, so it exits MAYBE. A failure before it exits 1,
+/// and typed nothing. `bullpen web` tells a person which by it (web/src/sends.rs).
+namespace cmd.typing
+
+/// The exit code of a failure that may have typed.
+const MAYBE: u8 = 4
+
+/// The exit code of what was done with the words typed in it: `cmd.typing.typing(try send(…))`.
+pub fn typing(done: Result<(), bp.Fail>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    match done {
+        .Ok(_) => 0,
+        .Err(.Said { msg }) => {
+            cmd.lines.eprintln("bullpen: $msg")
+            MAYBE
+        },
+        .Err(e) => fail e.clone(),
+    }
+}

@@ -1,0 +1,96 @@
+/// Tests of recent.blood: the times, lines, and end of a news log.
+namespace cmd.news.recent
+
+priv fn at(stamp: str) -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    bp.timeutil.parse(stamp) ?? { fail NotFound {} }
+}
+
+priv fn text_of(lines: [str]) -> str {
+    let out: str = ""
+    for l in lines { out.push(l) }
+    out
+}
+
+priv fn log(dir: str, name: str, lines: [str]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let d = "$dir/$name"
+    bp.files.make_dirs(d)?
+    let path = std.path.join(d, "news.log")
+    bp.files.write(path, text_of(lines))?
+    path
+}
+
+test "times for a person" {
+    provide { bp.Testing } {
+        let now = at("2026-11-15T14:04:00-06:00")?
+        let ts = std.time.parse_rfc3339("2026-11-15T14:03:00-06:00")?
+        let dt = std.time.local(ts)?
+        let hour = dt.time.hour.to_u64()
+        let minute = dt.time.minute.to_u64()
+        let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+        let min_text = if minute < 10 { "0$minute" } else { "$minute" }
+        let suffix = if hour < 12 { "AM" } else { "PM" }
+        assert when("2026-11-15T14:03:00-06:00", now) == "$twelve:$min_text $suffix"
+        assert when("not a time", now) == "not a time"
+        let old = when("2026-10-01T14:03:00-06:00", now)
+        assert old.starts_with("Oct ") || old.starts_with("Sep 30 ")
+    }
+}
+
+test "the last lines of a long log with their diffs" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let lines: Vec<str> = []
+        for i in 0..5000 {
+            let x = std.text.repeat("x", 40)
+            lines.push("2026-11-15T14:03:00-06:00 BP-$i blocked: bullpen · line $i $x\n")
+        }
+        lines.push("2026-11-15T14:04:00-06:00 - guide: bullpen · Your guide changed\n")
+        lines.push("\t--- guide (yours)\n")
+        lines.push("\t+++ guide (now)\n")
+        let path = log(env.dir, "log", lines)?
+        let items = last_items(path, 3)?
+        let tasks: Vec<str> = []
+        for it in items { tasks.push(it.task.clone()) }
+        assert tasks == ["BP-4998", "BP-4999", "-"]
+        assert items[2].more == ["--- guide (yours)", "+++ guide (now)"]
+        lines.push("2026-11-15T14:05:00-06:00 BP-9 bloc")
+        bp.files.write(path, text_of(lines))?
+        let items = last_items(path, 1)?
+        assert items[0].task == "BP-4999"
+        assert last_items(path, 10000)?.len() == 5000
+        assert last_items(path, 0)?.is_empty()
+        assert last_items("${env.state()}/none.log", 3)?.is_empty()
+    }
+}
+
+priv fn repo(name: str) -> bp.repo.Repo {
+    bp.repo.Repo { root: "/$name", dir: "/$name", cfg: [], own: Set.new() }
+}
+
+priv fn line(stamp: str, text: str) -> cmd.news.record.Record fails { NotFound } {
+    cmd.news.record.parse("$stamp BP-1 blocked: bullpen · $text") ?? { fail NotFound {} }
+}
+
+test "lines for a terminal" {
+    provide { bp.Testing } {
+        let now = at("2026-11-15T14:04:00-06:00")?
+        let diffed = line("2026-11-15T14:03:00-06:00", "guide changed")?
+        diffed.more = ["+a", "-b"]
+        let items: Vec<(bp.repo.Repo, cmd.news.record.Record)> = []
+        items.push((repo("shop"), line("garbled", "first")?))
+        items.push((repo("proj-long"), diffed))
+        let today = when("2026-11-15T14:03:00-06:00", now)
+        let w = std.num.max(bp.text.len("garbled"), bp.text.len(today))
+        let want: Vec<str> = [
+            "${bp.text.ljust("garbled", w)}  shop       first",
+            "${bp.text.ljust(today, w)}  proj-long  guide changed (2 more lines: --json prints them)",
+        ]
+        assert text_lines(items, true, now) == want
+        let one: Vec<str> = ["garbled  first"]
+        assert text_lines(items[..1], false, now) == one
+        let none: Vec<(bp.repo.Repo, cmd.news.record.Record)> = []
+        let empty: Vec<str> = ["no news in any repository yet"]
+        assert text_lines(none, true, now) == empty
+    }
+}

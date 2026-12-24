@@ -1,0 +1,363 @@
+/// What `bullpen acp` answers each prompt with (docs/prd/acp.md, How it works): an attach
+/// binds the session to its agent and replays the newest turns that have ended, as many
+/// as fit TURN_ITEMS items (at least the last), under a line counting those left in Rex,
+/// and moves the cursor past them all; a mirrored turn shows what T3 missed (folded in
+/// front, under a heading) and then streams the agent's turn live from its transcript
+/// until the turn ends; a catch-up shows only what T3 missed. Each starts at the thread's
+/// cursor, so a late or repeated send shows nothing twice, and moves the cursor to the
+/// end of the last turn shown in full. A run the person stops in T3 (`session/cancel`)
+/// interrupts the agent (`Panes::interrupt`: Escape, on Rex) and shows its turn on to the
+/// esc that ends it, for `grace`; a run cancelled otherwise (T3 went away), or one whose
+/// turn didn't end, leaves its live turn behind the cursor, for the next run to show, and
+/// takes back the mirror's note that the turn was sent (`sent`), so a catch-up can. A
+/// missed turn of more than TURN_ITEMS items is shown short: its opener, its tool lines,
+/// its last words and "Full turn in Rex". A live turn's opener is left out when it is one
+/// line: T3 shows the run's message, which quotes it. A send that finds no turn waits
+/// `grace` for one to start. A turn the transcript never shows ending (a pane closed
+/// mid-turn) ends once the agent's Stop hook noted an end after the run began and the
+/// transcript stayed quiet for `quiet`. A coordinator's handoff the thread hasn't shown
+/// comes first in any of them (handoff.blood).
+namespace cmd.acp.stream
+
+pub const TURN_ITEMS: u64 = 200
+
+@derive(Copy)
+pub struct Pace {
+    pub poll: std.time.Duration
+    pub grace: std.time.Duration
+    pub quiet: std.time.Duration
+}
+
+/// The pace of a run in earnest: reads every 300 ms, waits 10 s, takes 5 s for quiet.
+pub fn pace() -> Pace {
+    Pace { poll: std.time.millis(300), grace: std.time.seconds(10), quiet: std.time.seconds(5) }
+}
+
+@derive(Copy, Eq)
+pub enum Stop {
+    EndTurn
+    Cancelled
+}
+
+pub fn Stop.reason(s: Stop) -> str {
+    match s {
+        .EndTurn => "end_turn",
+        .Cancelled => "cancelled",
+    }
+}
+
+/// One prompt being answered: a thread's run in T3. What it reaches outside is `Link`'s (T3)
+/// and `Bullpen`'s (link.blood).
+pub struct Run {
+    pub repo: bp.repo.Repo
+    pub homes: cmd.acp.agent.Homes
+    pub session: str
+    pub pace: Pace
+    pub out: cmd.acp.updates.Emitter
+    /// its number in `Link`, which knows whether it was cancelled
+    pub id: i64
+}
+
+/// Ask T3 something, for the person: the question's ID, for `Link.answer` and `Link.forget`.
+pub fn Run.ask(r: Run, method: str, move params: Vec<bp.json.Field>) -> str needs { cmd.acp.link.Served } {
+    bp.json.set(mut params, "sessionId", bp.json.text(r.session))
+    let id = cmd.acp.link.Link.expect()
+    cmd.acp.link.Link.send(.Dict([
+        bp.json.of("jsonrpc", bp.json.text("2.0")),
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("method", bp.json.text(method)),
+        bp.json.of("params", .Dict(params)),
+    ]))
+    id
+}
+
+/// Send T3 an update of the run's session.
+pub fn Run.send(r: Run, update: bp.json.Value) needs { cmd.acp.link.Served } {
+    send_to(r.session, update)
+}
+
+pub fn Run.emit(r: Run, updates: [bp.json.Value]) needs { cmd.acp.link.Served } {
+    for u in updates { r.send(u) }
+}
+
+pub fn Run.note(mut r: Run, key: str, text: str) needs { cmd.acp.link.Served } {
+    let u = r.out.note(key, text)
+    r.emit(u)
+}
+
+pub fn Run.cancelled(r: Run) -> bool needs { cmd.acp.link.Served } {
+    cmd.acp.link.Link.halted(r.id) != .Going
+}
+
+/// Did the person stop the run in T3 (and not T3 going away)?
+pub fn Run.stopped(r: Run) -> bool needs { cmd.acp.link.Served } {
+    cmd.acp.link.Link.halted(r.id) == .Stopped
+}
+
+pub fn Run.traced(r: Run, id: str, action: str) needs { bp.Sys } {
+    cmd.acp.spock.step(r.repo, id, action, r.homes)
+}
+
+pub fn Run.ended(r: Run) -> Stop needs { cmd.acp.link.Served } {
+    if r.cancelled() { .Cancelled } else { .EndTurn }
+}
+
+pub fn Run.agent(mut r: Run, id: str) -> Option<cmd.acp.agent.Agent> needs { cmd.acp.link.Served } {
+    let found = cmd.acp.agent.named(r.repo, id)
+    if found is .None { r.note("none", "bullpen has no agent $id in ${r.repo.name()} that T3 can show.") }
+    found
+}
+
+pub fn Run.from_cursor(r: Run, id: str, path: str) -> cmd.acp.turns.Reader needs { bp.Sys } {
+    let cursor = cmd.acp.map.Cursor.of(cmd.acp.map.entry(r.repo, id))
+    let reader = cmd.acp.turns.Reader.new(path, cursor.in_file(path))
+    let _ = try reader.read()
+    reader
+}
+
+pub fn Run.advance(r: Run, id: str, path: str, offset: u64) needs { bp.Sys } {
+    cmd.acp.map.advance(r.repo, id, cmd.acp.map.Cursor.at(path, offset))
+}
+
+pub fn Run.missed(mut r: Run, t: cmd.acp.turns.Turn) needs { cmd.acp.link.Served } {
+    let short = t.items.len() > TURN_ITEMS
+    let last_said = t.items.len()
+    for n in 0..t.items.len() {
+        if t.items[n].kind is .Said { .. } { last_said = n }
+    }
+    for n in 0..t.items.len() {
+        if short && n != 0 && n != last_said && !(t.items[n].kind is .Tools { .. }) { continue }
+        let u = r.out.item(t.items[n])
+        r.emit(u)
+    }
+    if short { r.note("short-${t.items[0].id}", "_Full turn in Rex._") }
+}
+
+pub fn attach(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    let a = run.agent(id) ?? { return .EndTurn }
+    cmd.acp.map.bind(run.repo, id, run.session)
+    let _ = cmd.acp.handoff.flush(mut run, id)
+    let path = run.transcript(a, false) ?? {
+        run.note("attached", "Attached to **${a.id}**, which runs in Rex. It has taken no turns yet.")
+        run.traced(id, "t3_run")
+        return .EndTurn
+    }
+    let r = cmd.acp.turns.Reader.new(path, 0)
+    let _ = try r.read()
+    let done = r.done()
+    let first = cmd.acp.turns.newest_within(done, TURN_ITEMS)
+    let shown = done.len() - first
+    let what = if done.is_empty() {
+        "No turn of its own has ended yet."
+    } else if first == 0 {
+        "Its turns so far:"
+    } else if shown == 1 {
+        "Its last turn:"
+    } else {
+        "Its last $shown turns:"
+    }
+    run.note("attached", "Attached to **${a.id}**, which runs in Rex. $what")
+    if first > 0 {
+        run.note("earlier", "_${turns(first)} before these, since ${started_at(done[0])}, are in Rex._")
+    }
+    for t in done[first..] { run.missed(t) }
+    run.advance(id, path, r.ended_at())
+    run.traced(id, "t3_run")
+    .EndTurn
+}
+
+pub fn catch_up(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    let a = run.agent(id) ?? { return .EndTurn }
+    let handed = cmd.acp.handoff.flush(mut run, id)
+    if run.transcript(a, false) is .Some(path) {
+        let r = run.from_cursor(id, path)
+        let done = r.done()
+        if !done.is_empty() {
+            run.note("caught-up", "_Caught up: ${turns(done.len())} ran in Rex while T3 was away._")
+            for t in done { run.missed(t) }
+            run.advance(id, path, r.ended_at())
+            run.traced(id, "t3_run")
+            return .EndTurn
+        }
+    }
+    if !handed { run.note("caught-up", "_Nothing missed._") }
+    run.traced(id, "t3_run")
+    .EndTurn
+}
+
+pub fn mirror(mut run: Run, id: str) -> Stop needs { cmd.acp.link.Served } {
+    let a = run.agent(id) ?? { return .EndTurn }
+    if cmd.acp.map.by_session(run.repo, run.session) is .None { cmd.acp.map.bind(run.repo, id, run.session) }
+    live(mut run, a, false)
+}
+
+pub fn live(mut run: Run, a: cmd.acp.agent.Agent, typed: bool) -> Stop needs { cmd.acp.link.Served } {
+    let id = a.id.clone()
+    let _ = cmd.acp.handoff.flush(mut run, id)
+    let path = run.transcript(a, true) ?? {
+        run.note("nothing", "_Nothing to show yet: it has no conversation._")
+        if !typed { run.traced(id, "t3_run") }
+        return .EndTurn
+    }
+    let r = run.from_cursor(id, path)
+    let until = after(run.pace.grace)
+    while r.turns.is_empty() && std.sys.Clock.now() < until && !run.cancelled() {
+        std.time.sleep(run.pace.poll)
+        let _ = try r.read()
+    }
+    let following = r.open() is .Some(_)
+    if r.turns.is_empty() {
+        if typed {
+            run.note("nothing", "_It hasn't started a turn on this yet: that turn gets a run of its own._")
+        } else {
+            run.note("nothing", "_Nothing new: this turn is in the thread already._")
+            run.traced(id, "t3_run")
+        }
+        return run.ended()
+    }
+    // the turn shown live: the one going on, else the last
+    let live = r.turns.len() - 1
+    if live > 0 {
+        run.note("missed", "_Missed while T3 was away (${turns(live)}):_")
+        for t in r.turns[..live] { run.missed(t) }
+        run.note("divider", "---")
+    }
+    let seen = cmd.acp.turns.last_end(r.turns[..live]) ?? r.from
+    if r.turns[live].opener() is .Some(o) && (typed && o.kind is .You { .. } || one_line(o)) { run.out.skip(o) }
+    if following && !typed { run.traced(id, "t3_run") }
+    let end = follow(mut run, a, mut r, live)
+    run.advance(id, path, end ?? seen)
+    if end is .None { unsend(run.repo, id, path, seen) }
+    if typed { return run.ended() }
+    if !following {
+        run.traced(id, "t3_run")
+    } else if end is .Some(at) {
+        let ended = live < r.turns.len() && r.turns[live].end == .Some(at)
+        run.traced(id, if ended { "follow_end" } else { "follow_quiet" })
+    }
+    run.ended()
+}
+
+/// Interrupt the agent in its pane; false, with a note saying why, when it couldn't be.
+pub fn interrupt(mut run: Run, pane: Option<cmd.host.Agent>) -> bool needs { cmd.acp.link.Served } {
+    let why = if pane is .Some(p) {
+        match cmd.acp.link.Bullpen.interrupt(p) {
+            .Ok(_) => return true,
+            .Err(why) => why.clone(),
+        }
+    } else {
+        "it has no pane in Rex"
+    }
+    run.note("unstopped", "_Not stopped in Rex: $why._")
+    false
+}
+
+pub fn turns(n: u64) -> str { if n == 1 { "1 turn" } else { "$n turns" } }
+
+/// Who opened a turn, and its first line.
+pub struct Opener {
+    pub who: str
+    pub line: str
+}
+
+pub fn opened_by(t: cmd.acp.turns.Turn) -> Opener {
+    let item = t.opener() ?? { return Opener { who: "itself", line: "" } }
+    let who = match item.kind {
+        .You { .. } => "you, in Rex",
+        .Coordinator { .. } => "coordinator",
+        .Chief { .. } => "chief",
+        _ => "bullpen",
+    }
+    let text = typed_text(item) ?? "start from the brief"
+    let lines = bp.rs.lines(bp.rs.trim(text))
+    Opener { who, line: bp.task.clip(if lines.is_empty() { "" } else { lines[0].to_owned() }, 120) }
+}
+
+pub fn started_at(t: cmd.acp.turns.Turn) -> str needs { bp.Sys } {
+    if t.items.is_empty() { return "" }
+    if bp.timeutil.parse(t.items[0].at) is .Some(at) { bp.timeutil.clock(at, .None) } else { "" }
+}
+
+/// The moment so long from now (`std.sys.Clock.now`).
+pub fn after(d: std.time.Duration) -> u64 needs { bp.Sys } { std.sys.Clock.now() + d.ns.to_u64() }
+
+/// Send T3 an update of the session.
+pub fn send_to(session: str, update: bp.json.Value) needs { cmd.acp.link.Link } {
+    cmd.acp.link.Link.send(.Dict([
+        bp.json.of("jsonrpc", bp.json.text("2.0")),
+        bp.json.of("method", bp.json.text("session/update")),
+        bp.json.of("params", .Dict([
+            bp.json.of("sessionId", bp.json.text(session)), bp.json.of("update", update.clone()),
+        ])),
+    ]))
+}
+
+/// The agent's transcript, waited for as long as grace when wait says so.
+priv fn Run.transcript(r: Run, a: cmd.acp.agent.Agent, wait: bool) -> Option<str> needs { cmd.acp.link.Served } {
+    let until = if wait { after(r.pace.grace) } else { 0 }
+    loop {
+        if a.transcript(r.homes) is .Some(path) { return .Some(path.clone()) }
+        if std.sys.Clock.now() >= until || r.cancelled() { return .None }
+        std.time.sleep(r.pace.poll)
+    }
+}
+
+/// Show turn live as it goes on; where it ended, or None when it was left before that.
+priv fn follow(mut run: Run, a: cmd.acp.agent.Agent, mut r: cmd.acp.turns.Reader, live: u64) -> Option<u64>
+    needs { cmd.acp.link.Served } {
+    let began = bp.timeutil.now()
+    let quiet = after(run.pace.quiet)
+    let grew = true
+    let stopping: Option<u64> = .None
+    loop {
+        if grew && live < r.turns.len() {
+            for i in 0..r.turns[live].items.len() {
+                let u = run.out.item(r.turns[live].items[i])
+                run.emit(u)
+            }
+        }
+        if live < r.turns.len() && r.turns[live].end is .Some(end) { return .Some(end) }
+        if run.cancelled() {
+            if !run.stopped() { return .None }
+            if stopping is .Some(until) {
+                if std.sys.Clock.now() >= until { return .None }
+            } else {
+                if !interrupt(mut run, a.pane(run.repo)) { return .None }
+                stopping = .Some(after(run.pace.grace))
+            }
+        }
+        std.time.sleep(run.pace.poll)
+        grew = r.read() ?? false
+        if grew {
+            quiet = after(run.pace.quiet)
+        } else if std.sys.Clock.now() >= quiet && a.hook_ended_since(run.repo, began) {
+            return .Some(r.offset)
+        }
+    }
+}
+
+/// Take back the mirror's note that the turn at this place in path was sent.
+pub fn unsend(repo: bp.repo.Repo, id: str, path: str, at: u64) needs { bp.Sys } {
+    cmd.acp.map.change(repo, id, { mut e =>
+        let there = bp.json.at(e, "sent") is .Some(.Int(n)) && n == at.to_i64()
+        if there && bp.json.at(e, "sent_in") is .Some(.Str(p)) && p == path {
+            let _ = bp.json.remove(mut e, "sent")
+            let _ = bp.json.remove(mut e, "sent_in")
+        }
+    })
+}
+
+/// The words of a message typed to the agent: None for its brief, and what isn't one.
+priv fn typed_text(item: bp.chat.items.Item) -> Option<view str> {
+    match item.kind {
+        .You { text } => .Some(text),
+        .Coordinator { text } => .Some(text),
+        .Chief { text } => .Some(text),
+        .News { text, .. } => .Some(text),
+        _ => .None,
+    }
+}
+
+priv fn one_line(item: bp.chat.items.Item) -> bool {
+    if typed_text(item) is .Some(text) { bp.rs.lines(bp.rs.trim(text)).len() <= 1 } else { false }
+}

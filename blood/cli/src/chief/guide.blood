@@ -1,0 +1,83 @@
+/// The chief's guide, `prompts/chief.md`, with this bullpen's own path in its commands
+/// (`{{bullpen}}`) and its brake's number (`{{chief_burst}}`), and for an Antigravity chief
+/// `prompts/chief-agy.md` after it (its news by wake, `{{wait}}`): Claude Code's system prompt (in its
+/// command), Antigravity's in its first message, and what `bullpen chief guide`
+/// prints. The chief's record keeps the hash of the guide it was given; when the guide
+/// changes, what changed comes with its next news (`change`), as a coordinator's guide
+/// news does, and the record then has the new one (`given`).
+namespace cmd.chief.guide
+
+priv fn read(name: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let path = std.path.join(bp.paths.prompts(), name)
+    let bytes = try { std.sys.Fs.read(path)? } catch {
+        e => fail bp.said("can't read the chief's guide, $path: ${bp.io_text(e)}")
+    }
+    try { std.text.from_utf8_slice(bytes)? } catch {
+        _ => fail bp.said("can't read the chief's guide, $path: stream did not contain valid UTF-8")
+    }
+}
+
+pub fn text_for(agy: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    let body = read("chief.md")?
+    let text = body
+    if agy {
+        let more = read("chief-agy.md")?
+        let trimmed = bp.rs.trim_end(text).to_owned()
+        text = "$trimmed\n\n$more"
+    }
+    text.replace("{{bullpen}}", bp.paths.self_bin())
+        .replace("{{chief_burst}}", "${cmd.chief.gate.burst()}")
+        .replace("{{wait}}", cmd.chief.agy.wait_command())
+}
+
+pub fn text() -> str needs { bp.Sys } fails { bp.Fail } {
+    let rec = cmd.chief.record()
+    if bp.task.AgentKind.of(rec) is .Agy { text_for(true)? } else { text_for(false)? }
+}
+
+pub fn cmd_guide(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("chief guide", argv, [])?
+    bp.print(text()?)
+    0
+}
+
+pub struct Change {
+    pub said: str
+    priv text: str
+}
+
+pub fn change() -> Option<Change> needs { bp.Sys } {
+    let rec = cmd.chief.record()
+    let had = bp.json.s(rec, "guide").to_owned()
+    let text = try { text()? } catch {
+        _ => return .None
+    }
+    if had.is_empty() || cmd.guide.guide_hash(text) == had { return .None }
+    let old: Option<str> = match (try cmd.guide.old_guide(had)) {
+        .Ok(v) => v
+        .Err(_) => .None
+    }
+    let news = cmd.guide.guide_news(old, text) ?? { return .None }
+    let own_line = news.line.replace("coordinator guide", "guide")
+        .replace("`bullpen guide`", "`bullpen chief guide`")
+    let said: Vec<str> = ["${bp.marks.NEWS}$own_line"]
+    for l in news.more {
+        said.push(l.replace("coordinator guide", "guide")
+            .replace("`bullpen guide`", "`bullpen chief guide`"))
+    }
+    .Some(Change { said: std.text.join(said, "\n"), text })
+}
+
+pub fn given(change: Change) needs { bp.Sys } {
+    let rec = cmd.chief.record()
+    let noted = try {
+        cmd.guide.give_guide(mut rec, change.text)?
+        cmd.chief.save(rec)?
+        true
+    } catch {
+        _ => false
+    }
+    if !noted {
+        cmd.lines.eprintln("bullpen: the chief's guide wasn't noted as given")
+    }
+}

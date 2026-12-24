@@ -44,7 +44,7 @@ class CopiesTest(unittest.TestCase):
         sh("git", "-C", str(where), "add", ".")
         sh("git", "-C", str(where), "-c", "user.name=T", "-c", "user.email=t@example.com", "commit", "-qm", msg)
 
-    def ready_task(self, rel="cli/src/main.rs", text="fn main() { accepted() }\n"):
+    def ready_task(self, rel="blood/cli/src/main.blood", text="fn main() { accepted() }\n"):
         tid = self.start_task()
         wt = Path(self.show(tid)["worktree"])
         self.commit(wt, rel, text)
@@ -104,7 +104,7 @@ class CopiesTest(unittest.TestCase):
         mine = self.watcher()
         self.assertIn(f"bin={self.bin}", self.watcher_commands()[-1])
         # the other copy's source is older than the repository's: its own build, its own stamp
-        self.commit(self.home, "cli/src/main.rs", "fn main() { newer() }\n")
+        self.commit(self.home, "blood/cli/src/main.blood", "fn main() { newer() }\n")
         self.bp("build")
         current = self.watcher()
         self.assertNotEqual(current["block"], mine["block"])  # its own build replaces it
@@ -117,26 +117,26 @@ class CopiesTest(unittest.TestCase):
 
     def test_uncommitted_source_in_the_checkout_merged_into_is_never_built(self):
         tid = self.ready_task()
-        (self.home / "board" / "src" / "main.rs").write_text("fn main() { half_done() }\n")
+        (self.home / "blood" / "board" / "src" / "main.blood").write_text("fn main() { half_done() }\n")
         out = self.bp_other("accept", tid).stdout
         self.assertIn("rebuilding bullpen's command line in the background", out)
         self.settle()
         self.assertIn("accepted()", self.board("bullpen"))
         self.assertNotIn("half_done()", self.board())
         self.assertEqual(len(self.board_news()), 1)
-        self.assertIn(f"The board wasn't rebuilt: {self.home} has uncommitted changes to core, draw, board",
+        self.assertIn(f"The board wasn't rebuilt: {self.home} has uncommitted changes to blood/core, blood/draw, blood/board",
                       self.board_news()[0])
         self.assertEqual(self.stamp(self.home).keys(), {"source"})
         self.assertIn("skipped", json.loads((self.target / "bullpen-board.json").read_text()))
 
     def test_a_failed_build_of_the_checkout_merged_into_is_news(self):
         tid = self.ready_task()
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         self.bp_other("accept", tid)
         self.settle()
         self.assertNotIn("accepted()", self.board("bullpen"))
         self.assertEqual(len(self.board_news()), 1)
-        self.assertIn("bullpen's command line wasn't rebuilt: cargo failed: error[E0425]", self.board_news()[0])
+        self.assertIn("bullpen's command line wasn't rebuilt: the build failed: [check] rejected unknown_name", self.board_news()[0])
         self.assertIn(f"Log: {self.target / 'build.log'}", self.board_news()[0])
         self.assertIn("failed", self.stamp(self.home))
         self.assertEqual(self.doctor()["bullpen"][0], "FAIL")
@@ -171,7 +171,7 @@ class CopiesTest(unittest.TestCase):
         self.assertEqual(self.doctor()["copy"], ("ok", f"this repo's coordinator (c1) uses this copy, {self.home}"))
         # up from another copy leaves the coordinator, and so the watcher, with the first
         before = self.watcher()
-        self.commit(self.other, "cli/src/main.rs", "fn main() { other() }\n")
+        self.commit(self.other, "blood/cli/src/main.blood", "fn main() { other() }\n")
         self.bp_other("build", cwd=self.other)
         self.assertNotIn("Watcher", self.bp_other("up").stdout)
         self.assertEqual(json.loads(self.config().read_text())["coordinators"][0]["bullpen"], str(self.home))
@@ -200,7 +200,7 @@ class CopiesTest(unittest.TestCase):
 
     def test_doctor_says_a_command_was_run_by_an_older_copy(self):
         self.bp("up")
-        self.commit(self.home, "cli/src/main.rs", "fn main() { newer() }\n")
+        self.commit(self.home, "blood/cli/src/main.blood", "fn main() { newer() }\n")
         self.bp("build")
         tid = self.ready_task("fix.txt", "fixed\n")
         self.assertEqual(self.doctor()["copy"][0], "ok")
@@ -224,7 +224,7 @@ class CopiesTest(unittest.TestCase):
 
     def test_a_task_an_older_copy_made_ready_gets_its_label_and_doctor_names_the_copy(self):
         self.bp("up")
-        self.commit(self.home, "cli/src/risk.rs", "// the label\n")  # the repository's copy has it
+        self.commit(self.home, "blood/cli/src/risk.blood", "// the label\n")  # the repository's copy has it
         self.bp("build")
         tid = self.bp("add", "Fix the thing", "--brief", "Make it work.").stdout.strip()
         self.bp_other("start", tid)  # its brief names the other copy's bin/bullpen
@@ -260,10 +260,10 @@ class CopiesTest(unittest.TestCase):
         sh("git", "-C", str(self.home), "worktree", "add", "-q", "-b", "side", str(side))
         (side / "target").mkdir()
         shutil.copy2(ROOT / "target" / "bullpen", side / "target" / "bullpen")
-        (side / "cli" / "src" / "main.rs").write_text("fn main() { side() }\n")
+        (side / "blood" / "cli" / "src" / "main.blood").write_text("fn main() { side() }\n")
         subprocess.run(["git", "-C", str(side), "commit", "-qam", "Its own work"], check=True,
                        env={**self.env, "GIT_COMMITTER_DATE": "2020-01-01T00:00:00Z"})
-        self.commit(self.home, "cli/src/main.rs", "fn main() { newer() }\n")
+        self.commit(self.home, "blood/cli/src/main.blood", "fn main() { newer() }\n")
         self.other_bin = side / "bin" / "bullpen"
         mark, text = self.doctor(self.bp_other)["copy"]
         self.assertEqual(mark, "FAIL")
@@ -272,7 +272,7 @@ class CopiesTest(unittest.TestCase):
 
     def test_a_second_coordinator_started_from_another_copy_runs_its_own(self):
         self.bp("up")
-        self.commit(self.home, "cli/src/main.rs", "fn main() { newer() }\n")
+        self.commit(self.home, "blood/cli/src/main.blood", "fn main() { newer() }\n")
         self.bp("build")
         before = self.watcher()
         tid = self.ready_task("fix.txt", "fixed\n")

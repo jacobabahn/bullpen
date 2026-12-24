@@ -1,0 +1,224 @@
+namespace web.markdown
+
+priv const ALLOWED: [str; 30] = [
+    "p", "/p", "em", "/em", "strong", "/strong", "code", "/code", "pre", "/pre",
+    "ul", "/ul", "ol", "/ol", "li", "/li", "table", "/table", "thead", "/thead",
+    "tbody", "/tbody", "tr", "/tr", "th", "/th", "td", "/td", "a", "/a",
+]
+
+priv fn inert(out: str) {
+    let parts = out.split("<")
+    for idx in 1..parts.len() {
+        let part = parts[idx]
+        assert part.contains(">")
+        let gt = part.find(">") ?? part.len()
+        let tag: view str = part[..gt]
+        let sp = tag.find(" ") ?? tag.len()
+        let name: view str = tag[..sp]
+        let ok = false
+        for a in ALLOWED {
+            if a == name {
+                ok = true
+            }
+        }
+        assert ok
+        if name == "a" {
+            assert tag.starts_with("a href=\"http")
+            assert tag.ends_with(" rel=\"noopener noreferrer\" target=\"_blank\"")
+        } else {
+            assert name == tag || tag.starts_with("ol start=\"")
+        }
+    }
+}
+
+test "paragraphs are split by blank lines" {
+    assert html("One line\nand its next.\n\nAnother.") == "<p>One line\nand its next.</p><p>Another.</p>"
+    assert html("") == ""
+}
+
+test "emphasis strong and both" {
+    assert html("*a* and _b_") == "<p><em>a</em> and <em>b</em></p>"
+    assert html("**a** and __b__") == "<p><strong>a</strong> and <strong>b</strong></p>"
+    assert html("***a***") == "<p><strong><em>a</em></strong></p>"
+    assert html("**bold with *em* in it**") == "<p><strong>bold with <em>em</em> in it</strong></p>"
+}
+
+test "what isnt emphasis stays text" {
+    assert html("2 * 3 * 4") == "<p>2 * 3 * 4</p>"
+    assert html("snake_case_name and __init__") == "<p>snake_case_name and <strong>init</strong></p>"
+    assert html("a lone * star") == "<p>a lone * star</p>"
+    assert html(r"\*not em\*") == "<p>*not em*</p>"
+}
+
+test "inline code keeps its text as it is" {
+    assert html("run `bullpen ls`") == "<p>run <code>bullpen ls</code></p>"
+    assert html("`*not em*` and `<b>`") == "<p><code>*not em*</code> and <code>&lt;b&gt;</code></p>"
+    assert html("`` a ` b ``") == "<p><code>a ` b</code></p>"
+    assert html("an `unclosed span") == "<p>an `unclosed span</p>"
+    assert html("*see `a*b`*") == "<p><em>see <code>a*b</code></em></p>"
+}
+
+test "emphasis around a code span and words" {
+    let first = html("**`bullpen`**: runs `ls` and **`a` b**")
+    let want: str = "<p><strong><code>bullpen</code></strong>: runs <code>ls</code>"
+    want.push(" and <strong><code>a</code> b</strong></p>")
+    assert first == want
+    let second = html("*`x`* then `y`, *`a*b` too*")
+    let want2: str = "<p><em><code>x</code></em> then <code>y</code>, "
+    want2.push("<em><code>a*b</code> too</em></p>")
+    assert second == want2
+    assert html("__`x`__ and `y`") == "<p><strong><code>x</code></strong> and <code>y</code></p>"
+    assert html("***`x`*** and `y`") == "<p><strong><em><code>x</code></em></strong> and <code>y</code></p>"
+    assert html("**** and ** **") == "<p>**** and ** **</p>"
+}
+
+test "fenced code is one block escaped" {
+    let md = "Before:\n\n```rust\nfn main() {\n    println!(\"<hi>\");\n}\n```\n\nAfter."
+    let want: str = "<p>Before:</p><pre><code>fn main() {\n    println!(&quot;&lt;hi&gt;&quot;);\n}"
+    want.push("</code></pre><p>After.</p>")
+    assert html(md) == want
+    assert html("~~~\n**not bold**\n~~~") == "<pre><code>**not bold**</code></pre>"
+    assert html("```\nnever closed") == "<pre><code>never closed</code></pre>"
+}
+
+test "lists bulleted numbered and nested" {
+    assert html("- one\n- two") == "<ul><li>one</li><li>two</li></ul>"
+    assert html("* a\n+ b") == "<ul><li>a</li><li>b</li></ul>"
+    assert html("1. one\n2. two") == "<ol><li>one</li><li>two</li></ol>"
+    assert html("3) three\n4) four") == "<ol start=\"3\"><li>three</li><li>four</li></ol>"
+    let nested = html("- outer\n  - inner **b**\n  - more\n- last")
+    let want: str = "<ul><li>outer<ul><li>inner <strong>b</strong></li>"
+    want.push("<li>more</li></ul></li><li>last</li></ul>")
+    assert nested == want
+    assert html("1. a\n   - b") == "<ol><li>a<ul><li>b</li></ul></li></ol>"
+    assert html("Text:\n- a\n- b") == "<p>Text:</p><ul><li>a</li><li>b</li></ul>"
+    assert html("- a\ncarried on\n\nafter") == "<ul><li>a\ncarried on</li></ul><p>after</p>"
+}
+
+test "an item of paragraphs keeps them and its code" {
+    let a = html("- first\n\n  second\n- next")
+    let want: str = "<ul><li><p>first</p><p>second</p></li>"
+    want.push("<li>next</li></ul>")
+    assert a == want
+    assert html("- run:\n  ```\n  ls\n  ```") == "<ul><li>run:<pre><code>ls</code></pre></li></ul>"
+    assert html("- a\n\n- b") == "<ul><li>a</li><li>b</li></ul>"
+}
+
+test "tables with a head and rows" {
+    let md = "| Name | What |\n| --- | :---: |\n| `a` | **b** |\n| c |"
+    let want: str = "<table><thead><tr><th>Name</th><th>What</th></tr></thead>"
+    want.push("<tbody><tr><td><code>a</code></td><td><strong>b</strong></td></tr>")
+    want.push("<tr><td>c</td><td></td></tr></tbody></table>")
+    assert html(md) == want
+    assert html("a | b\n-|-") == "<table><thead><tr><th>a</th><th>b</th></tr></thead></table>"
+    assert html(r"| a \| b |") == "<p>| a | b |</p>"
+    assert html("a | b\n---") == "<p>a | b</p>"
+}
+
+test "links to web pages" {
+    let want: str = "<p><a href=\"https://github.com/o/r/pull/1\" rel=\"noopener noreferrer\""
+    want.push(" target=\"_blank\">the PR</a></p>")
+    assert html("[the PR](https://github.com/o/r/pull/1)") == want
+    let want2: str = "<p><a href=\"http://x.example/a_(b)\" rel=\"noopener noreferrer\""
+    want2.push(" target=\"_blank\">a <em>b</em></a></p>")
+    assert html("[a *b*](http://x.example/a_(b) \"title\")") == want2
+    let want3: str = "<p>see <a href=\"https://x.example/?a=1&amp;b=2\""
+    want3.push(" rel=\"noopener noreferrer\" target=\"_blank\">")
+    want3.push("https://x.example/?a=1&amp;b=2</a></p>")
+    assert html("see <https://x.example/?a=1&b=2>") == want3
+    let want4: str = "<p>at <a href=\"https://x.example/p\" rel=\"noopener noreferrer\""
+    want4.push(" target=\"_blank\">https://x.example/p</a> (and <a href=\"https://y.example/q\"")
+    want4.push(" rel=\"noopener noreferrer\" target=\"_blank\">https://y.example/q</a>).</p>")
+    assert html("at https://x.example/p (and https://y.example/q).") == want4
+    assert html("[x](/api/fleet) and [y](#top)") == "<p>x and y</p>"
+}
+
+test "a heading is a paragraph in bold and a rule is nothing" {
+    assert html("## What changed ##\nText") == "<p><strong>What changed</strong></p><p>Text</p>"
+    assert html("#hashtag") == "<p>#hashtag</p>"
+    assert html("a\n\n---\n\nb") == "<p>a</p><p>b</p>"
+}
+
+test "a script is text" {
+    let out = html("<script>alert(1)</script>")
+    assert out == "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>"
+    inert(out)
+    let list_out = html("- <script>x</script>\n\n| <script> |\n|-|\n| </script> |")
+    inert(list_out)
+    let code_out = html("```\n</code></pre><script>x</script>\n```")
+    inert(code_out)
+}
+
+test "a javascript link is its text alone" {
+    let cases: Vec<str> = [
+        "[click](javascript:alert(1))",
+        "[click](JavaScript:alert(1))",
+        "[click]( javascript:alert(1) )",
+        "[click](data:text/html,<script>x</script>)",
+        "<javascript:alert(1)>",
+        "[click](https://x.example\"onmouseover=\"alert(1))",
+    ]
+    for md in cases {
+        let out = html(md)
+        inert(out)
+        assert !out.contains("href=\"javascript")
+        assert !out.contains("\"onmouseover")
+    }
+    assert html("[click](javascript:alert(1))") == "<p>click</p>"
+}
+
+test "an image is its alt text and nothing is fetched" {
+    let out = html("![a cat](https://x.example/cat.png) and ![<b>x</b>](https://x.example/y.png)")
+    assert out == "<p>a cat and &lt;b&gt;x&lt;/b&gt;</p>"
+    inert(out)
+    assert !out.contains("img")
+}
+
+test "raw html and attributes are text" {
+    let out = html("<img src=x onerror=alert(1)> <a href=\"javascript:x\">y</a> <div onclick='z'>w</div>")
+    inert(out)
+    assert out.starts_with("<p>&lt;img src=x onerror=alert(1)&gt; &lt;a href=&quot;javascript:x&quot;&gt;")
+    let out2 = html("**<b onmouseover=\"alert(1)\">bold</b>**")
+    assert out2 == "<p><strong>&lt;b onmouseover=&quot;alert(1)&quot;&gt;bold&lt;/b&gt;</strong></p>"
+    let out3 = html("[<img src=x onerror=alert(1)>](https://x.example) &lt;b&gt; &#60;script&#62;")
+    inert(out3)
+    assert html("&lt;script&gt;") == "<p>&amp;lt;script&amp;gt;</p>"
+}
+
+test "hostile and odd text becomes safe html without trapping" {
+    assert html("") == ""
+    assert html("\n") == ""
+    assert html("\n\n\n") == ""
+    assert html("```\n<b>x</b>\n``") == "<pre><code>&lt;b&gt;x&lt;/b&gt;\n``</code></pre>"
+    assert html("```\n<script>é") == "<pre><code>&lt;script&gt;é</code></pre>"
+    let nested = html("- é\n  - <script>x</script>\n- 末")
+    assert nested == "<ul><li>é<ul><li>&lt;script&gt;x&lt;/script&gt;</li></ul></li><li>末</li></ul>"
+    inert(nested)
+    assert html("<script>alert(1)</script>") == "<p>&lt;script&gt;alert(1)&lt;/script&gt;</p>"
+    assert html("[<script>](javascript:alert(1))") == "<p>&lt;script&gt;</p>"
+    let quoted = html("[x](https://x.example/\"q\")")
+    let want_quoted: str = "<p><a href=\"https://x.example/&quot;q&quot;\" rel=\"noopener noreferrer\""
+    want_quoted.push(" target=\"_blank\">x</a></p>")
+    assert quoted == want_quoted
+    assert html("é") == "<p>é</p>"
+    assert html("é_ü_é") == "<p>é_ü_é</p>"
+    assert html("_é_") == "<p><em>é</em></p>"
+    assert html("**é") == "<p>**é</p>"
+    assert html("`é") == "<p>`é</p>"
+    assert html("`é\n末`") == "<p><code>é 末</code></p>"
+    assert html("# é ##") == "<p><strong>é</strong></p>"
+    let link_utf8 = html("[é](https://é.example/ü)")
+    let want_link: str = "<p><a href=\"https://é.example/ü\" rel=\"noopener noreferrer\""
+    want_link.push(" target=\"_blank\">é</a></p>")
+    assert link_utf8 == want_link
+    let bare_utf8 = html("é https://x.example/é")
+    let want_bare: str = "<p>é <a href=\"https://x.example/é\" rel=\"noopener noreferrer\""
+    want_bare.push(" target=\"_blank\">https://x.example/é</a></p>")
+    assert bare_utf8 == want_bare
+    assert html("éhttps://x.example") == "<p>éhttps://x.example</p>"
+    let table = html("| é | 末 |\n| --- | --- |\n| <script> | 😀 |")
+    let want_table: str = "<table><thead><tr><th>é</th><th>末</th></tr></thead>"
+    want_table.push("<tbody><tr><td>&lt;script&gt;</td><td>😀</td></tr></tbody></table>")
+    assert table == want_table
+    inert(table)
+}

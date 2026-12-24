@@ -1,0 +1,353 @@
+/// Rex as a host: an agent is a pane (a block, in a session), started where its placement
+/// puts it (`panes/`). What it's doing and asking is read off its screen and Rex's
+/// status record of its program (`screen/`); messages are typed into it. Rex's own
+/// commands are `crate::rex`'s. Rex says an Antigravity agent works as long as a command of
+/// its own runs in the background, its wait for news too, so its turn and its state are its
+/// screen's while Rex says that (`agy_turn`). An OpenCode agent is stopped by an Escape and,
+/// once its screen says that armed its interrupt (or `ARMING` on), another: two pressed at once
+/// interrupt nothing (docs/opencode.md, Reading its screen).
+namespace cmd.host.rex
+
+/// How long a menu may take to show an arrow that was pressed.
+const MOVES: std.time.Duration = std.time.millis(1500)
+const ARMING: std.time.Duration = std.time.seconds(2)
+const LOOK: std.time.Duration = std.time.millis(50)
+
+const SHELL_MODE: str = "its input box is in shell mode, where a message would run as a command"
+
+/// Does Rex's record of a pane's program say it's Claude Code?
+pub fn is_claude(r: [bp.json.Field]) -> bool {
+    let app = cmd.host.text(r, "effective_app")
+    if app.is_empty() { cmd.host.text(r, "app") == "claude-code" } else { app == "claude-code" }
+}
+
+/// A turn, by a record that says working and the screen. The record says that too once the
+/// turn is over and something of its own runs on in the background: "1 shell still running"
+/// is its message then, or the screen's line says it waits for an agent.
+priv fn turn_of(r: [bp.json.Field], screen: str) -> cmd.host.Turn {
+    let msg = cmd.host.text(r, "msg")
+    let left = !msg.is_empty() && std.text.is_ascii_digit(msg.byte(0)) && msg.ends_with(" still running")
+    let run = cmd.host.Running {}
+    match cmd.screen.spinner.spinner_in(screen) {
+        .Some(.Running { secs, doing }) => {
+            run.secs = secs
+            run.line = true
+            run.doing = doing
+        }
+        .Some(.Waiting) => return .Idle,
+        .None => { if left { return .Idle } }
+    }
+    let compacting = cmd.screen.compacting_in(msg, "")
+    if compacting { run.doing = .Some(.Compacting) }
+    if !msg.is_empty() && !left && !compacting { run.tool = .Some((msg, cmd.host.text(r, "updated_at"))) }
+    .Runs(run)
+}
+
+priv fn box_screen(a: cmd.host.Agent) -> str needs { bp.Sys } fails { bp.Fail } {
+    match a.kind {
+        .Agy => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.agy.on_screen(t) }?,
+        .OpenCode => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.opencode.on_screen(t) }?,
+        .Claude => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.queue.whole_input_box(t) }?,
+    }
+}
+
+/// The end of its screen; claude: whether that much of a Claude Code pane is enough.
+priv fn tail(a: cmd.host.Agent, claude: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    match a.kind {
+        .Agy => cmd.rex.read.screen_enough(a.within, a.id) { t => cmd.screen.agy.on_screen(t) }?,
+        .OpenCode => cmd.rex.read.screen_enough(a.within, a.id) { t => cmd.screen.opencode.on_screen(t) }?,
+        .Claude => cmd.rex.read.screen_enough(a.within, a.id, claude)?,
+    }
+}
+
+priv fn state_tail(a: cmd.host.Agent) -> str needs { bp.Sys } fails { bp.Fail } {
+    tail(a) { t => cmd.rex.read.has_filled_lines(t, cmd.screen.STATE_LINES) }?
+}
+
+priv fn agy_turn(screen: str) -> cmd.host.Turn needs { bp.Sys } {
+    let doing = cmd.screen.agy_turn.doing(screen)
+    let tool: Option<(str, str)> =
+        if doing is .Some(.Step(step)) { .Some((step.clone(), bp.timeutil.iso_now())) } else { .None }
+    match cmd.screen.agy_turn.runs(screen) {
+        .Some(false) => .Idle,
+        .None => .Unknown,
+        .Some(true) => .Runs(cmd.host.Running {
+            doing: if doing is .Some(.Thinking) { .Some(.Thinking) } else { .None },
+            tool,
+        }),
+    }
+}
+
+/// What its screen shows it doing.
+priv fn state_in(a: cmd.host.Agent, text: str) -> Option<str> {
+    match a.kind {
+        .Agy => cmd.screen.agy.state(text),
+        .OpenCode => cmd.screen.opencode.state(text),
+        .Claude => cmd.screen.screen_state(text),
+    }
+}
+
+/// Has it been that long since from?
+priv fn past(from: u64, limit: std.time.Duration) -> bool needs { bp.Sys } {
+    std.sys.Clock.now() - from >= limit.ns.to_u64()
+}
+
+/// Press keys, failing with what and why when they weren't.
+priv fn press_or(a: cmd.host.Agent, keys: [str], what: str) needs { bp.Sys } fails { bp.Fail } {
+    if cmd.rex.input.press(a.within, a.id, keys)? is .Some(why) { fail bp.said("$what: $why") }
+}
+
+priv fn sorted(keys: [str]) -> Vec<str> {
+    let out: Vec<str> = keys.to_vec()
+    out.sort()
+    out
+}
+
+/// Tab to an OpenCode question's Submit, once its screen shows it there.
+priv fn to_submit(a: cmd.host.Agent) needs { bp.Sys } fails { bp.Fail } {
+    press_or(a, ["tab"], "not answered")?
+    let from = std.sys.Clock.now()
+    loop {
+        let screen = box_screen(a)?
+        if cmd.screen.opencode.shows_menu(screen) && cmd.screen.opencode.read_menu(screen) is .None { return }
+        if past(from, MOVES) { fail bp.said("not answered: its pane doesn't show the question's Submit") }
+        std.sys.Clock.sleep(LOOK)
+    }
+}
+
+pub fn start(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    within: str,
+    label: str,
+    argv: [str],
+    role: str,
+) -> (cmd.host.Agent, str) needs { bp.Sys } fails { bp.Fail } {
+    let held = cmd.opencode_prompt.held(argv)
+    let (block, at) = cmd.panes.place(repo, t, within, label, argv, role, true, false)?
+    cmd.opencode_prompt.send(move held, within, block)
+    (cmd.host.Agent.on_rex(within, block), at)
+}
+
+pub fn alive(a: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } { cmd.rex.alive(a.within, a.id)? }
+
+pub fn tell(a: cmd.host.Agent, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if cmd.screen.queue.in_shell_mode(box_screen(a)?) { return .Some(SHELL_MODE) }
+    cmd.rex.input.type_into(a.within, a.id, msg)?
+}
+
+pub fn type_message(a: cmd.host.Agent, msg: str) -> cmd.host.Sent needs { bp.Sys } fails { bp.Fail } {
+    if cmd.screen.queue.in_shell_mode(box_screen(a)?) { fail bp.said(SHELL_MODE) }
+    match cmd.rex.input.submit(a.within, a.id, msg)? {
+        .Entered => .Entered,
+        .NotTyped(why) => fail bp.said("couldn't type into its pane: $why"),
+        .NotEntered(why) => .NotEntered(why),
+    }
+}
+
+pub fn typed_in_box(a: cmd.host.Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let screen = box_screen(a)?
+    match a.kind {
+        .Agy => cmd.screen.agy.typed_in(screen),
+        .OpenCode => cmd.screen.opencode.typed_in(screen),
+        .Claude => if cmd.screen.queue.in_shell_mode(screen) { .None } else { cmd.news.typed_in(screen) },
+    }
+}
+
+pub fn enter(a: cmd.host.Agent) needs { bp.Sys } fails { bp.Fail } { press_or(a, ["enter"], "Enter wasn't pressed")? }
+
+pub fn interrupt(a: cmd.host.Agent) needs { bp.Sys } fails { bp.Fail } {
+    press_or(a, ["escape"], "Escape wasn't pressed")?
+    if a.kind != .OpenCode { return }
+    let from = std.sys.Clock.now()
+    while !past(from, ARMING) {
+        if cmd.screen.opencode.interrupt_armed(box_screen(a)?) { break }
+        std.sys.Clock.sleep(LOOK)
+    }
+    press_or(a, ["escape"], "Escape wasn't pressed")?
+}
+
+/// The latest of what it shows, as text; "" if Rex can't say.
+pub fn read(a: cmd.host.Agent) -> str needs { bp.Sys } fails { bp.Fail } { cmd.rex.read.screen(a.within, a.id)? }
+
+/// The last n lines of what it shows, without blank ones at the end; colour keeps
+/// the colours, as escape codes.
+pub fn read_end(a: cmd.host.Agent, n: i64, colour: bool) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    cmd.rex.read.screen_end(a.within, a.id, n, colour)?
+}
+
+priv fn end_text(a: cmd.host.Agent, n: i64, colour: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    std.text.join(read_end(a, n, colour)?, "\n")
+}
+
+/// The pane's own program: every process in the pane is under it.
+pub fn pid(a: cmd.host.Agent) -> Option<i64> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(p) = cmd.rex.pane_process(a.within, a.id)? else { return .None }
+    let .Some(child) = bp.json.in_(p, "child") else { return .None }
+    let .Some(n) = bp.json.in_(child, "pid") else { return .None }
+    bp.json.as_i64(n)
+}
+
+pub fn status(a: cmd.host.Agent) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    cmd.rex.program_status(a.within, a.id)?
+}
+
+/// By its status record, else its screen.
+pub fn state(a: cmd.host.Agent) -> Option<cmd.host.State> needs { bp.Sys } fails { bp.Fail } {
+    if !alive(a)? { return .Some(cmd.host.State { state: "gone" }) }
+    let r = status(a)? ?? []
+    let st = cmd.host.State { state: "" }
+    if r.is_empty() {
+        let .Some(shown) = state_in(a, state_tail(a)?) else { return .None }
+        st.state = shown
+    } else {
+        if bp.json.yes(r, "updated_at") {
+            st.age = .Some(bp.timeutil.seconds_since(cmd.host.text(r, "updated_at"), .None))
+        }
+        let said = cmd.host.text(r, "state")
+        st.state = if said == "working" || said == "blocked" || said == "error" { said } else { "idle" }
+        if st.state != "working" && st.age is .Some(age) && age < cmd.host.SETTLE {
+            // its event may still be on the way (the watcher holds an end of turn back).
+            // Not working: the watcher forwards that at once, and a busy agent's record
+            // is new every few seconds, as its message changes.
+            return .None
+        }
+        st.kind = cmd.host.text(r, "kind")
+        st.msg = cmd.host.text(r, "msg")
+    }
+    if a.kind == .Agy && st.state == "working" {
+        if cmd.screen.agy_turn.runs(tail(a) { _t => true }?) is .Some(false) { st.state = "idle" }
+    }
+    if st.state == "idle" { if shell_running(a)? { st.state = "shell" } }
+    .Some(st)
+}
+
+/// Claude Code's status record says only that it's working, so this goes by its
+/// message, else its spinner line: "✽ Compacting conversation…" (or the PreCompact
+/// hooks it runs first).
+pub fn compacting(a: cmd.host.Agent, msg: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if cmd.screen.compacting_in(msg, "") { return true }
+    cmd.screen.compacting_in("", state_tail(a)?)
+}
+
+pub fn shell_running(a: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let text = tail(a) { t => bp.rs.lines(t).len() >= cmd.screen.FOOTER_LINES }?
+    match a.kind {
+        .Agy => cmd.screen.agy.task_running(text),
+        .OpenCode => cmd.screen.opencode.shell_running(text),
+        .Claude => cmd.screen.shell_running(text),
+    }
+}
+
+pub fn question(a: cmd.host.Agent) -> Option<cmd.screen.prompt.Prompt> needs { bp.Sys } fails { bp.Fail } {
+    match a.kind {
+        .Agy => return cmd.screen.agy.read_menu(tail(a) { _t => true }?),
+        .OpenCode => return cmd.screen.opencode.read_menu(box_screen(a)?),
+        .Claude => {}
+    }
+    if cmd.rex.read.read_screen(a.within, a.id, .Text)? is .Some(screen) {
+        if cmd.screen.prompt.read_prompt_on_screen(screen) is .Some(found) { return found }
+    }
+    cmd.screen.prompt.read_prompt(read(a)?)
+}
+
+/// Press the option's key, as the person would in its pane.
+pub fn answer(a: cmd.host.Agent, key: str) needs { bp.Sys } fails { bp.Fail } {
+    cmd.rex.input.rex_send(a.within, a.id, key)?
+}
+
+/// Move to it with the arrows, and press Enter once its screen says it's there.
+pub fn choose(a: cmd.host.Agent, prompt: cmd.screen.prompt.Prompt, option: u64) needs { bp.Sys } fails { bp.Fail } {
+    let at = prompt.chosen ?? 0
+    let after = option > at
+    let key: str = if a.kind == .OpenCode {
+        if after { "right" } else { "left" }
+    } else {
+        if after { "down" } else { "up" }
+    }
+    for _ in 0..(if after { option - at } else { at - option }) { press_or(a, [key.clone()], "not answered")? }
+    let from = std.sys.Clock.now()
+    loop {
+        if question(a)? is .Some(p) && p.id == prompt.id && p.chosen == .Some(option) { break }
+        if past(from, MOVES) {
+            fail bp.said("not answered: its pane doesn't show that option as the one chosen")
+        }
+        std.sys.Clock.sleep(LOOK)
+    }
+    press_or(a, ["enter"], "not answered")?
+}
+
+pub fn check(a: cmd.host.Agent, prompt: cmd.screen.prompt.Prompt, keys: [str]) needs { bp.Sys } fails { bp.Fail } {
+    for (key, _) in prompt.options {
+        let now = if prompt.checked is .Some(c) { c.contains(key) } else { false }
+        if keys.any({ k => k == key }) == now { continue }
+        press_or(a, [key.clone()], "not answered")?
+    }
+    let want = sorted(keys)
+    let from = std.sys.Clock.now()
+    loop {
+        if question(a)? is .Some(p) && p.id == prompt.id && p.checked is .Some(c) && sorted(c) == want {
+            break
+        }
+        if past(from, MOVES) {
+            fail bp.said("not answered: its pane doesn't show those options, and no others, as chosen")
+        }
+        std.sys.Clock.sleep(LOOK)
+    }
+    if a.kind == .OpenCode { to_submit(a)? }
+    press_or(a, ["enter"], "not answered")?
+}
+
+pub fn holds(a: cmd.host.Agent) -> Option<cmd.host.Hold> needs { bp.Sys } fails { bp.Fail } {
+    let screen = box_screen(a)?
+    let draft = match a.kind {
+        .Agy => {
+            if cmd.screen.agy.shows_menu(screen) { return .Some(.Menu) }
+            cmd.screen.agy.has_draft(screen)
+        }
+        .OpenCode => {
+            if cmd.screen.opencode.shows_menu(screen) { return .Some(.Menu) }
+            cmd.screen.opencode.has_draft(screen)
+        }
+        .Claude => cmd.news.draft_in(screen),
+    }
+    if draft { .Some(.Draft) } else { .None }
+}
+
+/// Off its screen, which isn't read while its status record says it's working, blocked
+/// or failed; with no record, its screen says that too. Fails when Rex can't say.
+pub fn suggestion(a: cmd.host.Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if !alive(a)? {
+        if cmd.rex.answers()? { if !alive(a)? { return .None } }
+        fail bp.said("Rex didn't answer")
+    }
+    let r = status(a)? ?? []
+    let idle = if r.is_empty() {
+        (state_in(a, end_text(a, 40, false)?) ?? "") == "idle"
+    } else {
+        let said = cmd.host.text(r, "state")
+        said != "working" && said != "blocked" && said != "error"
+    }
+    if !idle || a.kind != .Claude { return .None }
+    cmd.news.suggestion_in(end_text(a, 40, true)?)
+}
+
+/// Its status record says whether (and is gone with its program, or its pane: a pane that
+/// is gone works in no turn); the screen is read only while that says working, for the rest.
+pub fn turn(a: cmd.host.Agent) -> cmd.host.Turn needs { bp.Sys } fails { bp.Fail } {
+    let .Some(r) = status(a)? else {
+        if alive(a)? { return .Unknown }
+        if !cmd.rex.answers()? { return .Unknown }
+        return if alive(a)? { .Unknown } else { .Idle }
+    }
+    match cmd.host.text(r, "state") {
+        "working" => {
+            if a.kind == .Agy { return agy_turn(tail(a) { _t => true }?) }
+            if !is_claude(r) { return .Runs(cmd.host.Running {}) }
+            turn_of(r, end_text(a, 60, false)?)
+        }
+        // error: its turn failed
+        "idle" | "done" | "error" => .Idle,
+        _ => .Unknown,
+    }
+}

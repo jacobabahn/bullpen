@@ -1,0 +1,45 @@
+/// A working task's running sub-agents as the board shows them (docs/board.md): read with
+/// core's keeper (chat/keeper.rs, bullpen web's too) each time the tasks are, from where
+/// each transcript was last read. Their count is a badge in the task's age's place, and
+/// the selected task has a line each: its role, what it does now and how long it has run.
+namespace board.model
+
+pub fn fill_agents(
+    mut keeper: bp.chat.keeper.Keeper, dir: str, mut tasks: Vec<Task>, now: std.time.Timestamp,
+) needs { bp.Sys } {
+    let read = {
+        let pairs: Vec<(str, view Vec<bp.json.Field>)> = []
+        for i in 0..tasks.len() {
+            std.buf.push<(str, view Vec<bp.json.Field>)>(mut pairs.items, ("$dir", tasks[i].obj))
+        }
+        keeper.read(pairs, now)
+    }
+    for t in mut tasks {
+        let key = bp.chat.keeper.Key { dir: "$dir", id: "${t.id}" }
+        match read.remove(key) {
+            .Some(agents) => t.agents = agents,
+            .None => t.agents = [],
+        }
+    }
+}
+
+pub fn agents_badge(n: u64) -> str { "↳$n" }
+
+pub fn agent_doing(doing: str) -> str {
+    if doing.is_empty() { return "" }
+    let d = std.text.decode_char(doing, 0)
+    let first: view str = doing[0..d.len]
+    let lower = bp.rs.lower(first)
+    let out: str = ""
+    out.push(lower)
+    out.push(doing[d.len..])
+    out
+}
+
+pub fn agent_age(at: str, now: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    if bp.timeutil.parse(at) is .Some(_) {
+        bp.words.ago_since(at, .Some(now))
+    } else {
+        ""
+    }
+}

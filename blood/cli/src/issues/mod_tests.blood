@@ -1,0 +1,14 @@
+namespace cmd.issues
+
+test "what a record says of its issue" {
+    assert said([]) == "asks"
+    assert said([bp.json.of("decided", .Null)]) == "asks"
+    assert said([bp.json.of("decided", bp.json.text("yes"))]) == "yes"
+    assert said([bp.json.of("decided", bp.json.text("no"))]) == "no"
+    assert said([bp.json.of("decided", bp.json.text("maybe"))]) == "maybe"
+    assert said([bp.json.of("decided", bp.json.text("yes")), bp.json.of("closed", bp.json.text("2026-01-01"))])
+        == "yes, closed"
+    assert said([bp.json.of("decided", .Null), bp.json.of("closed", .Null)]) == "closed"
+    assert said([bp.json.of("closed", .Bool(true))]) == "closed"
+    assert said([bp.json.of("decided", bp.json.text("maybe")), bp.json.of("closed", .Null)]) == "maybe, closed"
+}

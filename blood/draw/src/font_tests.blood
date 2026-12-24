@@ -1,0 +1,51 @@
+namespace draw.font
+
+priv fn wide(f: Fonts, c: str) -> i32 {
+    let d = glyph_of(f, .Regular, std.text.decode_char(c, 0).c)
+    match f.faces[d.face].face.glyph_bounding_box(d.glyph) {
+        .Some(b) => b.x_max.to_i32() - b.x_min.to_i32(),
+        .None => 0,
+    }
+}
+
+test "tabular figures are one width, and Inter's own, not a narrow one spaced out" {
+    provide { bp.Sys } {
+        let f = Fonts.builtin()
+        for weight in [Weight.Regular, Weight.Bold] {
+            assert f.width(tabular("BP-111"), weight, 20.0) == f.width(tabular("BP-208"), weight, 20.0)
+            assert f.width("BP-111", weight, 20.0) < f.width(tabular("BP-111"), weight, 20.0)
+        }
+        // the face's "one.tf", with its foot: its ink is wider than a plain 1's
+        assert wide(f, tabular("1")) > wide(f, "1") + 200
+        assert tabular("BP-12 ·") == "BP-\u{E001}\u{E002} ·"
+    }
+}
+
+test "a font without tabular figures draws its own" {
+    provide { bp.Sys } {
+        let f = Fonts.mono()
+        assert f.width(tabular("1"), .Regular, 20.0) == f.width("1", .Regular, 20.0)
+    }
+}
+
+test "text is cut after a whole word, and wrapped at its spaces" {
+    provide { bp.Sys } {
+        let f = Fonts.mono()
+        // a character is six tenths of the em: 6 pixels
+        assert f.fit("one two three", .Regular, 10.0, 200.0) == "one two three"
+        assert f.fit("one two three", .Regular, 10.0, 61.0) == "one two…"
+        assert f.fit("one two, three", .Regular, 10.0, 67.0) == "one two…"
+        assert f.fit("abcdefghijklm", .Regular, 10.0, 31.0) == "abcd…"
+        assert f.fit("proposals (a very long one)", .Regular, 10.0, 80.0) == "proposals…"
+        assert f.fit("one", .Regular, 10.0, 5.0) == ""
+        assert f.wrap("one two three four", .Regular, 10.0, 43.0, 61.0, 9) == ["one two", "three four"]
+        assert f.wrap("abcdefghij kl", .Regular, 10.0, 25.0, 31.0, 9) == ["abcd", "efghi", "j kl"]
+        assert f.wrap("one two three four", .Regular, 10.0, 43.0, 61.0, 1) == ["one tw…"]
+        let lines: Vec<str> = ["one two three", "four"]
+        f.no_widow(mut lines, .Regular, 10.0, 90.0)
+        assert lines == ["one two", "three four"]
+        let lines: Vec<str> = ["it waits here: p shows", "its screen"]
+        f.fill_last(mut lines, .Regular, 10.0, 200.0)
+        assert lines == ["it waits here:", "p shows its screen"]
+    }
+}

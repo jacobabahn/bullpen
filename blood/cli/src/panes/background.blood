@@ -1,0 +1,75 @@
+/// The background (Background): a detached block, running but in no tab, so nothing
+/// shows it. `go` floats it over its coordinator's tab, with focus; the hide key
+/// detaches it again. Rex's view lists only placed blocks, so a detached one is found
+/// through session.list_blocks. A Rex restart brings a detached block back detached,
+/// with its ID (Rex 1.0; docs/rex-restarts.md).
+namespace cmd.panes.background
+
+pub fn place(
+    repo: bp.repo.Repo,
+    session: str,
+    spec: bp.json.Value,
+    focus: bool,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let block = cmd.panes.float.key(cmd.panes.float.call(session, "session.new_block", spec)?, "block_id")?
+    if focus {
+        let seen = cmd.panes.View { rex: cmd.rex.rex_view(session)? }
+        if seen.rex.is_some() { let _ = show(repo, session, cmd.panes.detached(block), mut seen)? }
+    }
+    block
+}
+
+pub fn show(
+    repo: bp.repo.Repo,
+    session: str,
+    at: cmd.rex.Where,
+    mut seen: cmd.panes.View,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if at.kind() == "floating" { return cmd.rex.set_layer(session, at.layer_id(), "normal", true)? }
+    if at.kind() != "detached" { return false } // moved into a tab by hand: focus it there
+    let .Some(v) = seen.rex else { return false }
+    let .Some(anchor) = cmd.panes.anchor_for(repo, v, at.block)? else { return false }
+    let to: bp.json.Value = .Dict([
+        bp.json.of("block_id", bp.json.text(at.block)),
+        bp.json.of("anchor_block_id", .Str(anchor)),
+    ])
+    if cmd.rex.rex_api(session, "session.move_block", to, false)? is .None { return false }
+    let .Some(r) = cmd.panes.float.float(session, at.block, cmd.panes.float_bounds())? else { return false }
+    cmd.rex.set_layer(session, cmd.panes.float.key(r, "layer_id")?, "normal", true)?
+}
+
+pub fn hide(session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let args: bp.json.Value = .Dict([bp.json.of("block_id", bp.json.text(at.block))])
+    cmd.rex.rex_api(session, "session.detach_block", args, false)?.is_some()
+}
+
+/// A detached block with this ID, else (no ID given) this label. The session's detached
+/// blocks are asked for once per view, however many panes are looked for.
+pub fn find(
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    label: str,
+) -> Option<cmd.rex.Where> needs { bp.Sys } fails { bp.Fail } {
+    if seen.rex is .None { return .None }
+    if seen.detached is .None {
+        let gone: Vec<bp.json.Value> = []
+        if cmd.rex.rex_api(session, "session.list_blocks", .Dict([]), false)? is .Some(.Dict(listed)) {
+            for b in cmd.rex.dicts(listed, "blocks") {
+                if bp.json.s(b, "placement") == "detached" { gone.push(.Dict(b.to_vec())) }
+            }
+        }
+        seen.detached = .Some(gone)
+    }
+    if seen.detached is .Some(blocks) {
+        for v in blocks {
+            let .Dict(b) = v else { continue }
+            let id = bp.json.s(b, "block_id")
+            if block.is_empty() && !cmd.rex.labels.is_label(b, label) { continue }
+            if block.is_empty() || id == block {
+                return .Some(cmd.panes.detached(bp.json.py_str(bp.json.cloned(b, "block_id"))))
+            }
+        }
+    }
+    .None
+}

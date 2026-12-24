@@ -1,0 +1,155 @@
+/// `bullpen news --recent [N]`: the last N lines of the news, each with its time (and,
+/// with --all-repos, its repo), for the person and for a news panel. It only reads
+/// news.log: it takes no reader's lock and moves no coordinator's cursor, so what a
+/// coordinator's `news` or `news --follow` prints next is the same as without it.
+namespace cmd.news.recent
+
+pub const RECENT: u64 = 20
+
+/// `news --recent`: print the last n lines, of this repo or (all) of every repo.
+pub fn print_recent(n: u64, all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let repos: Vec<bp.repo.Repo> = if all {
+        bp.fleet.repos(bp.paths.state())?
+    } else {
+        let one: Vec<bp.repo.Repo> = [bp.repo.Repo.new(bp.repo.repo_root()?)?]
+        one
+    }
+    let items: Vec<(bp.repo.Repo, cmd.news.record.Record)> = []
+    for repo in move repos {
+        let log = std.path.join(repo.dir, "news.log")
+        let found = last_items(log, n)?
+        for it in move found {
+            items.push((repo.clone(), it))
+        }
+    }
+    items.sort_by_key { pair => bp.timeutil.parse(pair.1.stamp) }
+    if items.len() > n {
+        items.reverse()
+        while items.len() > n { let _ = items.try_pop() }
+        items.reverse()
+    }
+    let lines: Vec<str> = if as_json {
+        let vals: Vec<bp.json.Value> = []
+        for i in 0..items.len() {
+            vals.push(item_json(items[i].0, items[i].1))
+        }
+        let out: Vec<str> = [bp.json.dumps(.List(vals))]
+        out
+    } else {
+        text_lines(items, all, bp.timeutil.now())
+    }
+    for l in lines {
+        if !bp.wrote(l) { return 0 }
+    }
+    0
+}
+
+priv fn item_json(r: bp.repo.Repo, it: cmd.news.record.Record) -> bp.json.Value {
+    .Dict([
+        bp.json.of("repo", .Str(r.root_str())),
+        bp.json.of("time", .Str(it.stamp.clone())),
+        bp.json.of("task", .Str(it.task.clone())),
+        bp.json.of("event", .Str(it.event.clone())),
+        bp.json.of("to", bp.json.of_strs(it.to)),
+        bp.json.of("text", .Str(it.text().to_owned())),
+        bp.json.of("more", bp.json.of_strs(it.more)),
+    ])
+}
+
+/// The lines for a terminal: `<when>  [<repo>  ]<text>`, the times (and repos) in a
+/// column. A diff after a line is only counted: `--json` has it.
+pub fn text_lines(
+    items: [(bp.repo.Repo, cmd.news.record.Record)],
+    all: bool,
+    at: bp.timeutil.Stamp,
+) -> Vec<str> needs { bp.Sys } {
+    if items.is_empty() {
+        let out: Vec<str> = []
+        out.push(if all { "no news in any repository yet" } else { "no news yet" })
+        return out
+    }
+    let whens: Vec<str> = []
+    for i in 0..items.len() { whens.push(when(items[i].1.stamp, at)) }
+    let ww: u64 = 0
+    for w in whens {
+        let n = bp.text.len(w)
+        if n > ww { ww = n }
+    }
+    let rw: u64 = 0
+    for i in 0..items.len() {
+        let n = bp.text.len(items[i].0.name())
+        if n > rw { rw = n }
+    }
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        let repo: str = if all { "${bp.text.ljust(items[i].0.name(), rw)}  " } else { "" }
+        let more: str = match items[i].1.more.len() {
+            0 => "",
+            n => {
+                let plural = if n == 1 { "" } else { "s" }
+                " ($n more line$plural: --json prints them)"
+            },
+        }
+        out.push("${bp.text.ljust(whens[i], ww)}  $repo${items[i].1.text()}$more")
+    }
+    out
+}
+
+priv fn local_time(ns: i64) -> std.time.DateTime needs { bp.Sys } {
+    let ts = std.time.Timestamp { ns }
+    try { std.time.local(ts)? } catch { _ => std.time.at_offset(ts, 0) }
+}
+
+/// When a line was logged, for a person: "3:04 PM" today, "Mon 3:04 PM" in the last
+/// week, "Oct 9 3:04 PM" before; the stamp as it is when it doesn't parse.
+pub fn when(stamp: str, at: bp.timeutil.Stamp) -> str needs { bp.Sys } {
+    let found = bp.timeutil.parse(stamp)
+    let .Some(t) = found else { return stamp.clone() }
+    let when_dt = local_time(t.ns)
+    let at_dt = local_time(at.ns)
+    let hour = when_dt.time.hour.to_u64()
+    let minute = when_dt.time.minute.to_u64()
+    let twelve = if hour % 12 == 0 { 12 } else { hour % 12 }
+    let min_text = if minute < 10 { "0$minute" } else { "$minute" }
+    let suffix = if hour < 12 { "AM" } else { "PM" }
+    let text = "$twelve:$min_text $suffix"
+    let days = std.time.days_from_civil(at_dt.date) - std.time.days_from_civil(when_dt.date)
+    if days == 0 {
+        text
+    } else if days >= 1 && days < 7 {
+        "${std.time.weekday_short(std.time.weekday(when_dt.date))} $text"
+    } else {
+        "${std.time.month_short(when_dt.date.month)} ${when_dt.date.day.to_u64()} $text"
+    }
+}
+
+/// The last n lines of a news log, oldest first. Only its end is read: a bigger piece
+/// each time until it holds n whole lines, or it's the whole file.
+pub fn last_items(log: str, n: u64) -> Vec<cmd.news.record.Record> needs { bp.Sys } fails { bp.Fail } {
+    let fd = try { std.sys.Fs.open(log, .Read)? } catch { _ => return [] }
+    defer std.sys.Fs.close_quiet(move fd)
+    let size = try { std.sys.Fs.size(fd)? } catch { e => fail bp.io(e) }
+    loop (piece: u64 = 64 * 1024) {
+        let from = size.saturating_sub(piece)
+        let data = std.bytes.Bytes.new()
+        let at: u64 = from
+        while true {
+            let got = try { std.sys.Fs.read_at(fd, at, 65536, mut data)? } catch { e => fail bp.io(e) }
+            if got == 0 { break }
+            at += got
+        }
+        let bytes = std.bytes.Bytes.into_vec(move data)
+        let recs = cmd.news.record.raw(bytes)
+        if from > 0 && !recs.is_empty() { let _ = recs.try_remove(0) }
+        if recs.len() >= n || from == 0 {
+            let start = recs.len().saturating_sub(n)
+            let out: Vec<cmd.news.record.Record> = []
+            for i in start..recs.len() {
+                let r = recs[i]
+                if cmd.news.record.read(bytes[r.start..r.end]) is .Some(rec) { out.push(rec) }
+            }
+            return out
+        }
+        continue(piece * 4)
+    }
+}

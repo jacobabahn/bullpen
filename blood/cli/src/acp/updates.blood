@@ -1,0 +1,167 @@
+/// Chat items into ACP v1 `session/update`s, as docs/prd/acp.md's table says: what the
+/// agent said is an `agent_message_chunk` with a `messageId` of its own (without one T3
+/// runs consecutive messages together); each tool call a `tool_call`, with
+/// `rawInput.command` (without it T3 shows a bare `$ `), then a `tool_call_update` with its
+/// result once it finishes; a message typed to the agent, a question, a compaction, an
+/// esc and an error each a message of their own. An item is sent as it changes: only
+/// what T3 hasn't had yet (the words said since, the calls started or finished since).
+namespace cmd.acp.updates
+
+/// What T3 has had of a run: an item is sent again only for what changed.
+pub struct Emitter {
+    priv said: Map<str, str> = Map.new()
+    priv calls: Map<str, bp.chat.items.State> = Map.new()
+    priv whole: Map<str, str> = Map.new()
+}
+
+pub fn Emitter.new() -> Emitter { Emitter {} }
+
+pub fn Emitter.item(mut e: Emitter, item: bp.chat.items.Item) -> Vec<bp.json.Value> {
+    match item.kind {
+        .Said { text } => e.words_said(item.id, text),
+        .Tools { calls, .. } => {
+            let out: Vec<bp.json.Value> = []
+            for c in calls { e.call(c, mut out) }
+            out
+        },
+        .Worked { .. } | .Queued { .. } => [],
+        _ => {
+            if words(item.kind) is .Some(text) { e.once("m-${item.id}", text) } else { [] }
+        },
+    }
+}
+
+pub fn Emitter.skip(mut e: Emitter, item: bp.chat.items.Item) { let _ = e.item(item) }
+
+pub fn Emitter.note(mut e: Emitter, key: str, text: str) -> Vec<bp.json.Value> {
+    e.once("n-$key", text)
+}
+
+pub fn message(id: str, text: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("sessionUpdate", bp.json.text("agent_message_chunk")),
+        bp.json.of("content", text_block(text)),
+        bp.json.of("messageId", bp.json.text(id)),
+    ])
+}
+
+pub fn quote(who: str, text: str) -> str {
+    let lines = bp.rs.lines(bp.rs.trim(text))
+    let out = "> **$who:** "
+    for i in 0..lines.len() {
+        if i > 0 { out.push("\n> ") }
+        out.push(lines[i])
+    }
+    out
+}
+
+priv fn Emitter.once(mut e: Emitter, key: str, text: str) -> Vec<bp.json.Value> {
+    if (try e.whole.get(key)) is .Ok(t) && t == text { return [] }
+    let _ = e.whole.insert(key.clone(), text.clone())
+    [message("$key-${e.whole.len()}", text)]
+}
+
+priv fn Emitter.words_said(mut e: Emitter, id: str, text: str) -> Vec<bp.json.Value> {
+    let had = e.said.get(id) ?? ""
+    if !text.starts_with(had) || text.len() == had.len() { return [] }
+    let out = message("m-$id", text[had.len()..])
+    let _ = e.said.insert(id.clone(), text.clone())
+    [out]
+}
+
+priv fn Emitter.call(mut e: Emitter, c: bp.chat.items.ToolCall, mut out: Vec<bp.json.Value>) {
+    let had: Option<bp.chat.items.State> = if (try e.calls.get(c.id)) is .Ok(s) { .Some(s) } else { .None }
+    if had is .None { out.push(started(c)) }
+    if c.state != .Running && had != .Some(c.state) { out.push(finished(c)) }
+    let _ = e.calls.insert(c.id.clone(), c.state)
+}
+
+priv fn text_block(text: str) -> bp.json.Value {
+    .Dict([bp.json.of("type", bp.json.text("text")), bp.json.of("text", bp.json.text(text))])
+}
+
+priv fn started(c: bp.chat.items.ToolCall) -> bp.json.Value {
+    let command = c.name.clone()
+    if !c.what.is_empty() { command = c.what.clone() }
+    if !c.command.is_empty() { command = c.command.clone() }
+    .Dict([
+        bp.json.of("sessionUpdate", bp.json.text("tool_call")),
+        bp.json.of("toolCallId", bp.json.text(c.id)),
+        bp.json.of("title", bp.json.text(c.doing)),
+        bp.json.of("kind", bp.json.text(kind(c.name))),
+        bp.json.of("status", bp.json.text("in_progress")),
+        bp.json.of("rawInput", .Dict([bp.json.of("command", bp.json.text(command))])),
+    ])
+}
+
+priv fn finished(c: bp.chat.items.ToolCall) -> bp.json.Value {
+    let said: Vec<str> = []
+    if c.error is .Some(e) { said.push(e.clone()) }
+    if c.tail is .Some(t) { said.push(t.clone()) } else if c.out is .Some(o) { said.push(o.clone()) }
+    let text = std.text.join(said, "\n")
+    let u: Vec<bp.json.Field> = [
+        bp.json.of("sessionUpdate", bp.json.text("tool_call_update")),
+        bp.json.of("toolCallId", bp.json.text(c.id)),
+        bp.json.of("status", bp.json.text(if c.state == .Failed { "failed" } else { "completed" })),
+    ]
+    if !bp.rs.trim(text).is_empty() {
+        let content: bp.json.Value = .Dict([
+            bp.json.of("type", bp.json.text("content")), bp.json.of("content", text_block(text)),
+        ])
+        u.push(bp.json.of("content", .List([content])))
+    }
+    .Dict(u)
+}
+
+priv fn kind(tool: str) -> str {
+    match tool {
+        "Bash" | "run_command" => "execute",
+        "Read" | "read_file" => "read",
+        "Write" | "write_file" | "Edit" | "MultiEdit" | "NotebookEdit" | "edit_file" => "edit",
+        "Grep" | "Glob" | "WebSearch" | "search_web" | "ToolSearch" => "search",
+        "WebFetch" => "fetch",
+        "Agent" | "Task" | "invoke_subagent" => "think",
+        _ => "other",
+    }
+}
+
+priv fn words(k: bp.chat.items.Kind) -> Option<str> {
+    .Some(match k {
+        .Brief { file, .. } => if file is .Some(f) { "_Started from its brief, `$f`._" } else { "_Started._" },
+        .You { text } => quote("you, in Rex", text),
+        .Coordinator { text } => quote("coordinator", text),
+        .Chief { text } => quote("chief", text),
+        .News { text, .. } => quote("bullpen", text),
+        .Question { questions, answers, error } => asked(questions, answers, error),
+        .Compacted => "_Conversation compacted._",
+        .Interrupted => "_Interrupted._",
+        .Error { text } => "**Error:** $text",
+        .Said { .. } | .Tools { .. } | .Worked { .. } | .Queued { .. } => return .None,
+    })
+}
+
+priv fn asked(questions: bp.json.Value, answers: Option<bp.json.Value>, error: Option<str>) -> str {
+    let out = "**It asks:**"
+    for q in bp.json.as_list(questions) ?? [] {
+        let options: Vec<str> = []
+        if bp.json.in_(q, "options") is .Some(all) {
+            for o in bp.json.as_list(all) ?? [] {
+                if bp.json.in_(o, "label") is .Some(.Str(l)) { options.push(l.clone()) }
+            }
+        }
+        out.push("\n- ${bp.json.str_at(q, "question")}")
+        if !options.is_empty() { out.push(" (${std.text.join(options, " / ")})") }
+    }
+    if answers is .Some(.Dict(a)) && !a.is_empty() {
+        let given: Vec<str> = []
+        for f in a { given.push("${f.key} → ${plain(f.value)}") }
+        out.push("\n\nAnswered: ${std.text.join(given, "; ")}")
+    } else if error is .Some(e) {
+        out.push("\n\nNot answered: $e")
+    } else {
+        out.push("\n\nAnswer it in Rex.")
+    }
+    out
+}
+
+priv fn plain(v: bp.json.Value) -> str { if v is .Str(s) { s.clone() } else { bp.json.compact(v) } }

@@ -1,0 +1,141 @@
+namespace web.mission.limit
+
+priv fn val_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn snapshot() -> Vec<bp.json.Field> {
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", .Str("tally")),
+                bp.json.of("coordinators", .List([
+                    .Dict([bp.json.of("id", .Str("c1")), bp.json.of("word", .Str("working"))]),
+                    .Dict([bp.json.of("id", .Str("c2")), bp.json.of("word", .Str("idle"))]),
+                ])),
+                bp.json.of("tasks", .List([
+                    .Dict([
+                        bp.json.of("group", .Str("active")),
+                        bp.json.of("task", .Dict([
+                            bp.json.of("id", .Str("BP-1")),
+                            bp.json.of("title", .Str("Import")),
+                            bp.json.of("status", .Str("working")),
+                            bp.json.of("limit", .Dict([
+                                bp.json.of("who", .Str("worker")),
+                                bp.json.of("at", .Str("2026-11-12T14:00:00-06:00")),
+                            ])),
+                        ])),
+                    ]),
+                    .Dict([
+                        bp.json.of("group", .Str("active")),
+                        bp.json.of("task", .Dict([
+                            bp.json.of("id", .Str("BP-2")),
+                            bp.json.of("title", .Str("Export")),
+                            bp.json.of("status", .Str("working")),
+                        ])),
+                    ]),
+                    .Dict([
+                        bp.json.of("group", .Str("active")),
+                        bp.json.of("task", .Dict([
+                            bp.json.of("id", .Str("BP-3")),
+                            bp.json.of("title", .Str("Docs")),
+                            bp.json.of("status", .Str("review")),
+                        ])),
+                    ]),
+                    .Dict([
+                        bp.json.of("group", .Str("done")),
+                        bp.json.of("task", .Dict([
+                            bp.json.of("id", .Str("BP-4")),
+                            bp.json.of("title", .Str("Old")),
+                            bp.json.of("status", .Str("done")),
+                            bp.json.of("limit", .Dict([
+                                bp.json.of("who", .Str("worker")),
+                                bp.json.of("at", .Str("2026-11-12T14:00:00-06:00")),
+                            ])),
+                        ])),
+                    ]),
+                ])),
+            ]),
+        ])),
+    ]
+}
+
+priv fn at(text: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    bp.timeutil.parse(text) ?? { assert false; bp.timeutil.now() }
+}
+
+test "a limit in force has the tasks waiting for its reset and the agents at work" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/limit"
+        bp.files.make_dirs(dir)?
+        let file = "$dir/limit.json"
+        bp.files.write(file, r#"{"at": "2026-11-12T14:00:00-06:00", "resets": "2026-11-12T16:00:00-06:00"}"#)?
+        let p = panel(file, snapshot(), at("2026-11-12T15:00:00-06:00"))
+        assert val_at(p, "limited") == .Bool(true)
+        assert val_at(val_at(p, "last"), "resets") == .Str("2026-11-12T16:00:00-06:00")
+        let first: bp.json.Value = match val_at(p, "limits") {
+            .List(items) => items[0].clone(),
+            _ => .Null,
+        }
+        assert val_at(first, "scope") == .Str("global")
+        assert val_at(first, "name") == .Str("the usage limit")
+        assert val_at(p, "waiting") == .List([
+            .Dict([
+                bp.json.of("repo", .Str("tally")),
+                bp.json.of("id", .Str("BP-1")),
+                bp.json.of("title", .Str("Import")),
+                bp.json.of("scope", .Str("global")),
+            ]),
+        ])
+        let agents = val_at(p, "agents")
+        assert agents == .Dict([
+            bp.json.of("workers", .Int(1)),
+            bp.json.of("reviewers", .Int(1)),
+            bp.json.of("coordinators", .Int(1)),
+            bp.json.of("chief", .Int(0)),
+        ])
+        let later = panel(file, snapshot(), at("2026-11-12T17:00:00-06:00"))
+        assert val_at(later, "limited") == .Bool(false)
+        assert val_at(val_at(later, "last"), "at") == .Str("2026-11-12T14:00:00-06:00")
+    }
+}
+
+test "with no limit noted there is no last one" {
+    provide { bp.Testing } {
+        let p = panel("/nonexistent/limit.json", [bp.json.of("repos", .List([]))], bp.timeutil.now())
+        assert val_at(p, "limited") == .Bool(false)
+        assert val_at(p, "last") == .Null
+    }
+}
+
+test "each limit in force is listed by its scope" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/limits"
+        bp.files.make_dirs(dir)?
+        let file = "$dir/limit.json"
+        let text: str = r#"{"global": {"at": "2026-11-12T09:00:00-06:00", "resets": "2026-11-12T10:00:00-06:00"},"#
+        text.push(r#" "fable": {"at": "2026-11-12T14:00:00-06:00", "resets": "2026-12-11T11:00:00-06:00"}}"#)
+        bp.files.write(file, text)?
+        let p = panel(file, [bp.json.of("repos", .List([]))], at("2026-11-12T15:00:00-06:00"))
+        assert val_at(p, "limited") == .Bool(true)
+        let shown: Vec<(bp.json.Value, bp.json.Value)> = []
+        match val_at(p, "limits") {
+            .List(items) => {
+                for i in 0..items.len() {
+                    let l = items[i].clone()
+                    shown.push((val_at(l, "scope"), val_at(l, "name")))
+                }
+            },
+            _ => (),
+        }
+        assert shown == [(.Str("fable"), .Str("Fable's limit"))]
+        assert val_at(val_at(p, "last"), "at") == .Str("2026-11-12T14:00:00-06:00")
+    }
+}

@@ -1,0 +1,162 @@
+/// The image look's small images placed over the list, each sent once and then only
+/// placed: the marks that move, and the scroll marks. A mark that turns (working, in
+/// review, a command running, a tour being written) is a strip of its frames, at the
+/// text board's pace; a mark that settles in when a task's status changes is a strip of
+/// its sizes. Each mark on screen is a placement of its strip, and a tick changes only
+/// which frame the placement crops: a few dozen bytes, never the list again. The list's
+/// images leave those marks out (render.rs's `bare`).
+///
+/// A strip's frames are tiles a few cells high, the mark at the same height in each,
+/// with a cell's room above and below: a placement crops the cells the mark covers from
+/// wherever its centre falls in a cell, so a mark that isn't on a cell's line (rows
+/// needn't be whole cells) still lands where the list put it.
+namespace board.image.sprite
+
+/// A mark's tiles take the list's first columns, where its marks are: as many as reach
+/// past its right edge at its largest (three at least).
+pub fn cols(c: board.image.render.Canvas) -> u16 {
+    let right = board.image.render.mark_at(c).0 + board.image.render.mark_reach(c, POP_MAX)
+    let n = (right / c.grid.cell_w.to_f32()).ceil().to_u16()
+    std.num.max(n, 3u16)
+}
+
+/// How long a mark settling in holds each of its sizes: 160 ms in all, growing past its
+/// size and back.
+pub const POP_MS: u64 = 40
+
+priv const POP: [f32; 4] = [0.55, 0.85, 1.12, 1.0]
+priv const POP_MAX: f32 = 1.12
+
+@derive(Eq, Hash, Ord, Show)
+pub enum Sprite {
+    /// A mark, frame by frame: one that turns, or one settling in.
+    Mark(board.ui.rows.Mark)
+    /// The scroll marks: ↑ in its top cell, ↓ in the one under.
+    Chevrons
+}
+
+/// Does the mark turn (as on the text board)?
+pub fn turns(mark: board.ui.rows.Mark) -> bool { mark is .Working | .Review | .Job | .Tour { .. } }
+
+/// A mark's frames, and how long each is held: the text board's (ui/mod.blood) for one that
+/// turns, POP's for one settling in.
+pub fn frames(mark: board.ui.rows.Mark) -> (u64, u64) {
+    match mark {
+        .Working => (board.ui.WORKING.len(), board.ui.MARK_MS),
+        .Review => (board.ui.REVIEW.len(), board.ui.MARK_MS),
+        .Job | .Tour { .. } => (board.ui.SPINNER.len(), board.ui.SPINNER_MS),
+        .Stuck { .. } | .Still { .. } => (POP.len(), POP_MS),
+    }
+}
+
+pub fn settling_ms() -> u64 { 4 * POP_MS }
+
+/// The frame of a mark `ms` after its animation began: a turning one's goes round, a
+/// settling one's stops at its last.
+pub fn frame(mark: board.ui.rows.Mark, ms: u64) -> u64 {
+    let (n, each) = frames(mark)
+    if turns(mark) {
+        board.ui.frame_index(ms, n, each)
+    } else {
+        std.num.min(ms / each, n - 1)
+    }
+}
+
+@derive(Copy, Eq)
+priv struct Tile {
+    h: u32
+    centre: u32
+    reach: u32
+}
+
+priv fn tile(c: board.image.render.Canvas) -> Tile {
+    let ch = c.grid.cell_h
+    let reach = board.image.render.mark_reach(c, POP_MAX).ceil().to_u32()
+    // the cells from the mark's top to its bottom, wherever it starts in a cell
+    let most = ceil_div(2 * reach + 1, ch) + 1
+    Tile { h: (most + 1) * ch, centre: ch + reach, reach }
+}
+
+priv fn ceil_div(a: u32, b: u32) -> u32 {
+    let q = a / b
+    if a % b != 0 { q + 1 } else { q }
+}
+
+/// Draw a sprite: a mark's frames one under the other, each a tile `cols` cells wide; or
+/// the two scroll marks, a cell each.
+pub fn draw_sprite(
+    s: Sprite, c: board.image.render.Canvas, mut fonts: draw.font.Fonts
+) -> draw.skia.Pixmap fails { bp.Fail } {
+    let (cw, ch) = (c.grid.cell_w, c.grid.cell_h)
+    match s {
+        .Mark(mark) => {
+            let t = tile(c)
+            let (n, _) = frames(mark)
+            let (x, y) = board.image.render.mark_at(c)
+            let frac = y.fract()
+            let w = cols(c).to_u32() * cw
+            let pm = draw.skia.Pixmap.new(w, n.to_u32() * t.h) ?? { fail bp.said("can't make a mark's image") }
+            let d = board.image.render.Draw.new(move pm, mut fonts, c, 0.0)
+            for f in 0..n {
+                let cy = (f.to_u32() * t.h + t.centre).to_f32() + frac
+                if turns(mark) {
+                    d.mark_frame(mark, x, cy, f.to_f32() / n.to_f32(), 1.0)
+                } else {
+                    d.mark_frame(mark, x, cy, 0.0, POP[f])
+                }
+            }
+            d.done(mut fonts)
+        }
+        .Chevrons => {
+            // drawn as the list's last column draws them, in an image a column wide
+            let one = board.image.render.Canvas {
+                grid: board.image.render.Grid { cols: 1, cell_w: c.grid.cell_w, cell_h: c.grid.cell_h },
+                m: c.m,
+                theme: c.theme,
+            }
+            let pm = draw.skia.Pixmap.new(cw, 2 * ch) ?? { fail bp.said("can't make the scroll marks' image") }
+            let up0 = draw.skia.Pixmap.new(cw, ch) ?? { fail bp.said("can't make the scroll marks' image") }
+            let d_up = board.image.render.Draw.new(move up0, mut fonts, one, 0.0)
+            d_up.scroll_marks(board.image.render.Marks { up: true, down: false }, ch.to_f32())
+            let up = d_up.done(mut fonts)
+            let down0 = draw.skia.Pixmap.new(cw, ch) ?? { fail bp.said("can't make the scroll marks' image") }
+            let d_down = board.image.render.Draw.new(move down0, mut fonts, one, 0.0)
+            d_down.scroll_marks(board.image.render.Marks { up: false, down: true }, ch.to_f32())
+            let down = d_down.done(mut fonts)
+            pm.draw_pixmap(0, 0, up)
+            pm.draw_pixmap(0, ch.to_i32(), down)
+            pm
+        }
+    }
+}
+
+/// Where a mark's frame goes: the list's cell row it starts on, how many cells, and the
+/// crop of the strip (its top and height in pixels).
+@derive(Copy, Eq, Show)
+pub struct At {
+    pub row: u16
+    pub rows: u16
+    pub crop_y: u32
+    pub crop_h: u32
+}
+
+/// Where frame `f` of a mark whose centre is `cy` pixels (whole) down the list goes, in
+/// a list `rows_n` cells high; None when none of it is in the list.
+pub fn at(c: board.image.render.Canvas, cy: u32, f: u64, rows_n: u16) -> Option<At> {
+    let ch = c.grid.cell_h
+    let t = tile(c)
+    let under = if cy >= t.reach { cy - t.reach } else { 0u32 }
+    let first = under / ch
+    let last = std.num.min(ceil_div(cy + t.reach + 1, ch), rows_n.to_u32())
+    if first >= last {
+        return .None
+    }
+    // the tile's pixel row at the top of the first cell
+    let off = t.centre + first * ch - cy
+    .Some(At {
+        row: first.to_u16(),
+        rows: (last - first).to_u16(),
+        crop_y: f.to_u32() * t.h + off,
+        crop_h: (last - first) * ch,
+    })
+}

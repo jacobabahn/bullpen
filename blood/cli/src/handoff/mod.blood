@@ -1,0 +1,477 @@
+/// `handoff`: swap a coordinator between agents in place (docs/handoff.md). It keeps its
+/// ID, its place in the layout (the new agent's pane is split off the outgoing one, which
+/// then closes), its tasks, news cursor, board, chief routing and T3 thread, all of which go
+/// by the ID (acp/handoff.blood). The outgoing agent writes `handoff.md` (graceful), or bullpen does from its
+/// state (cold: note.blood). The new agent resumes its own conversation of this coordinator
+/// when it had one, told what changed while it was away (away.blood), else starts anew with
+/// the guide and handoff.md.
+///
+/// The coordinator's entry keeps a session per agent, `sessions: {<agent>: {"chat",
+/// "stepped_down_at", "news_cursor", "cmd", "guide"}}` (agents.blood names them), and its last
+/// handoff, `handoff: {"from", "to", "at", "how", "why"}`, which `--back` goes by. The
+/// repo's `coordinator_cmd` becomes the new agent's command, so its hooks (news by `wake`)
+/// and its guide are that agent's; the workers' and reviewers' commands stay as they are.
+/// A repository's coordinators share that command, so a handoff refuses while another is
+/// running.
+///
+/// Run in the coordinator's own pane, it goes on in the background (`_handoff`): that pane
+/// closes with it, and the coordinator is to end its turn so it can write handoff.md.
+namespace cmd.handoff
+
+priv const HANDOFF: [cmd.args.Arg; 6] = [
+    cmd.args.value("--agent", "AGENT", "the agent to hand the coordinator to: claude, agy or opencode")
+        .choices(cmd.handoff.agents.NAMES),
+    cmd.args.flag("--back", "hand it back to the agent it had before its last handoff"),
+    cmd.args.value("--model", "MODEL", "the new agent's --model (default: what it had, else its command's own)"),
+    cmd.args.flag(
+        "--fresh",
+        "a new conversation, seeded with handoff.md, even where the agent has one of this coordinator's to resume",
+    ),
+    cmd.args.flag(
+        "--cold",
+        "don't ask the outgoing coordinator to write handoff.md: bullpen writes it from tasks, backlog, news and its "
+            .concat("conversation"),
+    ),
+    cmd.args.value(
+        "--coordinator",
+        "ID",
+        "the coordinator to hand off (default: this pane's, else the repository's only one)",
+    ),
+]
+
+priv struct Plan {
+    cid: str
+    from_: cmd.handoff.agents.Kind
+    to: cmd.handoff.agents.Kind
+    model: Option<str>
+    fresh: bool
+    cold: bool
+}
+
+pub fn cmd_handoff(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("handoff", argv, HANDOFF)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    cmd.persons.check(repo, "handing a coordinator off", cmd.persons.SAY)?
+    let p = plan(repo, a, "handoff")?
+    let calling = cmd.coordinators.calling_coordinator(repo)
+    let in_pane = match calling {
+        .Some(c) => bp.json.s(c, "id") == p.cid,
+        .None => false,
+    }
+    if in_pane {
+        let job_argv: Vec<str> = []
+        job_argv.push(bp.paths.self_bin())
+        job_argv.push("_handoff")
+        for w in argv { job_argv.push(w.clone()) }
+        job_argv.push("--coordinator")
+        job_argv.push(p.cid.clone())
+        let log = std.path.join(repo.dir, "jobs.log")
+        let job = cmd.jobs.Job {
+            argv: job_argv,
+            cwd: repo.root.clone(),
+            log: log,
+            what: "Handing ${p.cid} to ${p.to.name()}",
+        }
+        let _ = cmd.jobs.background(job, false)
+        let ask: str = if p.cold { "" } else { ", and write handoff.md when bullpen asks" }
+        bp.println("Handing ${p.cid} to ${p.to.name()} in the background: end your turn now$ask. "
+            .concat("This pane closes when ${p.to.name()} starts in its place."))
+        return 0
+    }
+    run(repo, p)?
+}
+
+pub fn cmd_handoff_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_handoff", argv, HANDOFF)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let p = plan(repo, a, "_handoff")?
+    run(repo, p)?
+}
+
+priv fn plan(repo: bp.repo.Repo, a: cmd.args.Args, command_name: str) -> Plan needs { bp.Sys } fails { bp.Fail } {
+    let back = a.flag("--back")
+    let agent_opt = a.opt("--agent")
+    if agent_opt is .None && !back {
+        return cmd.args.usage_error(command_name, HANDOFF, "say which agent: --agent claude|agy|opencode, or --back")?
+    }
+    if agent_opt is .Some(_) && back {
+        return cmd.args.usage_error(command_name, HANDOFF, "--agent or --back, not both")?
+    }
+    let c = which(repo, a.opt("--coordinator"))?
+    let cid = bp.json.s(c, "id").to_owned()
+    let others: Vec<str> = []
+    let all = cmd.coordinators.coordinators(repo)
+    for i in 0..all.len() {
+        let o = all[i]
+        let oid = bp.json.s(o, "id")
+        if oid != cid {
+            let is_alive = try { cmd.coordinators.alive(.Some(o))? } catch { _ => false }
+            if is_alive { others.push(oid.to_owned()) }
+        }
+    }
+    if !others.is_empty() {
+        fail bp.said("${repo.name()}'s coordinators share one agent (coordinator_cmd), and "
+            .concat("${std.text.join(others, ", ")} runs too: a handoff swaps a repository's only running coordinator"))
+    }
+    let from = cmd.handoff.agents.of_record(c)
+    let to = match agent_opt {
+        .Some(name) => match cmd.handoff.agents.named(name) {
+            .Some(k) => k,
+            .None => fail bp.said("a choice"),
+        },
+        .None => {
+            let handoff = bp.json.obj(c, "handoff")
+            match cmd.handoff.agents.named(bp.json.s(handoff, "from")) {
+                .Some(k) => k,
+                .None => fail bp.said("$cid has no agent to go back to: it was never handed off"),
+            }
+        },
+    }
+    let fresh = a.flag("--fresh")
+    if to.name() == from.name() && !fresh {
+        fail bp.said("$cid runs ${to.name()} already: `--fresh` starts it a new conversation, seeded with handoff.md")
+    }
+    let model: Option<str> = match a.opt("--model") {
+        .Some(m) => if m.is_empty() { .None } else { .Some(m.to_owned()) },
+        .None => .None,
+    }
+    Plan { cid, from_: from, to, model, fresh, cold: a.flag("--cold") }
+}
+
+priv fn which(repo: bp.repo.Repo, named: Option<view str>) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    if named is .Some(cid) {
+        if !cid.is_empty() {
+            match cmd.coordinators.coordinator(repo, cid) {
+                .Some(c) => return c.to_vec(),
+                .None => fail bp.said("${repo.name()} has no coordinator $cid"),
+            }
+        }
+    }
+    if cmd.coordinators.calling_coordinator(repo) is .Some(c) {
+        return c.to_vec()
+    }
+    let all = cmd.coordinators.coordinators(repo)
+    match all.len() {
+        0 => fail bp.said("${repo.name()} has no coordinator: `bullpen up` starts one"),
+        1 => all[0].to_vec(),
+        _ => {
+            let ids: Vec<str> = []
+            for i in 0..all.len() { ids.push(bp.json.s(all[i], "id").to_owned()) }
+            fail bp.said("${repo.name()} has ${all.len()} coordinators (${std.text.join(ids, ", ")}): "
+                .concat("say which with --coordinator"))
+        },
+    }
+}
+
+priv fn run(repo: bp.repo.Repo, p: Plan) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let c: Vec<bp.json.Field> = match cmd.coordinators.coordinator(repo, p.cid) {
+        .Some(c) => c.to_vec(),
+        .None => [],
+    }
+    let note = cmd.handoff.note.path(repo)
+    let cold: Option<str> = match cmd.handoff.note.cold_why(repo, c, p.cold)? {
+        .Some(why) => .Some(why),
+        .None => cmd.handoff.note.ask(repo, c, p.to)?,
+    }
+    match cold {
+        .Some(why) => cmd.handoff.note.write_cold(repo, c, p.from_, p.to, why)?,
+        .None => {},
+    }
+    let repo2 = bp.repo.Repo.new(repo.root)?
+    let c2: Vec<bp.json.Field> = match cmd.coordinators.coordinator(repo2, p.cid) {
+        .Some(c) => c.to_vec(),
+        .None => fail bp.said("${p.cid} is no longer a coordinator of ${repo2.name()}"),
+    }
+    let asked = cmd.asked.Asked.new()
+    let was_cmd = bp.json.strs(repo2.cfg, "coordinator_cmd")
+    let sessions = bp.json.obj(c2, "sessions").to_vec()
+    let outgoing_id = outgoing_chat(repo2, c2)
+    let saved = bp.json.obj(sessions, p.to.name()).to_vec()
+    let new_cmd = command(p.to, saved, was_cmd, p.model)
+    repo2.set("coordinator_cmd", bp.json.of_strs(new_cmd))
+    let said = news_fits(mut repo2, p.to)
+    let label = cmd.rex.coordinator_label(repo2)
+    let follow = cmd.up.follow(repo2)
+    let chat_id = bp.json.s(saved, "chat")
+    let resume: Option<view str> = if !chat_id.is_empty() && !p.fresh { .Some(chat_id) } else { .None }
+    let resumed = resume is .Some(_)
+    let (argv, chat): (Vec<str>, Option<str>) = match resume {
+        .Some(id) => {
+            let msg = cmd.handoff.away.message(repo2, p.cid, p.from_.name(), saved, note, follow)?
+            let args = resume_argv(repo2, mut asked, p.to, new_cmd, id, msg, label, bp.json.s(saved, "guide"))?
+            (args, .Some(id.to_owned()))
+        },
+        .None => {
+            let me = bp.paths.self_bin()
+            let first = cmd.up.first_message(repo2.root_str(), me, follow)
+            let prompt = "$first ${cmd.handoff.away.took_over(p.cid, p.from_.name(), note)}"
+            cmd.up.launch(repo2, mut asked, new_cmd, prompt, label)?
+        },
+    }
+    let old = cmd.host.Agent.of(c2)
+    let in_place = old.alive()?
+    match (try cmd.news.hook.sync(repo2)) {
+        .Ok(.Some(done)) => said.push("News hook: $done."),
+        .Ok(.None) => {},
+        .Err(e) => said.push("The news hook isn't in place: ${std.text.show(e)}. See `bullpen doctor`."),
+    }
+    let runs: bp.task.AgentKind = bp.task.AgentKind.of_cmd(new_cmd) ?? .Claude
+    let resuming: Option<cmd.acp.handoff.Resumes> = match resume {
+        .Some(id) => .Some(cmd.acp.handoff.Resumes { chat: id.to_owned(), agent: runs }),
+        .None => .None,
+    }
+    let t3 = cmd.acp.handoff.begin(repo2, p.cid, resuming)
+    let (session, block) = match (try place(repo2, old, in_place, label, argv)) {
+        .Ok(placed) => placed,
+        .Err(e) => {
+            let again: Option<bp.Fail> = try {
+                let was = bp.repo.Repo.new(repo2.root)?
+                let _ = cmd.news.hook.sync(was)?
+                .None
+            } catch { e2 => .Some(e2) }
+            if again is .Some(err) {
+                cmd.lines.eprintln("bullpen: the news hook wasn't put back for ${p.from_.name()}: "
+                    .concat("${std.text.show(err)}"))
+            }
+            match move t3 {
+                .Some(begun) => cmd.acp.handoff.forget(move begun),
+                .None => {},
+            }
+            fail e
+        },
+    }
+    let outgoing: bp.json.Value = .Dict([
+        bp.json.of("chat", .Str(outgoing_id)),
+        bp.json.of("stepped_down_at", .Str(bp.timeutil.iso_now())),
+        bp.json.of("news_cursor", .Int(cmd.news.read.news_size(repo2).to_i64())),
+        bp.json.of("cmd", bp.json.of_strs(was_cmd)),
+        bp.json.of("guide", .Str(bp.json.s(c2, "guide").to_owned())),
+    ])
+    let how: Vec<bp.json.Field> = match cold {
+        .None => [
+            bp.json.of("from", .Str(p.from_.name())),
+            bp.json.of("to", .Str(p.to.name())),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+            bp.json.of("how", .Str("graceful")),
+        ],
+        .Some(why) => [
+            bp.json.of("from", .Str(p.from_.name())),
+            bp.json.of("to", .Str(p.to.name())),
+            bp.json.of("at", .Str(bp.timeutil.iso_now())),
+            bp.json.of("how", .Str("cold")),
+            bp.json.of("why", .Str(why.clone())),
+        ],
+    }
+    match cmd.coordinators.coordinator(repo2, p.cid) {
+        .Some(found) => {
+            let e = found.to_vec()
+            let agent = cmd.host.Agent.on_rex(session, block)
+            agent.record(mut e)
+            bp.task.AgentKind.note(mut e, new_cmd)
+            let new_sessions = sessions.clone()
+            bp.json.set(mut new_sessions, p.from_.name(), outgoing)
+            let chat_text: str = match chat.clone() {
+                .Some(c) => c,
+                .None => "",
+            }
+            bp.json.set(mut new_sessions, p.to.name(), .Dict([
+                bp.json.of("chat", bp.json.text(chat_text)),
+                bp.json.of("cmd", bp.json.of_strs(new_cmd)),
+            ]))
+            bp.json.set(mut e, "sessions", .Dict(new_sessions))
+            bp.json.set(mut e, "handoff", .Dict(how.clone()))
+            match chat {
+                .Some(c) => bp.json.set(mut e, "chat", bp.json.text(c)),
+                .None => { let _ = bp.json.remove(mut e, "chat") },
+            }
+            bp.json.set(mut e, "chat_at", .Str(bp.timeutil.iso_now_micro()))
+            bp.json.set(mut e, "started", .Str(bp.timeutil.iso_now()))
+            cmd.copies.record(mut e)
+            let _ = cmd.coordinators.put_coordinator(mut repo2, move e)
+        },
+        .None => {},
+    }
+    let prepared: Result<(), bp.Fail> = try {
+        cmd.up.given_guide(mut repo2, mut asked, p.cid)?
+        cmd.news.wake.forget_agent(repo2, p.cid)?
+        bp.repo.unindex_block(old.id)?
+        bp.repo.index_block(block, repo2, "coordinator")?
+        repo2.save()?
+    }
+    match prepared {
+        .Ok(_) => match move t3 {
+            .Some(begun) => cmd.acp.handoff.noted(move begun, repo2, p.cid, how, resumed),
+            .None => {},
+        },
+        .Err(e) => {
+            match move t3 {
+                .Some(begun) => cmd.acp.handoff.forget(move begun),
+                .None => {},
+            }
+            fail e
+        },
+    }
+    if in_place {
+        cmd.rex.rex_close(old.within, old.id)?
+    }
+    cmd.acp.mirror.soon(repo2, p.cid)
+    let started: str = match resume {
+        .Some(id) => "resumed its own conversation ($id), told what changed while it was away",
+        .None => "in a new conversation, seeded with the guide and handoff.md",
+    }
+    let written: str = match cold {
+        .None => "written by ${p.from_.name()}",
+        .Some(why) => "written by bullpen, cold: $why",
+    }
+    let where_: str = if in_place {
+        "in pane $block, in place of ${old.id}"
+    } else {
+        "in a new pane, $block"
+    }
+    bp.println("${p.cid} handed from ${p.from_.name()} to ${p.to.name()}: $started, $where_.")
+    bp.println("handoff.md ($written): $note")
+    if p.model is .Some(m) {
+        if m != "default" && !new_cmd.contains(m) {
+            bp.println("${p.to.name()} takes no model called $m: it picks its own.")
+        }
+    }
+    for line in said { bp.println(line) }
+    0
+}
+
+priv fn place(
+    repo: bp.repo.Repo,
+    old: cmd.host.Agent,
+    in_place: bool,
+    label: str,
+    argv: [str],
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let held = cmd.opencode_prompt.held(argv)
+    let (session, block) = open(repo, old, in_place, label, argv)?
+    cmd.opencode_prompt.send(move held, session, block)
+    (session, block)
+}
+
+priv fn open(
+    repo: bp.repo.Repo,
+    old: cmd.host.Agent,
+    in_place: bool,
+    label: str,
+    argv: [str],
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    if in_place {
+        let root = repo.root_str()
+        let at = cmd.rex.Split {
+            session: old.within.clone(),
+            beside: old.id.clone(),
+            ratio: 50,
+            label: label.clone(),
+            cwd: root,
+        }
+        let block = cmd.rex.rex_split(at, argv)?
+        return (old.within.clone(), block)
+    }
+    let given: Option<str> = if old.within.is_empty() { .None } else { .Some(old.within.clone()) }
+    let session = cmd.coordinators.session_for(repo, given)?
+    let block = cmd.rex.rex_run(session, repo.root, label, argv, true)?
+    (session, block)
+}
+
+priv fn command(
+    to: cmd.handoff.agents.Kind,
+    saved: [bp.json.Field],
+    was: [str],
+    model: Option<str>,
+) -> Vec<str> {
+    let had = bp.json.strs(saved, "cmd")
+    let base: Vec<str> = if to.runs(had) {
+        had
+    } else if to.runs(was) {
+        was.to_vec()
+    } else {
+        cmd.handoff.agents.default_cmd(to)
+    }
+    bp.task.with_model(base, model)
+}
+
+priv fn news_fits(mut repo: bp.repo.Repo, to: cmd.handoff.agents.Kind) -> Vec<str> needs { bp.Sys } {
+    let mode = repo.cfg_str("news").to_owned()
+    let why: Option<str> = if mode == "monitor" && to.agent != .Claude {
+        .Some("news by monitor needs Claude Code's Monitor tool (`bullpen config --news wake` has ${to.name()} "
+            .concat("wait for it)"))
+    } else if mode == "wake" {
+        cmd.news.hook.refusal(repo)
+    } else {
+        .None
+    }
+    let why: str = match why {
+        .Some(w) => w,
+        .None => return [],
+    }
+    repo.set("news", .Str("type"))
+    let out: Vec<str> = []
+    out.push("News for ${to.name()} now comes typed, not by $mode: $why")
+    out
+}
+
+priv fn resume_argv(
+    repo: bp.repo.Repo,
+    mut asked: cmd.asked.Asked,
+    to: cmd.handoff.agents.Kind,
+    agent_cmd: [str],
+    id: str,
+    msg: str,
+    label: str,
+    had_guide: str,
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let folder = bp.task.for_folder(agent_cmd, repo.root_str())
+    let argv = bp.proc.resolve(folder)
+    let extra = to.resume(id)
+    for w in move extra { argv.push(w) }
+    let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
+    if to.first() is .Some(first) {
+        let said: str = if cmd.guide.guide_hash(guide) == had_guide {
+            msg.clone()
+        } else {
+            "$msg${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide"
+        }
+        argv.push(first)
+        argv.push(said)
+    } else {
+        argv.push("-n")
+        argv.push(label.clone())
+        argv.push("--append-system-prompt")
+        argv.push(guide)
+        argv.push(msg.clone())
+    }
+    argv
+}
+
+priv fn outgoing_chat(repo: bp.repo.Repo, c: [bp.json.Field]) -> str needs { bp.Sys } {
+    let own = bp.chat.coordinator.own(repo.dir, c)
+    if !own.session.is_empty() {
+        return own.session
+    }
+    let id = bp.json.s(c, "id").to_owned()
+    let found: Option<str> = match cmd.acp.agent.named(repo, id) {
+        .Some(a) => a.transcript(cmd.acp.agent.Homes.here()),
+        .None => .None,
+    }
+    let path: str = match found {
+        .Some(p) => p,
+        .None => return "",
+    }
+    let brain = bp.chat.agy.brain()
+    if path == brain { return "" }
+    if std.path.is_under_in(std.path.host_flavor(), path, brain) {
+        let rest = std.path.relative(brain, path)
+        let slash = rest.find("/") ?? rest.len()
+        if slash == 0 { return "" }
+        return rest[..slash].clone()
+    }
+    let os = std.path.OsPath.from_str(path)
+    match os.file_stem() {
+        .Some(b) => std.text.from_utf8_lossy(b),
+        .None => "",
+    }
+}

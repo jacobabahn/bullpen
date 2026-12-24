@@ -1,4 +1,4 @@
-"""bullpen rebuilding its command line and the board from its own checkout, with a fake cargo."""
+"""bullpen rebuilding its command line and the board from its own checkout, with a fake Blood compiler."""
 
 import json
 import os
@@ -12,65 +12,69 @@ from pathlib import Path
 from support import setUpModule, tearDownModule, ROOT, sh, BullpenTest  # a temp folder for each module
 
 
-FAKE_CARGO = textwrap.dedent("""\
+VERSION = "9.9.9"  # the Blood the copy's blood/package.lock names
+
+FAKE_BLOOD = textwrap.dedent("""\
     #!/usr/bin/env python3
-    import json, os, sys
+    import json, os, shutil, sys, time
     from pathlib import Path
-    RUST_BIN, RUST_OWNED = "{rust_bin}", "{rust_owned}"
+    REAL_BIN, REAL_OWNED = "{real_bin}", "{real_owned}"
     d = Path(os.environ["FAKE_DIR"])
-    if (d / "cargo_mise").exists():
-        sys.exit("mise ERROR No version is set for shim: cargo")
-    if sys.argv[1:] == ["--version"]:  # bin/bullpen-cargo's check: not a build
-        sys.exit(print("cargo 1.0.0 (fake)"))
-    with open(d / "cargo.log", "a") as f:
-        f.write(json.dumps(sys.argv[1:]) + "\\n")
-    if (d / "cargo_slow").exists():
-        import time
-        time.sleep(float((d / "cargo_slow").read_text()))
-    if (d / "cargo_fails").exists():
-        sys.exit("error[E0425]: cannot find value `x` in this scope")
-    home = Path(sys.argv[sys.argv.index("--manifest-path") + 1]).parent
-    packages = [sys.argv[i + 1] for i, a in enumerate(sys.argv) if a == "-p"]
-    for package, crate, name in (("bullpen-cli", "cli", "bullpen"), ("bullpen-board", "board", "bullpen-board"),
-                                 ("bullpen-web", "web", "bullpen-web")):
-        if package not in packages:
-            continue
-        out = home / "target" / "release" / name
-        out.parent.mkdir(parents=True, exist_ok=True)
-        source = " ".join((home / crate / "src" / "main.rs").read_text().split())
-        # the command line it builds runs bullpen's commands with a copy of the real build in
-        # this checkout's target (so this checkout is its home: `board` runs this checkout's
-        # board), and anything else too (the real build says it has no such command)
+    if sys.argv[1:] == ["--version"]:  # bin/bullpen-blood's check: not a build
+        sys.exit(print("blood {version} (fake)"))
+    if sys.argv[1] == "pkg":
+        sys.exit()
+    out = Path(sys.argv[sys.argv.index("-o") + 1])
+    name, build = out.name[1:].rsplit(".", 1)  # one run of blood/build makes several
+    with open(d / "blood.log", "a") as f:
+        f.write(json.dumps([build, name]) + "\\n")
+    if (d / "build_slow").exists():
+        time.sleep(float((d / "build_slow").read_text()))
+    if (d / "build_fails").exists():
+        sys.exit("[check] rejected unknown_name: cannot find value `x` in this scope")
+    crate = {"cmd.main": "cli", "board.main": "board", "web.main": "web"}[sys.argv[2]]
+    lines = (Path(crate) / "src" / "main.blood").read_text().splitlines()
+    source = " ".join(" ".join(lines).split())
+    # the command line it builds runs bullpen's commands with a copy of the real build in
+    # this checkout's target (so this checkout is its home: `board` runs this checkout's
+    # board), and anything else too (the real build says it has no such command)
+    run = ""
+    if name == "bullpen":  # a copy renamed into place: the old one may be running
         real = out.parent / "bullpen-real"
-        if name == "bullpen":  # a copy renamed into place: the old one may be running
-            import shutil
-            shutil.copy2(RUST_BIN, f"{real}.tmp")
-            os.replace(f"{real}.tmp", real)
+        shutil.copy2(REAL_BIN, f"{real}.tmp")
+        os.replace(f"{real}.tmp", real)
         # a call an old build passed on as missing (test_self_update's old_build), caught up
-        rust = 'case $1 in _missing:*) n=${1#_missing:}; shift; set -- "$n" "$@" ;; esac\\n'
-        rust += f'case $1 in {RUST_OWNED}) exec "{real}" "$@" ;; esac\\n'
-        # a command a port moved: "// moved: NAME" in its main.rs, which it answers itself
-        for line in (home / crate / "src" / "main.rs").read_text().splitlines():
+        run = 'case $1 in _missing:*) n=${1#_missing:}; shift; set -- "$n" "$@" ;; esac\\n'
+        run += f'case $1 in {REAL_OWNED}) exec "{real}" "$@" ;; esac\\n'
+        # a new command: "// moved: NAME" in its main.blood, which it answers itself
+        for line in lines:
             if line.startswith("// moved: "):
-                rust += f'[ "$1" = {line.split()[-1]} ] && echo "$1 runs in the new build" && exit 0\\n'
-        run = rust + f'exec "{real}" "$@"' if name == "bullpen" else ""
-        out.write_text(f"#!/bin/sh\\n# built from: {source}\\n{run}\\n")
-        out.chmod(0o755)
+                run += f'[ "$1" = {line.split()[-1]} ] && echo "$1 runs in the new build" && exit 0\\n'
+        run += f'exec "{real}" "$@"'
+    out.write_text(f"#!/bin/sh\\n# built from: {source}\\n{run}\\n")
+    out.chmod(0o755)
 """)
 
 
-def fake_cargo():
-    """FAKE_CARGO, with the commands the real build (target/bullpen) has."""
-    rust_bin = ROOT / "target" / "bullpen"
-    table = json.loads(subprocess.run([str(rust_bin), "_commands"], capture_output=True, text=True).stdout)
+def fake_blood(version=VERSION):
+    """FAKE_BLOOD, with the commands the real build (target/bullpen) has."""
+    real_bin = ROOT / "target" / "bullpen"
+    table = json.loads(subprocess.run([str(real_bin), "_commands"], capture_output=True, text=True).stdout)
     owned = "|".join(c["name"] for c in table)
-    return FAKE_CARGO.replace("{rust_bin}", str(rust_bin)).replace("{rust_owned}", owned)
+    return FAKE_BLOOD.replace("{real_bin}", str(real_bin)).replace("{real_owned}", owned).replace("{version}", version)
+
+
+def add_package(home, name, main="main.blood"):
+    package = home / "blood" / name
+    (package / "src").mkdir(parents=True)
+    (package / "package.blood").write_text(f'Package {{ name: "{name}" }}\n')
+    (package / "src" / main).write_text("fn main() {}\n")
 
 
 class BoardBuildTest(unittest.TestCase):
     """bullpen rebuilding its programs from its own checkout: a copy of bullpen with a
-    workspace of its own (core/, cli/ and board/), which is also the repository its tasks
-    are in (local mode), and a fake cargo."""
+    workspace of its own (blood/, with core, cli and board), which is also the repository its tasks
+    are in (local mode), and a fake compiler."""
 
     setUp_with_origin = BullpenTest.setUp
     rex_calls = BullpenTest.rex_calls
@@ -84,12 +88,12 @@ class BoardBuildTest(unittest.TestCase):
         home = self.tmp / "bullpen"
         for d in ("bin", "lua", "prompts"):
             shutil.copytree(ROOT / d, home / d)
-        (home / "Cargo.toml").write_text('[workspace]\nmembers = ["core", "cli", "board"]\n')
-        (home / "Cargo.lock").write_text("version = 4\n")
-        for crate, main in (("core", "lib.rs"), ("cli", "main.rs"), ("board", "main.rs")):
-            (home / crate / "src").mkdir(parents=True)
-            (home / crate / "Cargo.toml").write_text(f'[package]\nname = "bullpen-{crate}"\n')
-            (home / crate / "src" / main).write_text("fn main() {}\n")
+        (home / "blood").mkdir()
+        shutil.copy2(ROOT / "blood" / "build", home / "blood" / "build")
+        (home / "blood" / "workspace.blood").write_text('Workspace { members: ["core", "cli", "board"] }\n')
+        (home / "blood" / "package.lock").write_text(f'Lock {{ deps: [LockedDep {{\n  ref: "refs/tags/v{VERSION}"\n}}] }}\n')
+        for crate, main in (("core", "lib.blood"), ("cli", "main.blood"), ("board", "main.blood")):
+            add_package(home, crate, main)
         (home / ".gitignore").write_text("/target/\n")
         sh("git", "init", "-q", "-b", "main", str(home))
         sh("git", "-C", str(home), "add", ".")
@@ -97,16 +101,14 @@ class BoardBuildTest(unittest.TestCase):
            "commit", "-qm", "bullpen")
         self.home = self.repo = home
         self.bin = home / "bin" / "bullpen"
-        cargo = self.fake / "cargo"
-        cargo.write_text(fake_cargo())
-        cargo.chmod(0o755)
+        blood = self.fake / "blood"
+        blood.write_text(fake_blood())
+        blood.chmod(0o755)
         del self.env["BULLPEN_BOARD"], self.env["BULLPEN_NO_BUILD"]  # about building: this copy builds
         (self.tmp / "home").mkdir()
         self.env.update(HOME=str(self.tmp / "home"), PATH=f"{self.fake}:{self.env['PATH']}",
-                        # bin/bullpen-cargo's account home and mise: the test's, never the person's
-                        BULLPEN_ACCOUNT_HOME=str(self.tmp / "home"), BULLPEN_MISE=str(self.fake / "no-mise"))
-        for name in ("RUSTUP_HOME", "CARGO_HOME", "RUSTUP_TOOLCHAIN"):
-            self.env.pop(name, None)
+                        BULLPEN_ACCOUNT_HOME=str(self.tmp / "home"))  # bin/bullpen-blood's: never the person's
+        self.env.pop("BLOOD", None)
         self.target = home / "target"
         # as install.sh leaves it before its first `bullpen build`: the command line, with no stamp
         self.target.mkdir()
@@ -136,15 +138,15 @@ class BoardBuildTest(unittest.TestCase):
             time.sleep(0.05)
 
     def builds(self):
-        log = self.fake / "cargo.log"
-        return len(log.read_text().splitlines()) if log.exists() else 0
+        log = self.fake / "blood.log"
+        return len({json.loads(l)[0] for l in log.read_text().splitlines()}) if log.exists() else 0
 
     def board(self, name="bullpen-board"):
         b = self.target / name
         return b.read_text() if b.exists() else None
 
     def edit_board(self, text, commit=True, crate="board"):
-        (self.home / crate / "src" / ("lib.rs" if crate == "core" else "main.rs")).write_text(text)
+        (self.home / "blood" / crate / "src" / ("lib.blood" if crate == "core" else "main.blood")).write_text(text)
         if commit:
             sh("git", "-C", str(self.home), "-c", "user.name=T", "-c", "user.email=t@example.com",
                "commit", "-qam", "Change the board")
@@ -160,7 +162,7 @@ class BoardBuildTest(unittest.TestCase):
         return self.doctor_line("board")
 
     def test_up_builds_when_the_source_changed_and_not_otherwise(self):
-        out = self.bp("up").stdout  # nothing built yet: both programs, in one cargo run
+        out = self.bp("up").stdout  # nothing built yet: both programs, in one run
         self.assertIn("rebuilding bullpen's command line and the board in the background (their source changed); "
                       "running boards reload when it's done", out)
         self.settle()
@@ -189,10 +191,10 @@ class BoardBuildTest(unittest.TestCase):
         self.assertEqual(self.builds(), 2)
 
     def test_up_leaves_the_build_running_in_the_background(self):
-        (self.fake / "cargo_slow").write_text("3")
+        (self.fake / "build_slow").write_text("3")
         start = time.time()
         self.assertIn("rebuilding", self.bp("up").stdout)
-        self.assertLess(time.time() - start, 2.5)  # it didn't wait for cargo
+        self.assertLess(time.time() - start, 2.5)  # it didn't wait for the build
         self.settle()
         self.assertIn("fn main() {}", self.board())
 
@@ -201,10 +203,10 @@ class BoardBuildTest(unittest.TestCase):
         self.assertEqual(out.splitlines(), [f"built bullpen's command line: {self.target / 'bullpen'}",
                                             f"built the board: {self.target / 'bullpen-board'}"])
         for name in ("bullpen", "bullpen-board"):
-            cargo_out = self.target / "release" / name
+            made = self.target / "blood" / name
             built = self.target / name
-            self.assertEqual(built.read_text(), cargo_out.read_text())
-            self.assertNotEqual(os.stat(built).st_ino, os.stat(cargo_out).st_ino)  # not cargo's hard link
+            self.assertEqual(built.read_text(), made.read_text())
+            self.assertNotEqual(os.stat(built).st_ino, os.stat(made).st_ino)  # a copy of its own
         board = self.target / "bullpen-board"
         ino = os.stat(board).st_ino
         self.edit_board("fn main() { v2() }\n")
@@ -218,7 +220,7 @@ class BoardBuildTest(unittest.TestCase):
         self.bp("config", "--review", "off")
         tid = self.start_task()
         wt = Path(self.show(tid)["worktree"])
-        (wt / "board" / "src" / "main.rs").write_text("fn main() { accepted() }\n")
+        (wt / "blood" / "board" / "src" / "main.blood").write_text("fn main() { accepted() }\n")
         sh("git", "-C", str(wt), "commit", "-qam", "Board change")
         self.bp("ready", tid, "--summary", "Changed the board.", cwd=wt)
         out = self.bp("accept", tid).stdout
@@ -232,7 +234,7 @@ class BoardBuildTest(unittest.TestCase):
         self.bp("config", "--review", "off")
         tid = self.start_task()
         wt = Path(self.show(tid)["worktree"])
-        (wt / "cli" / "src" / "main.rs").write_text("fn main() { accepted() }\n")
+        (wt / "blood" / "cli" / "src" / "main.blood").write_text("fn main() { accepted() }\n")
         sh("git", "-C", str(wt), "commit", "-qam", "Command line change")
         self.bp("ready", tid, "--summary", "Changed the command line.", cwd=wt)
         out = self.bp("accept", tid).stdout
@@ -317,7 +319,7 @@ class BoardBuildTest(unittest.TestCase):
         self.bp("build")
         before = self.board()
         self.edit_board("fn main() { broken }\n")
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         self.bp("up")
         self.settle()
         self.bp("up")  # the same source: not tried again
@@ -328,21 +330,19 @@ class BoardBuildTest(unittest.TestCase):
         self.assertEqual(len(lines), 1, lines)
         log = self.target / "build.log"
         self.assertIn(f"Log: {log}", lines[0])
-        self.assertIn("error[E0425]", lines[0])
-        self.assertIn("error[E0425]", log.read_text())
+        self.assertIn("rejected unknown_name", lines[0])
+        self.assertIn("rejected unknown_name", log.read_text())
         state, text = self.doctor_board()
         self.assertEqual(state, "FAIL")
         self.assertIn("its build failed", text)
-        (self.fake / "cargo_fails").unlink()
+        (self.fake / "build_fails").unlink()
         self.bp("build")  # the fix doctor names
         self.assertEqual(self.doctor_board()[0], "ok")
 
     def test_doctor_checks_bullpen_webs_build(self):
         self.bp("build")
-        self.assertEqual(self.doctor_line("web"), ("--", f"{self.home} has no web/: nothing to build"))
-        (self.home / "web" / "src").mkdir(parents=True)
-        (self.home / "web" / "Cargo.toml").write_text('[package]\nname = "bullpen-web"\n')
-        (self.home / "web" / "src" / "main.rs").write_text("fn main() {}\n")
+        self.assertEqual(self.doctor_line("web"), ("--", f"{self.home} has no blood/web/: nothing to build"))
+        add_package(self.home, "web")
         sh("git", "-C", str(self.home), "add", ".")
         sh("git", "-C", str(self.home), "-c", "user.name=T", "-c", "user.email=t@example.com",
            "commit", "-qm", "Add the web server")
@@ -350,15 +350,15 @@ class BoardBuildTest(unittest.TestCase):
         self.assertEqual(self.doctor_line("web"), ("FAIL", f"not built: {build}"))
         self.bp("build")  # the fix doctor names
         web = self.target / "bullpen-web"
-        self.assertEqual(self.doctor_line("web"), ("ok", f"{web}, built from core/, web/ as they are"))
+        self.assertEqual(self.doctor_line("web"), ("ok", f"{web}, built from blood/core/, web/src/page/, blood/web/ as they are"))
         self.edit_board("fn main() { v2() }\n", crate="web")
-        self.assertEqual(self.doctor_line("web"), ("FAIL", "older than core/, web/: `bullpen up` rebuilds it in the "
-                                                           f"background, or {build}"))
+        self.assertEqual(self.doctor_line("web"), ("FAIL", "older than blood/core/, web/src/page/, blood/web/: `bullpen up` "
+                                                           f"rebuilds it in the background, or {build}"))
         self.assertEqual(self.doctor_board()[0], "ok")  # the board's source is as it was
         self.edit_board("fn main() { half_done( }\n", commit=False, crate="web")
         self.assertIn("uncommitted changes", self.doctor_line("web")[1])
         self.edit_board("fn main() { broken }\n", crate="web")
-        (self.fake / "cargo_fails").write_text("")
+        (self.fake / "build_fails").write_text("")
         self.bp("build", ok=False)
         state, text = self.doctor_line("web")
         self.assertEqual(state, "FAIL")
@@ -373,9 +373,9 @@ class BoardBuildTest(unittest.TestCase):
         own.chmod(0o755)
         self.assertEqual(self.doctor_line("web"), ("ok", f"{own} (BULLPEN_WEB)"))
 
-    def install(self):
+    def install(self, *args):
         shutil.copy2(ROOT / "install.sh", self.home / "install.sh")
-        return subprocess.run([str(self.home / "install.sh")], cwd=self.home, text=True, capture_output=True,
+        return subprocess.run([str(self.home / "install.sh"), *args], cwd=self.home, text=True, capture_output=True,
                               env={**self.env, "BIN_DIR": str(self.tmp / "bin")})
 
     def test_board_runs_the_built_copy(self):

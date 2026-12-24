@@ -1,0 +1,192 @@
+/// A repo's settings, in layers: the built-in defaults, then the global config.json,
+/// then the repo's own. And the migrations a repo's state gets once, from before
+/// triage, recorded stops and the layers (Repo::new runs them).
+namespace bp.config
+
+/// The config.json with every repository's defaults: $XDG_CONFIG_HOME/bullpen/config.json, else
+/// ~/.config/bullpen/config.json.
+pub fn global_config_path() -> str needs { bp.Sys } {
+    if bp.Env.var("XDG_CONFIG_HOME") is .Some(v) && !v.is_empty() { return std.path.join(v, "bullpen/config.json") }
+    default_config_path()
+}
+
+/// The global config.json when XDG_CONFIG_HOME doesn't move it: ~/.config/bullpen/config.json.
+pub fn default_config_path() -> str needs { bp.Sys } {
+    std.path.join(bp.paths.user_home(), ".config/bullpen/config.json")
+}
+
+/// The global config.json as it is ({} when there is none). Fail when it doesn't parse.
+pub fn read_global_file() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.json.read_obj(global_config_path())? ?? []
+}
+
+/// The settings the global config.json gives every repository: what it holds, without the keys only
+/// a repository can have.
+pub fn read_global() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let o = read_global_file()?
+    o.retain { f => !bp.settings.is_repo_only(f.key) && !bp.settings.is_internal(f.key) }
+    o
+}
+
+/// What a repository gets when its own config.json doesn't say: the global settings over the
+/// built-in defaults.
+pub fn inherited_config() -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let cfg = bp.settings.defaults()
+    bp.json.extend(mut cfg, read_global()?)
+    cfg
+}
+
+/// A repo's own config.json in its state folder ({} when there is none).
+pub fn read_own(dir: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.json.read_obj("$dir/config.json")? ?? []
+}
+
+/// A repo's settings: its own config.json over the global one, over the defaults. A config from
+/// before several coordinators has one {"coordinator": {block, session}} and one "board": it
+/// becomes coordinator c1.
+pub fn load_config(dir: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    let inherited = inherited_config()?
+    over(move inherited, read_own(dir)?)
+}
+
+/// own over inherited.
+pub fn over(move inherited: Vec<bp.json.Field>, move own: Vec<bp.json.Field>) -> Vec<bp.json.Field> {
+    let cfg = inherited
+    bp.json.extend(mut cfg, own)
+    if bp.json.has(cfg, "coordinator") || bp.json.has(cfg, "board") {
+        let old: bp.json.Value = bp.json.remove(mut cfg, "coordinator") ?? .Null
+        let board: bp.json.Value = bp.json.remove(mut cfg, "board") ?? .Null
+        if bp.json.truthy(old) && !bp.json.yes(cfg, "coordinators") {
+            let o: Vec<bp.json.Field> = if bp.json.as_obj(old) is .Some(o) { o.to_vec() } else { [] }
+            let c: bp.json.Value = .Dict([
+                bp.json.of("id", .Str("c1")),
+                bp.json.of("block", bp.json.cloned(o, "block")),
+                bp.json.of("session", bp.json.cloned(o, "session")),
+                bp.json.of("board", board),
+            ])
+            bp.json.set(mut cfg, "coordinators", .List([c]))
+            bp.json.set(mut cfg, "next_coordinator", .Int(2))
+        }
+    }
+    cfg
+}
+
+/// Where a setting's value comes from: "repo", "global" (`global` is what read_global gave) or
+/// "default".
+pub fn config_source(repo: bp.repo.Repo, global: [bp.json.Field], key: str) -> str {
+    if bp.settings.is_repo_only(key) {
+        // always written down: it is the repo's own once it isn't the default
+        let differs = bp.json.cloned(repo.cfg, key) != bp.settings.default_of(key)
+        return if repo.own.contains(key) && differs { "repo" } else { "default" }
+    }
+    if repo.own.contains(key) { return "repo" }
+    if bp.json.has(global, key) { "global" } else { "default" }
+}
+
+/// A repo's task files (tasks/*.json, as pathlib's glob finds them: dot-files too), sorted.
+pub fn task_files(dir: str) -> Vec<str> needs { bp.Sys } {
+    let out = json_files("$dir/tasks")
+    out.sort()
+    out
+}
+
+/// The *.json files in dir (dot-files too, as pathlib's glob).
+pub fn json_files(dir: str) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    let entries = std.sys.Fs.list(dir) ?? []
+    for e in entries {
+        if e.name.ends_with(".json") { out.push("$dir/${e.name}") }
+    }
+    out
+}
+
+/// A task file for a migration: its object, or {}.
+priv fn read_task(path: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } { bp.json.read_obj(path)? ?? [] }
+
+priv fn write_task(path: str, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    try { bp.json.write_obj(path, t)? } catch { e => fail bp.io(e) }
+}
+
+/// Before triage, every stop was "needs". Reasons the coordinator can see became triage, once per
+/// repo; prompts stay needs.
+pub const TRIAGE_WHY: [str; 7] = [
+    "Failed",
+    "Ended its turn",
+    "Review findings didn't reach",
+    "PR ",
+    "Couldn't be continued",
+    "Reviewer stopped",
+    "Reviewer exited",
+]
+
+/// A needs task whose why the coordinator can see to becomes triage. Written as it is, not by
+/// save_task: when it stopped stays as it was.
+pub fn migrate_triage(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    for p in task_files(repo.dir) {
+        let t = read_task(p)?
+        if bp.json.s(t, "status") != "needs" { continue }
+        for i in 0..TRIAGE_WHY.len() {
+            if bp.json.s(t, "why").starts_with(TRIAGE_WHY[i]) {
+                bp.json.set(mut t, "status", .Str("triage"))
+                write_task(p, t)?
+                break
+            }
+        }
+    }
+}
+
+/// Before stops were recorded, a task's why said who stopped and how: (its start, by, kind).
+/// Longer prefixes first.
+pub const OLD_STOPS: [(str, str, str); 11] = [
+    ("Reviewer needs you", "reviewer", "prompt"),
+    ("Reviewer stopped", "reviewer", "ended"),
+    ("Reviewer exited", "reviewer", "exited"),
+    ("Needs you", "worker", "prompt"),
+    ("Failed", "worker", "failed"),
+    ("Ended its turn", "worker", "ended"),
+    ("Agent exited", "worker", "exited"),
+    ("Its pane was gone", "worker", "pane_gone"),
+    ("Review findings didn't reach", "worker", "not_sent"),
+    ("PR ", "worker", "not_sent"),
+    ("Couldn't be continued", "worker", "limit"),
+]
+
+/// The stop an old task's why says it had ({"by", "kind"}), or None.
+pub fn stop_from_why(why: Option<str>) -> Option<bp.json.Value> {
+    let why = why ?? { return .None }
+    if why.is_empty() { return .None }
+    let stops: [(str, str, str)] = OLD_STOPS
+    for s in stops {
+        if why.starts_with(s.0) { return .Some(stop(s.1, s.2)) }
+    }
+    .Some(stop("worker", "other"))
+}
+
+priv fn stop(by: str, kind: str) -> bp.json.Value {
+    .Dict([bp.json.of("by", bp.json.text(by)), bp.json.of("kind", bp.json.text(kind))])
+}
+
+/// Once per repo, stopped tasks get the stop their why says.
+pub fn migrate_stops(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    for p in task_files(repo.dir) {
+        let t = read_task(p)?
+        if !bp.task.is_stopped(bp.json.s(t, "status")) || bp.json.yes(t, "stop") { continue }
+        // an asked task's why is the question: ask_of kept what stopped it
+        let why = bp.json.s(t, if bp.json.yes(t, "ask") { "ask_of" } else { "why" }).to_owned()
+        let _ = bp.json.remove(mut t, "ask_of")
+        if stop_from_why(.Some(why)) is .Some(stop) { bp.json.set(mut t, "stop", stop.clone()) }
+        write_task(p, t)?
+    }
+}
+
+/// A config.json from before the global one held every setting, the defaults too. Its values that
+/// are just the built-in default are dropped, so the global ones apply.
+pub fn migrate_layers(mut repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    let inherited = inherited_config()?
+    for f in bp.settings.defaults() {
+        if !repo.own.contains(f.key) || bp.settings.is_repo_only(f.key) { continue }
+        if bp.json.has(repo.cfg, f.key) && bp.json.cloned(repo.cfg, f.key) == f.value {
+            repo.unset_from(f.key, inherited)
+        }
+    }
+}

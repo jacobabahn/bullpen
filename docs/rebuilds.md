@@ -3,12 +3,14 @@
 bullpen's command line (`target/bullpen`, which `bin/bullpen` runs), every board
 (`target/bullpen-board`) and `bullpen web`'s server (`target/bullpen-web`) are the
 programs `bullpen build` (and `install.sh`) builds from bullpen's own checkout, the
-one `bin/bullpen` is in: one cargo workspace, built in one cargo run. Each build
+one `bin/bullpen` is in: one Blood workspace, `blood/`, whose programs `blood/build`
+makes one after another. Each build
 records a hash of the program's source (its stamp, `target/bullpen.json`,
 `target/bullpen-board.json` and `target/bullpen-web.json`): the command line's is
-`core/` and `cli/` (each crate's `Cargo.toml` and `src/`), the board's `core/` and
-`board/`, the server's `core/` and `web/`, and each takes in the workspace's
-`Cargo.toml` and `Cargo.lock`. When a source no
+`blood/core/`, `blood/draw/` and `blood/cli/`, the board's `blood/core/`, `blood/draw/`
+and `blood/board/`, the server's `blood/core/`, `blood/web/` and the page it has built in
+(`web/src/page/`), and each takes in `blood/workspace.blood`, `blood/package.lock` and
+`blood/build`. When a source no
 longer matches, as after accepting a task that changes it or a `git pull`, bullpen
 builds that program again in the background:
 
@@ -20,7 +22,7 @@ builds that program again in the background:
   and the queued ones start). Accepting a task elsewhere never builds anything. Which
   copy of bullpen ran the accept doesn't matter: see [An accept from another
   copy](#an-accept-from-another-copy).
-- The build copies cargo's output and renames the copy into place, so nothing ever
+- The build copies the compiler's output and renames the copy into place, so nothing ever
   runs a half-written file. A command that's running keeps its old program; the next
   call runs the new one.
 - A call that finds a build running leaves it to that build, which checks the sources
@@ -38,7 +40,7 @@ builds that program again in the background:
   [bullpen acp](acp.md#a-rebuilt-bullpen)).
 - If a program's source has uncommitted changes, it isn't built, so half-finished
   work never goes out. One news line says so.
-- If the build fails (no cargo, a compile error), the old programs keep running. One
+- If the build fails (no compiler, a compile error), the old programs keep running. One
   news line per program gives the reason and the log, `target/build.log`. bullpen
   doesn't try that source again by itself; `bullpen build` does.
 - An internal command a merge adds (a job's, or one a newer `watch.lua` calls) isn't
@@ -56,14 +58,14 @@ builds that program again in the background:
   pid in `target/build.lock`, and a call that waits for it (a new internal command,
   `bullpen build`) gives up after 10 minutes: `` bullpen: the build that's running (pid 1234)
   still isn't done after 600s: if it's stuck, stop it (`kill 1234`) and run this again ``,
-  exiting 1. The lock can be held by what the build started (cargo, after the build was
+  exiting 1. The lock can be held by what the build started (the compiler, after the build was
   killed): then the pid in it may be gone, or 0, and none is named to stop.
 - A new command line replaces the running watcher of its own copy, so its calls run
   the new build. A board or a watcher that can't replace itself is closed only once the
   new one is up. Another copy's watcher is left alone: see [One watcher, from the
   coordinator's copy](#one-watcher-from-the-coordinators-copy).
-- Every build runs cargo through one lookup, `bin/bullpen-cargo` (see below), so a
-  build finds the same working cargo whether it starts in your shell, an agent's pane,
+- Every build runs the compiler through one lookup, `bin/bullpen-blood` (see below), so a
+  build finds the same Blood whether it starts in your shell, an agent's pane,
   the watcher, a background job or a test's fixture.
 
 ## The watcher's check
@@ -81,9 +83,9 @@ another copy, and a `check` you run yourself (without `--all-repos`, or without
 It builds only a settled tree. It skips, saying why in one news line (once, while the
 reason stands; its note is `target/watch-build.json`), when:
 
-- the checkout has uncommitted changes under `core/`, `cli/`, `board/` or `lua/`:
-  `` bullpen wasn't rebuilt: ~/dev/bullpen has uncommitted changes under core/, cli/,
-  board/, lua/ ... once they are committed or dropped, the watcher builds bullpen at
+- the checkout has uncommitted changes under `blood/`, `web/src/page/` or `lua/`:
+  `` bullpen wasn't rebuilt: ~/dev/bullpen has uncommitted changes under
+  blood/, web/src/page/, lua/ ... once they are committed or dropped, the watcher builds bullpen at
   its next check (or `bullpen build`, as they are) ``
 - a merge or a rebase is in progress there: it builds once it's finished or aborted
 - a build is running: left alone, and said only when the same build is still running
@@ -94,40 +96,64 @@ new commit is). A build that works says nothing, unless the pull changed a
 coordinator's guide: the next check, on the new build, tells the coordinators what
 changed, as an accept does.
 
-## Which cargo
+## Which Blood
 
-A build starts wherever the command that set it off runs, and their environments
-differ: an agent's pane may have mise's shims on PATH and no `~/.cargo/bin`, and a
-test's fixture sets HOME to a folder of its own. rustup's
-cargo is a proxy that reads its toolchain from `$RUSTUP_HOME`, by default
-`$HOME/.rustup`, so with HOME pointing elsewhere it says "no default is configured"
-(BP-120: a fixture's call, right after an accept, set off the catch-up build of main
-with the fixture's HOME). `bin/bullpen-cargo` runs the first
-cargo that works, trying in order:
+bullpen is built with one version of Blood: the one `blood/package.lock` names (the tag its
+packages come from). Another refuses that lock file, so a newer Blood on your machine must
+not become the one that builds bullpen. `bin/bullpen-blood` runs the right one, looking in
+order at:
+
+1. `$BLOOD`, when it's set
+2. `~/.blood/toolchains/v<version>/blood`, where `blood toolchain install` puts it: under
+   `$HOME`, then under the account's own home (from the password database, whatever HOME
+   says: a test's fixture sets HOME to a folder of its own, and a job may start with it)
+3. each `blood` on PATH, then `~/.blood/bin/blood` (your default)
+
+Only one whose `blood --version` is that version counts. When none is, the build fails with
+what there is and what to run, in the news line and from `bullpen build`: `` no Blood works
+here: bullpen is built with 0.0.19, and there's ~/.blood/bin/blood: blood 0.0.21 (...). Run
+`~/.blood/bin/blood toolchain install 0.0.19` ``. Your default stays as it is: versions sit
+side by side. `bullpen doctor` checks it (`blood`), from its own environment, which is the
+one a rebuild it set off would have. The first build on a machine fetches Blood's packages
+(`blood pkg fetch`); later ones need no network.
+
+To move bullpen to a newer Blood: `blood pkg update` with it, in `blood/`, then fix what no
+longer checks, and run the tests. Copies of bullpen are rebuilt once that version is
+installed.
+
+One checkout builds one program at a time: two runs of the compiler over the same source
+that changed stop each other ("source was superseded by a newer owner").
+
+From any state of the build (none, older than its source, a build that failed, a stuck
+one stopped by hand), `bullpen build` builds the programs again, and so does
+`./install.sh`, which builds the command line itself first, every time, so it never depends
+on the build in place.
+
+### The Rust
+
+The Rust that the Blood was ported from is still in `core/`, `draw/`, `cli/`, `board/` and
+`web/`, as the way back: `./install.sh --rust` builds and installs it in the same places
+(it needs cargo), and it rebuilds itself from then on; `./install.sh` goes back to the
+Blood. Both read and write the same files. A change to bullpen goes in `blood/`.
+
+An installed Rust build stays Rust when its checkout takes in the Blood (it knows how to
+build only itself), until `./install.sh` is run once.
+
+Its builds, and the tests' fakes, run cargo through `bin/bullpen-cargo`, the first cargo
+that works, trying in order:
 
 1. the one that worked last time, with what it needed (`target/cargo.env`)
 2. each cargo on PATH (a mise shim often comes before rustup's)
 3. rustup's: `$CARGO_HOME/bin/cargo`, `$HOME/.cargo/bin/cargo`, and the account's own
-   `~/.cargo/bin/cargo` (from the password database, whatever HOME says)
+   `~/.cargo/bin/cargo`
 4. mise's Rust (`mise where rust`), never `mise exec`, which would install one
 
 Each is checked with `cargo --version` in bullpen's folder first (with
 `RUSTUP_AUTO_INSTALL=0`: a check never downloads). A rustup cargo with no default
 toolchain is tried again with the account's own rustup (`RUSTUP_HOME`, `CARGO_HOME`),
-then with a toolchain rustup has installed (`RUSTUP_TOOLCHAIN`), which the build log
-says: `` rustup has no default toolchain: using 1.99.1-x86_64-unknown-linux-gnu (set
-one with `rustup default ...`) ``. It never changes your rustup or mise config. When
-none works, the build fails with what it tried and why each failed, in the news line
-and from `bullpen build`: `` no cargo works here: tried cargo on PATH
-(~/.local/share/mise/shims/cargo): a mise shim with no Rust version set for ...; ...
-``. `bullpen doctor` checks it (`cargo`), from its own environment, which is the one a
-rebuild it set off would have.
-
-From any state of the build (none, older than its source, a build that failed, a stuck
-one stopped by hand), `bullpen build` builds both programs again, and so does
-`./install.sh`, which builds the command line with cargo itself first, every time
-(cargo does nothing when it's current), so it never depends on the build in place. Both
-find cargo the same way (`bin/bullpen-cargo`), and so does `tests/run.py`.
+then with a toolchain rustup has installed (`RUSTUP_TOOLCHAIN`), which it says. It never
+changes your rustup or mise config. When none works, it says what it tried and why each
+failed.
 
 With `BULLPEN_BOARD` set (a board program of your own), bullpen doesn't build the
 board by itself. Boards started from an older install's path
@@ -148,7 +174,7 @@ commands, in whichever repository its tasks are in.
 When an accept merges into a checkout of bullpen that runs from its own build, that
 checkout's programs are checked and rebuilt, whichever copy ran the accept. A checkout
 counts when it has all three of: the entry `bin/bullpen`, the workspace's source
-(`Cargo.toml` and `cli/Cargo.toml`), and a command line built there before
+(`blood/workspace.blood` and `blood/cli/package.blood`), and a command line built there before
 (`target/bullpen`, which `install.sh` or `bullpen build` made). A clone of bullpen's
 source that was never built there isn't one: nothing runs from it, so nothing is built.
 

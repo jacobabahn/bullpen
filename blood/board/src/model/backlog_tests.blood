@@ -1,0 +1,63 @@
+namespace board.model
+
+priv fn backlog_item(id: str, state: str) -> Item {
+    let text = "{\"id\": \"$id\", \"title\": \"Idea $id\", \"state\": \"$state\", \"by\": \"BP-3\"}"
+    Item.from_obj(board.model.testing.fields(text))
+}
+
+test "the later line says what is next or what waits on you" {
+    let empty: Vec<Item> = []
+    assert later_line(empty) == ("", false)
+    let kept: Vec<Item> = [backlog_item("L1", "kept"), backlog_item("L2", "kept")]
+    assert later_line(kept) == ("Later · 2 · next: Idea L1", false)
+    let some_ask: Vec<Item> = [
+        backlog_item("L1", "kept"),
+        backlog_item("L4", "asks"),
+        backlog_item("L6", "asks"),
+    ]
+    assert later_line(some_ask) == ("Later · 3 · 2 to decide (L4, L6)", true)
+    // a GitHub issue's item asks as any other does
+    let issue_text = r#"{"id": "L7", "title": "Board flickers (#12, ann)", "state": "asks", "#
+    issue_text.push(r#""by": "issue", "issue": {"number": 12}}"#)
+    let issue = Item.from_obj(board.model.testing.fields(issue_text))
+    let both: Vec<Item> = [backlog_item("L1", "kept"), issue]
+    assert later_line(both) == ("Later · 2 · 1 to decide (L7)", true)
+}
+
+test "an item says what its keys do" {
+    let asks = backlog_item("L4", "asks")
+    assert item_mark(asks) == "?"
+    assert item_detail(asks) ==
+        "Asks for a yes (from BP-3): y keeps it, n drops it. No brief: s asks the coordinator for one."
+    assert item_keys(asks) == [("y", "keep"), ("n", "drop"), ("s", "start"), ("J K", "move")]
+    let kept = Item { brief: true, skipped: "overlaps BP-9", ..backlog_item("L1", "kept") }
+    assert item_mark(kept) == "◇"
+    assert item_detail(kept) == "Skipped: overlaps BP-9. Has a brief: s starts it."
+    assert item_keys(kept) == [("s", "start"), ("n", "drop"), ("J K", "move")]
+}
+
+test "an item's drop is asked by its id and title" {
+    assert item_confirm(backlog_item("L7", "kept")) == "Drop L7 \"Idea L7\"?"
+}
+
+test "the board reads the open items in order" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = "${env.dir}/later"
+        std.sys.Fs.make_dir_all(d)?
+        assert load_later(d).is_empty()
+        let items = r#"{"next": 4, "items": [
+            {"id": "L3", "title": "Third", "state": "kept", "brief": "L3.md"},
+            {"id": "L1", "title": "First", "state": "started", "task": "BP-2"},
+            {"id": "L2", "title": "Second", "state": "asks", "by": "BP-5"}
+        ]}"#
+        std.sys.write_text("$d/backlog.json", items)?
+        let got = load_later(d)
+        let ids: Vec<str> = []
+        for i in 0..got.len() { ids.push("${got[i].id}") }
+        assert ids == ["L3", "L2"]
+        assert got[0].brief && !got[1].brief
+        assert is_item("L3") && !is_item("BP-3")
+    }
+}

@@ -1,0 +1,77 @@
+namespace cmd.chat_ids
+
+priv fn proj() -> bp.repo.Repo {
+    bp.repo.Repo { root: "/proj", dir: "/nowhere/repos/proj", cfg: [], own: Set.new() }
+}
+
+priv fn task(chat: str, agent: str) -> Vec<bp.json.Field> {
+    let t: Vec<bp.json.Field> = [bp.json.of("id", .Str("BP-1"))]
+    if !chat.is_empty() { bp.json.set(mut t, "chat", .Str(chat.clone())) }
+    if !agent.is_empty() { bp.json.set(mut t, "agent", .Str(agent.clone())) }
+    t
+}
+
+test "a new id is a version 4 uuid" {
+    provide { bp.Testing } {
+        let id = new_id()
+        let parts = std.text.split(id, "-")
+        assert parts.len() == 5
+        let lens: [u64; 5] = [8, 4, 4, 4, 12]
+        for i in 0..5 { assert parts[i].len() == lens[i] }
+        for i in 0..id.len() { assert "-0123456789abcdef".contains(id[i..i + 1]) }
+        assert parts[2].starts_with("4")
+        assert "89ab".contains(parts[3][..1])
+        assert new_id() != id
+    }
+}
+
+test "only Claude Code is started with a session id" {
+    provide { bp.Testing } {
+        let c = start(["/usr/bin/claude", "--permission-mode", "auto"]) ?? Chat { id: .None, flags: [] }
+        assert c.id.is_some()
+        assert c.flags == ["--session-id", c.id ?? ""]
+        assert start(["codex"]).is_none()
+    }
+}
+
+test "resuming takes the worker's own conversation" {
+    let t = task("abc", "")
+    assert resume(["claude"], t) == Chat { id: .Some("abc"), flags: ["--resume", "abc"] }
+    // none recorded, or not Claude Code: the newest in the worktree, as before
+    assert resume(["claude"], []) == Chat { id: .None, flags: ["--continue"] }
+    assert resume(["codex"], t) == Chat { id: .None, flags: ["--continue"] }
+}
+
+test "an Antigravity worker goes on with its own conversation or begins anew" {
+    provide { bp.Testing } {
+        let agy: Vec<str> = ["agy", "--dangerously-skip-permissions"]
+        let own = task("abc", "agy")
+        let claudes = task("abc", "")
+        assert resume_in(proj(), agy, own) == .Some(Chat { id: .Some("abc"), flags: ["--conversation", "abc"] })
+        assert resume_in(proj(), agy, claudes).is_none() // Claude Code's
+        assert resume_in(proj(), ["claude"], own).is_none() // and the other way round
+        assert resume_in(proj(), ["claude"], claudes) == .Some(resume(["claude"], claudes))
+        assert resume_in(proj(), ["codex"], claudes) == .Some(Chat { id: .None, flags: ["--continue"] })
+    }
+}
+
+test "an OpenCode session is picked in its own shape and resumed by it" {
+    provide { bp.Testing } {
+        let id = new_ses_id(1_796_861_780_450)
+        assert id.len() == 30
+        assert id.starts_with("ses_da2b11e1dffe")
+        for i in 16..30 { assert LETTERS.contains(id[i..i + 1]) }
+        assert new_ses_id(1_796_861_780_451)[..16] < id[..16]
+        let opencode: Vec<str> = ["opencode", "--standalone", "--auto"]
+        let c = start(opencode) ?? Chat { id: .None, flags: [] }
+        let ses = c.id ?? ""
+        assert ses.starts_with("ses_")
+        assert c.flags == ["--session", ses.clone()]
+        let own = task(ses, "opencode")
+        assert resume_in(proj(), opencode, own) == .Some(c.clone())
+        assert resume(opencode, own) == c
+        assert resume_in(proj(), opencode, task("", "opencode")).is_none()
+        assert resume_in(proj(), opencode, task("abc", "")).is_none()
+        assert resume_in(proj(), ["claude"], own).is_none()
+    }
+}

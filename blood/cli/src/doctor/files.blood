@@ -1,0 +1,223 @@
+/// doctor's checks of bullpen's files: the state folder, the global config.json and
+/// this repository's.
+namespace cmd.doctor.files
+
+/// The OS's words for an error (Python's strerror), without Rust's " (os error N)".
+priv fn strerror(e: std.sys.IoError) -> str {
+    let s = bp.io_text(e)
+    let at = s.find(" (os error") ?? { return s }
+    s[..at].clone()
+}
+
+/// A Python OSError's str() about path: "[Errno 21] Is a directory: '/x'".
+priv fn os_error(e: std.sys.IoError, path: str) -> bp.Fail {
+    let said = bp.io_text(e)
+    let at = said.rfind(" (os error ") ?? { return bp.said(said) }
+    bp.said("[Errno ${said[at + 11..said.len() - 1]}] ${said[..at]}: '$path'")
+}
+
+/// Make STATE, and a file in it (gone at once).
+priv fn write_in_state(dir: str) -> () needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let wall = std.sys.Clock.wall().ns
+    let nanos: u64 = if wall < 0 { 0 } else { (wall % 1_000_000_000i64).to_u64() }
+    let path = std.path.join(dir, ".doctor-${std.sys.Process.pid()}-${std.text.fmt_hex_u64(nanos, 8)}")
+    {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .CreateNew, 0o666)?
+        std.sys.Fs.close_quiet(move fd)
+    }
+    std.sys.Fs.remove(path)?
+}
+
+pub fn check_state() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let st = bp.paths.state()
+    try { write_in_state(st)? } catch { e =>
+        return (
+            "fail",
+            "can't write to $st: ${strerror(e)}. Fix its permissions, or set BULLPEN_STATE",
+        )
+    }
+    ("ok", "$st is writable")
+}
+
+/// Where `line` of the text starts, in bytes.
+priv fn line_start(text: str, line: u64) -> u64 {
+    let seen: u64 = 1
+    let at: u64 = 0
+    while seen < line {
+        let i = text[at..].find("\n") ?? { return text.len() }
+        at += i + 1
+        seen += 1
+    }
+    at
+}
+
+priv fn char_index(text: str, byte_at: u64) -> u64 {
+    let pos: u64 = 0
+    let i: u64 = 0
+    let n = std.num.min(byte_at, text.len())
+    while i < n {
+        let d = std.text.decode_char(text, i)
+        if i + d.len > n { break }
+        i += d.len
+        pos += 1
+    }
+    pos
+}
+
+priv fn chars_of(text: str) -> Vec<u32> {
+    let out: Vec<u32> = []
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let c: u32 = d.c
+        out.push(c)
+        i += d.len
+    }
+    out
+}
+
+priv fn prev_non_space(chars: [u32], pos: u64) -> Option<u32> {
+    let i = pos
+    while i > 0 {
+        i -= 1
+        let c = chars[i]
+        if !std.text.is_whitespace(std.text.Char(c)) { return .Some(c) }
+    }
+    .None
+}
+
+priv fn backtrack_char(c: u32) -> bool {
+    std.text.is_alphanumeric(std.text.Char(c)) || c == '+' || c == '-' || c == '.'
+}
+
+/// Python's JSONDecodeError message for text that doesn't parse, as near as the
+/// parser's error lets us say it: its words, and where (line, column, character offset).
+pub fn json_error(text: str, e: bp.json.Bad) -> str {
+    if text.starts_with("\u{feff}") {
+        return "Unexpected UTF-8 BOM (decode using utf-8-sig): line 1 column 1 (char 0)"
+    }
+    let what = e.what.clone()
+    let ended = what.starts_with("EOF while parsing")
+    let chars = chars_of(text)
+    // the column is in bytes and taken as characters, as the Rust does: after an é on its
+    // line it's one too far
+    let at = char_index(text, line_start(text, e.line)) + e.column
+    let pos: u64 = if ended { chars.len() } else { std.num.min(at.saturating_sub(1), chars.len()) }
+    let msg: str = if what == "EOF while parsing a value" || what == "expected value" || what == "expected ident" ||
+        what == "invalid number" {
+        // Python points at the start of the value
+        while pos > 0 && backtrack_char(chars[pos - 1]) { pos -= 1 }
+        "Expecting value"
+    } else if what == "trailing characters" {
+        "Extra data"
+    } else if what == "key must be a string" {
+        "Expecting property name enclosed in double quotes"
+    } else if what == "EOF while parsing an object" {
+        match prev_non_space(chars, pos) {
+            .Some(c) if c == '{' || c == ',' => "Expecting property name enclosed in double quotes",
+            .Some(c) if c == ':' => "Expecting value",
+            _ => "Expecting ',' delimiter",
+        }
+    } else if what == "expected `:`" {
+        "Expecting ':' delimiter"
+    } else if what == "expected `,` or `}`" || what == "expected `,` or `]`" || what == "EOF while parsing a list" {
+        "Expecting ',' delimiter"
+    } else if what == "EOF while parsing a string" {
+        let i = pos
+        while i > 0 && !(chars[i - 1] == '"' && (i < 2 || chars[i - 2] != '\\')) {
+            i -= 1
+        }
+        pos = i.saturating_sub(1)
+        "Unterminated string starting at"
+    } else if what == "trailing comma" {
+        let is_array = pos < chars.len() && chars[pos] == ']'
+        let j = pos
+        let found = pos
+        while j > 0 {
+            j -= 1
+            if chars[j] == ',' { found = j; break }
+        }
+        pos = found
+        if is_array {
+            "Illegal trailing comma before end of array"
+        } else {
+            "Illegal trailing comma before end of object"
+        }
+    } else {
+        return std.text.show(e)
+    }
+    let line: u64 = 1
+    let line_start: u64 = 0
+    for i in 0..pos {
+        if chars[i] == '\n' {
+            line += 1
+            line_start = i + 1
+        }
+    }
+    let col = pos - line_start + 1
+    "$msg: line $line column $col (char $pos)"
+}
+
+priv fn utf8_error(bytes: [u8], _at: u64) -> str {
+    let i: u64 = 0
+    while i < bytes.len() {
+        let d = try { std.bytes.decode_utf8_at(bytes, i)? } catch {
+            std.Malformed { at } => {
+                if at >= bytes.len() {
+                    return "incomplete utf-8 byte sequence from index $i"
+                }
+                let len = if at == i { 1 } else { at - i }
+                return "invalid utf-8 sequence of $len bytes from index $i"
+            },
+        }
+        i += d.len
+    }
+    "incomplete utf-8 byte sequence from index ${bytes.len()}"
+}
+pub fn check_config(d: str) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let path = std.path.join(d, "config.json")
+    if !bp.files.exists(path) {
+        return ("skip", "none yet: `bullpen up` here makes one")
+    }
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail os_error(e, path) }
+    let text: str = try { std.bytes.to_str(bytes)?.clone() } catch {
+        std.Malformed { at } => {
+            let why = utf8_error(bytes, at)
+            return ("fail", "$path doesn't parse ($why): fix it, or move it away and run `bullpen up`")
+        },
+    }
+    let why: Option<str> = match (try bp.json.parse(text)) {
+        .Ok(_) => .None,
+        .Err(e) => .Some(json_error(text, e)),
+    }
+    if why is .Some(w) {
+        return ("fail", "$path doesn't parse ($w): fix it, or move it away and run `bullpen up`")
+    }
+    ("ok", "$path parses")
+}
+
+/// The global config.json, if there is one, parses and holds no repository's own keys.
+pub fn check_global() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let path = bp.config.global_config_path()
+    if !bp.files.exists(path) {
+        return ("skip", "none ($path; `bullpen config --global` makes one)")
+    }
+    let g = try { bp.config.read_global_file()? } catch {
+        bp.Fail.Said { msg } => return ("fail", msg),
+        e => fail e,
+    }
+    let bad: Vec<str> = []
+    for f in g {
+        if bp.settings.is_repo_only(f.key) || bp.settings.is_internal(f.key) {
+            bad.push(f.key.clone())
+        }
+    }
+    if !bad.is_empty() {
+        let names = std.text.join(bad, ", ")
+        let have = "which only a repository can have: remove it from the file"
+        let hint = "(each repo's `bullpen config` sets it)"
+        return ("fail", "$path sets $names, $have $hint")
+    }
+    ("ok", "$path parses")
+}

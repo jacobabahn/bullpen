@@ -351,7 +351,7 @@ class EntryTest(BullpenTest):
             p = subprocess.run([str(home / "bin" / "bullpen"), *args], cwd=self.repo, env=self.env, text=True,
                                capture_output=True)
             self.assertEqual((p.returncode, p.stdout), (1, ""))
-            self.assertEqual(p.stderr, f"bullpen: bullpen isn't built: run {home / 'install.sh'} (it needs cargo)\n")
+            self.assertEqual(p.stderr, f"bullpen: bullpen isn't built: run {home / 'install.sh'} (it needs Blood)\n")
 
 
 class CodeTest(unittest.TestCase):

@@ -1,0 +1,51 @@
+namespace cmd.revert
+
+priv fn task(id: str, status: str, more: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let t: Vec<bp.json.Field> = [bp.json.of("id", .Str(id.clone())), bp.json.of("status", .Str(status.clone()))]
+    for f in more { t.push(f.clone()) }
+    t
+}
+
+priv fn str(key: str, v: str) -> bp.json.Field { bp.json.of(key, .Str(v.clone())) }
+
+priv fn why(status: str, more: [bp.json.Field]) -> str { not_accepted(task("BP-1", status, more)) ?? "none" }
+
+test "only an accepted task with something merged can be reverted" {
+    assert why("done", [str("merged", "abc")]) == "none"
+    assert why("done", [str("pr", "https://x/pull/7")]) == "none"
+    assert why("working", []).ends_with("only an accepted task can be reverted")
+    assert why("dropped", []).contains("was dropped")
+    assert why("done", [bp.json.of("closed", .Bool(true))]).contains("nothing to merge")
+    assert why("done", []).contains("nothing to merge")
+    let kept: Vec<bp.json.Field> = [str("as", "x")]
+    assert why("done", [bp.json.of("kept", .Dict(kept)), str("merged", "abc")]).contains("kept")
+}
+
+test "an open revert comes before an accepted one, and a dropped one counts for nothing" {
+    let all: Vec<Vec<bp.json.Field>> = [
+        task("BP-1", "done", [str("merged", "abc")]),
+        task("BP-2", "dropped", [str("reverts", "BP-1")]),
+        task("BP-3", "done", [bp.json.of("closed", .Bool(true)), str("reverts", "BP-1")]),
+        task("BP-9", "done", [str("reverts", "BP-1")]),
+    ]
+    assert reverted(all, "BP-1") == .None
+    assert already(all, "BP-1") == .None
+    all.push(task("BP-4", "done", [str("merged", "def"), str("reverts", "BP-1")]))
+    assert reverted(all, "BP-1") == .Some(.By { id: "BP-4", undone: .None })
+    assert (already(all, "BP-1") ?? "").contains("`bullpen revert BP-4` brings it back")
+    all.push(task("BP-5", "review", [str("reverts", "BP-1")]))
+    assert reverted(all, "BP-1") == .Some(.Open("BP-5"))
+    assert already(all, "BP-1") == .Some("BP-1 already has an open revert task: BP-5 (in review)")
+}
+
+test "a task whose revert was reverted can be reverted again" {
+    let all: Vec<Vec<bp.json.Field>> = [
+        task("BP-1", "done", [str("merged", "abc")]),
+        task("BP-2", "done", [str("merged", "def"), str("reverts", "BP-1")]),
+        task("BP-3", "done", [str("merged", "ghi"), str("reverts", "BP-2")]),
+    ]
+    assert reverted(all, "BP-1") == .Some(.By { id: "BP-2", undone: .Some("BP-3") })
+    assert already(all, "BP-1") == .None
+    assert show_lines(all[0], all) == [" reverted: reverted by BP-2 (which BP-3 reverted)"]
+    assert show_lines(all[1], all) == ["  reverts: BP-1", " reverted: reverted by BP-3"]
+}

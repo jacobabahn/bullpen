@@ -1,0 +1,182 @@
+/// What bullpen keeps of T3's threads, in the repo's state folder (`t3.json`): for each
+/// agent with a thread (a task's ID, or a coordinator's), the T3 session `bullpen acp`
+/// bound to it (`session`), its thread (`thread`), and the cursor: the transcript T3 has
+/// seen and how far (`transcript`, `offset`), moved only forward, when a stream ends at a
+/// turn's end; a coordinator's handoff keeps the last KEPT it left (`cursors`, docs/acp.md).
+/// The mirror notes the turn it last sent (`sent`, the offset that turn
+/// starts at) and the last catch-up (`caught_up`, the offset it reached), so it sends each
+/// once. Several `bullpen acp` processes and mirror jobs write it at once: each change
+/// reads it again under `t3.lock` and sets only its own fields (ADR 0001). A mirror job
+/// holds its agent's own lock (`t3-ID.lock`) from reading its entry, through `t3`, to
+/// noting what it made or sent, so two jobs for one agent never both start a thread or
+/// send a turn; `t3.lock` is never held across `t3`, as the run `t3` starts takes it.
+/// An agent's lock file goes (`let_go`) once nothing can need it, and only while
+/// unheld: a job that took a lock whose file then went takes the new one instead.
+namespace cmd.acp.map
+
+pub fn path(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "t3.json") }
+
+/// How many cursors of conversations left are kept.
+const KEPT: u64 = 8
+
+priv fn agent_lock(repo: bp.repo.Repo, id: str) -> str { std.path.join(repo.dir, "t3-$id.lock") }
+
+/// The agent's lock, waiting for it.
+pub fn hold(repo: bp.repo.Repo, id: str) -> Option<bp.lock.Held> needs { bp.Sys } {
+    let path = agent_lock(repo, id)
+    loop {
+        let held = try { bp.lock.lock(path)? } catch { _ => return .None }
+        if held.is_at(path) { return .Some(move held) }
+        bp.lock.release(move held)
+    }
+}
+
+pub fn let_go(repo: bp.repo.Repo, id: str) needs { bp.Sys } {
+    let path = agent_lock(repo, id)
+    if !(std.sys.Fs.exists(path) ?? false) { return }
+    let got = try { bp.lock.try_lock(path)? } catch { _ => return }
+    if (move got) is .Some(held) {
+        if held.is_at(path) { let _ = try std.sys.Fs.remove(path) }
+        bp.lock.release(move held)
+    }
+}
+
+pub fn locked(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for e in std.sys.Fs.list(repo.dir) ?? [] {
+        let n = e.name
+        if n.len() >= 8 && n.starts_with("t3-") && n.ends_with(".lock") { out.push(n[3..n.len() - 5].clone()) }
+    }
+    out
+}
+
+pub fn agents(repo: bp.repo.Repo) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let all = read(path(repo))
+    let i = bp.json.index(all, "agents")
+    if i < all.len() { taken(mut all[i].value) ?? [] } else { [] }
+}
+
+pub fn entry(repo: bp.repo.Repo, id: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let all = agents(repo)
+    let i = bp.json.index(all, id)
+    if i < all.len() { taken(mut all[i].value) ?? [] } else { [] }
+}
+
+pub fn by_session(repo: bp.repo.Repo, session: str) -> Option<str> needs { bp.Sys } {
+    for a in agents(repo) {
+        if a.value is .Dict(e) && bp.json.at(e, "session") is .Some(.Str(s)) && s == session {
+            return .Some(a.key.clone())
+        }
+    }
+    .None
+}
+
+pub fn change(repo: bp.repo.Repo, id: str, f: |mut Vec<bp.json.Field>| -> ()) needs { bp.Sys } {
+    let held = try { bp.lock.lock(std.path.join(repo.dir, "t3.lock"))? } catch { _ => return }
+    defer bp.lock.release(move held)
+    let file = path(repo)
+    let all = read(file)
+    if !bp.json.has(all, "agents") { bp.json.set(mut all, "agents", .Dict([])) }
+    let at = bp.json.index(all, "agents")
+    let agents = taken(mut all[at].value) ?? { return }
+    if !bp.json.has(agents, id) { bp.json.set(mut agents, id, .Dict([])) }
+    let i = bp.json.index(agents, id)
+    if agents[i].value is .Dict(_) {
+        let e = taken(mut agents[i].value) ?? []
+        f(mut e)
+        agents[i].value = .Dict(e)
+    }
+    all[at].value = .Dict(agents)
+    let _ = try bp.json.write_obj(file, all)
+}
+
+pub fn bind(repo: bp.repo.Repo, id: str, session: str) needs { bp.Sys } {
+    if by_session(repo, session) is .Some(other) && other != id {
+        change(repo, other, { mut e => let _ = bp.json.remove(mut e, "session") })
+    }
+    change(repo, id, { mut e => bp.json.set(mut e, "session", bp.json.text(session)) })
+}
+
+/// A transcript, and how far T3 has seen it.
+@derive(Eq)
+pub struct Kept {
+    pub path: str
+    pub offset: u64
+}
+
+@derive(Eq)
+pub struct Cursor {
+    pub transcript: str
+    pub offset: u64
+    pub kept: Vec<Kept>
+}
+
+pub fn Cursor.of(entry: [bp.json.Field]) -> Cursor {
+    let kept: Vec<Kept> = []
+    for f in bp.json.obj(entry, "cursors") {
+        if f.value is .Int(n) && n >= 0 { kept.push(Kept { path: f.key.clone(), offset: n.to_u64() }) }
+    }
+    Cursor {
+        transcript: bp.json.s(entry, "transcript").to_owned(),
+        offset: if bp.json.at(entry, "offset") is .Some(.Int(n)) && n >= 0 { n.to_u64() } else { 0 },
+        kept,
+    }
+}
+
+pub fn Cursor.at(transcript: str, offset: u64) -> Cursor {
+    Cursor { transcript: transcript.clone(), offset, kept: [] }
+}
+
+pub fn Cursor.known(c: Cursor, transcript: str) -> Option<u64> {
+    if c.transcript == transcript { return .Some(c.offset) }
+    for k in c.kept {
+        if k.path == transcript { return .Some(k.offset) }
+    }
+    .None
+}
+
+pub fn Cursor.in_file(c: Cursor, transcript: str) -> u64 { Cursor.known(c, transcript) ?? 0 }
+
+pub fn advance(repo: bp.repo.Repo, id: str, to: Cursor) needs { bp.Sys } {
+    change(repo, id, { mut e => moved(mut e, to) })
+}
+
+pub fn start_at(repo: bp.repo.Repo, id: str, to: Cursor) needs { bp.Sys } {
+    change(repo, id, { mut e =>
+        if Cursor.of(e).known(to.transcript) is .None { moved(mut e, to) }
+    })
+}
+
+priv fn moved(mut e: Vec<bp.json.Field>, to: Cursor) {
+    let was = Cursor.of(e)
+    if was.known(to.transcript) is .Some(at) && at >= to.offset { return }
+    let kept: Vec<bp.json.Field> = bp.json.obj(e, "cursors").to_vec()
+    if !was.transcript.is_empty() && was.transcript != to.transcript {
+        let _ = bp.json.remove(mut kept, was.transcript)
+        bp.json.set(mut kept, was.transcript, .Int(was.offset.to_i64()))
+    }
+    let _ = bp.json.remove(mut kept, to.transcript)
+    while kept.len() > KEPT { let _ = try kept.remove(0) }
+    if kept.is_empty() {
+        let _ = bp.json.remove(mut e, "cursors")
+    } else {
+        bp.json.set(mut e, "cursors", .Dict(kept))
+    }
+    bp.json.set(mut e, "transcript", bp.json.text(to.transcript))
+    bp.json.set(mut e, "offset", .Int(to.offset.to_i64()))
+}
+
+/// The JSON object in file; {} when it has none to read.
+priv fn read(file: str) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    try { bp.json.read_obj(file)? ?? none } catch { _ => none }
+}
+
+/// The object v is, moved out of it; None (and v as it was) when it isn't one.
+priv fn taken(mut v: bp.json.Value) -> Option<Vec<bp.json.Field>> {
+    if !(v is .Dict(_)) { return .None }
+    match std.mem.replace(mut v, .Null) {
+        .Dict(o) => .Some(o),
+        _ => .None,
+    }
+}

@@ -1,0 +1,131 @@
+/// doctor's check that Rex brings this repository's OpenCode agents back after a restart.
+/// OpenCode reports nothing to Rex, so only a detect rule in the person's Rex config does
+/// (docs/opencode.md, A Rex restart): one whose command and flags match each command
+/// bullpen starts OpenCode with, as `rex config check --json` lists the rules in force.
+/// Bullpen never writes that rule: doctor says when it's missing, and what it is.
+namespace cmd.doctor.resume_rule
+
+const KEYS: [str; 3] = ["coordinator_cmd", "worker", "reviewer"]
+const MISSING: str = "a Rex restart won't bring OpenCode agents back: they come back as bare shells, and `bullpen up` and `bullpen resume` start them again. Add the detect rule in docs/opencode.md (A Rex restart) to your Rex config"
+
+pub fn started(cfg: [bp.json.Field]) -> Vec<(str, Vec<str>)> needs { bp.Sys } {
+    let out: Vec<(str, Vec<str>)> = []
+    for k in KEYS {
+        let words = bp.json.strs(cfg, k)
+        if !bp.task.is_opencode(words) { continue }
+        let argv = cmd.rex.pane_argv(bp.task.for_folder(words, ""))
+        argv.push("--session")
+        argv.push("ses_0000000000ffeAAAAAAAAAAAAAA")
+        argv.push("--prompt")
+        argv.push("Go on.")
+        out.push((k.clone(), argv))
+    }
+    out
+}
+
+pub fn check(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let all = started(cfg)
+    if all.is_empty() { return ("skip", "no agent here runs opencode") }
+    if bp.proc.which(bp.paths.rex()) is .None { return ("skip", "can't tell without rex") }
+    let p = cmd.rex.config_check()?
+    let parsed = bp.json.parse(p.stdout) ?? .Null
+    if parsed is .Dict(o) {
+        if bp.json.list(o, "resume_rules") is .Some(rules) { return said(rules, all) }
+    }
+    ("skip", "can't tell: `rex config check --json` didn't list its resume rules")
+}
+
+pub fn said(rules: [bp.json.Value], all: [(str, Vec<str>)]) -> (str, str) {
+    let named: Vec<str> = []
+    for item in all {
+        let (key, argv) = item
+        let found: Option<(str, bool)> = .None
+        for r in rules {
+            if brings_back(r, argv) is .Some(pair) {
+                found = .Some(pair)
+                break
+            }
+        }
+        let .Some((name, drops)) = found else {
+            return ("warn", "${MISSING}: none matches config.json's $key")
+        }
+        if !drops {
+            return (
+                "warn",
+                "Rex's rule $name would send config.json's $key its first message again: have it drop --prompt",
+            )
+        }
+        if !named.contains(name) { named.push(name) }
+    }
+    ("ok", "Rex brings them back after a restart, by your rule ${std.text.join(named, ", ")}")
+}
+
+pub fn brings_back(rule: bp.json.Value, argv: [str]) -> Option<(str, bool)> {
+    let .Some(r) = bp.json.in_(rule, "rule") else { return .None }
+    if !(bp.json.in_(r, "detect") is .Some(.Bool(true))) { return .None }
+    let .Some(.List(words)) = bp.json.in_(r, "command") else { return .None }
+    if argv.is_empty() { return .None }
+    let .Some(program) = std.path.file_name_view(argv[0]) else { return .None }
+    if words.is_empty() { return .None }
+    let .Some(first_word) = bp.json.as_str(words[0]) else { return .None }
+    if first_word != program { return .None }
+    let w: u64 = 1
+    let i: u64 = 1
+    while i < argv.len() {
+        let a = argv[i]
+        i += 1
+        if w < words.len() {
+            if bp.json.as_str(words[w]) is .Some(want) && want == a {
+                w += 1
+                continue
+            }
+        }
+        if a.starts_with("-") && a.len() > 1 {
+            let eq = a.find("=") ?? a.len()
+            let inline = eq < a.len()
+            let name: view str = if inline { a[..eq] } else { a }
+            let count = flag_takes(r, name, argv[i..]) ?? { return .None }
+            if !inline { i += count }
+            continue
+        }
+        if w >= words.len() { return .None }
+        if !word(words[w], a) { return .None }
+        w += 1
+    }
+    if w != words.len() { return .None }
+    let name: str = if bp.json.in_(rule, "name") is .Some(.Str(n)) { n.clone() } else { "" }
+    .Some((name, drops_prompt(r)))
+}
+
+priv fn flag_takes(r: bp.json.Value, name: str, after: [str]) -> Option<u64> {
+    let .Some(.Dict(flags)) = bp.json.in_(r, "flags") else { return .None }
+    let spec = bp.json.at(flags, name) ?? { return .None }
+    .Some(takes(spec, after))
+}
+
+priv fn drops_prompt(r: bp.json.Value) -> bool {
+    let .Some(.Dict(flags)) = bp.json.in_(r, "flags") else { return false }
+    let p = bp.json.at(flags, "--prompt") ?? { return false }
+    if bp.json.as_str(p) is .Some(t) { return t == "drop" }
+    bp.json.in_(p, "1") is .Some(.Str(t)) && t == "drop"
+}
+
+priv fn takes(spec: bp.json.Value, after: [str]) -> u64 {
+    let plain: u64 = 0
+    for a in after {
+        if a.starts_with("-") { break }
+        plain += 1
+    }
+    match bp.json.in_(spec, "values") {
+        .Some(.Int(n)) => if n >= 0 { n.to_u64() } else { 0 },
+        .Some(.Str(v)) => {
+            if v == "many" { plain } else if v == "optional" { std.num.min(plain, 1) } else { 0 }
+        },
+        _ => 0,
+    }
+}
+
+priv fn word(want: bp.json.Value, a: str) -> bool {
+    if bp.json.as_str(want) is .Some(w) { return w == a }
+    bp.json.in_(want, "match") is .Some(.Str(m)) && m == "any" && !a.is_empty() && !a.starts_with("-")
+}

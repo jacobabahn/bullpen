@@ -1,0 +1,828 @@
+namespace bp.words
+
+priv fn task(v: str) -> Vec<bp.json.Field> {
+    let val: bp.json.Value = bp.json.parse(v) ?? .Null
+    match val {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+/// A repo's settings: review_rounds 2, and cfg's.
+priv fn config(cfg: str) -> Vec<bp.json.Field> {
+    let c = task("{\"review_rounds\": 2}")
+    bp.json.extend(mut c, task(cfg))
+    c
+}
+
+priv fn minutes_ago(minutes: i64) -> str needs { bp.Sys } {
+    let now = bp.timeutil.now()
+    bp.timeutil.isoformat(bp.timeutil.Stamp { ns: now.ns - minutes * 60 * 1000000000, offset: now.offset })
+}
+
+priv fn at_stamp(text: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    bp.timeutil.parse(text) ?? { assert false; bp.timeutil.Stamp { ns: 0, offset: 0 } }
+}
+
+priv fn detail(t: str, more: [str], cfg: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let base = task(t)
+    let tasks: Vec<Vec<bp.json.Field>> = [base.clone()]
+    for m in more {
+        tasks.push(task(m))
+    }
+    board_detail(config(cfg), base, every(tasks), .None)?
+}
+
+priv fn kind_of(json: str) -> Option<str> {
+    let o = task(json)
+    board_kind(bp.json.at(o, "kind"))
+}
+
+test "every status has one board group" {
+    for st in MARKED {
+        let n: u64 = 0
+        for i in 0..BOARD_GROUPS.len() {
+            for x in BOARD_GROUPS[i].1 {
+                if x == st { n += 1 }
+            }
+        }
+        assert n == 1
+    }
+    let statuses: u64 = 0
+    for i in 0..BOARD_GROUPS.len() { statuses += BOARD_GROUPS[i].1.len() }
+    assert statuses == MARKED.len()
+    assert BOARD_GROUPS[0].0 == "Needs you"
+    assert BOARD_GROUPS[BOARD_GROUPS.len() - 1].0 == "Closed"
+}
+
+test "board order follows the groups and puts the unknown last" {
+    // numbered in the table's order, handed over backwards
+    let statuses: Vec<str> = []
+    for i in 0..BOARD_GROUPS.len() {
+        for st in BOARD_GROUPS[i].1 { statuses.push(st.clone()) }
+    }
+    statuses.push("odd")
+    let ts: Vec<Vec<bp.json.Field>> = []
+    for i in 0..statuses.len() {
+        ts.push(task("{\"id\": \"BP-${i + 1}\", \"status\": \"${statuses[i]}\"}"))
+    }
+    ts.reverse()
+    let order: Vec<str> = []
+    for t in board_order(move ts) { order.push(bp.json.s(t, "status").to_owned()) }
+    assert order == statuses
+}
+
+test "board order puts what you do next first" {
+    let statuses: [str; 9] = [
+        "todo", "working", "ready", "stopped", "needs", "triage", "done", "review", "finished",
+    ]
+    let ts: Vec<Vec<bp.json.Field>> = []
+    for i in 0..statuses.len() {
+        ts.push(task("{\"id\": \"BP-${i + 1}\", \"status\": \"${statuses[i]}\"}"))
+    }
+    let ids: Vec<str> = []
+    for t in board_order(move ts) { ids.push(bp.json.s(t, "id").to_owned()) }
+    assert ids == ["BP-4", "BP-5", "BP-6", "BP-3", "BP-9", "BP-8", "BP-2", "BP-1", "BP-7"]
+}
+
+test "board order keeps ties in order" {
+    let ts: Vec<Vec<bp.json.Field>> = [
+        task(r#"{"id": "BP-1", "status": "needs", "title": "first"}"#),
+        task(r#"{"id": "BP-1", "status": "needs", "title": "second"}"#),
+        task(r#"{"id": "BP-2", "status": "todo", "title": "third"}"#),
+        task(r#"{"id": "BP-3", "status": "needs", "title": "fourth"}"#),
+    ]
+    let got = board_order(move ts)
+    assert bp.json.s(got[0], "title") == "first"
+    assert bp.json.s(got[1], "title") == "second"
+    assert bp.json.s(got[2], "title") == "fourth"
+    assert bp.json.s(got[3], "title") == "third"
+}
+
+test "the board's sentence" {
+    provide { bp.Testing } {
+        let none = "{}"
+        assert detail(r#"{"id": "BP-1", "status": "stopped"}"#, [], none)?
+            == "Its agent exited. r resumes it."
+        assert detail(
+            r##"{"id": "BP-1", "status": "finished", "summary": "# Recorded the demo\n\nmore"}"##,
+            [], none)? == "Finished, nothing to merge: Recorded the demo. a closes it."
+        assert detail(
+            r#"{"id": "BP-1", "status": "finished", "keep_branch": true, "summary": "Ported the parser"}"#,
+            [], none)? == "Finished, branch to be kept: Ported the parser. a closes it, keeping the branch."
+        assert detail(
+            r#"{"id": "BP-1", "status": "ready", "pr": "https://github.com/a/b/pull/41",
+                "review": {"verdict": "approved", "kind": "full"}, "gh": {"checks": "passing"}}"#,
+            [], none)? == "PR #41, approved by full review. Checks passing."
+        assert detail(
+            r#"{"id": "BP-1", "status": "review", "review": {"kind": "followup", "round": 2}}"#,
+            [], none)? == "Follow-up review on round 2 of 2."
+        assert detail(
+            r#"{"id": "BP-2", "status": "todo", "after": ["BP-1"]}"#,
+            [r#"{"id": "BP-1", "status": "ready"}"#], none)? == "Waits on BP-1."
+        assert detail(
+            r#"{"id": "BP-1", "status": "triage", "why": "Ended its turn without saying ready"}"#,
+            [], none)? == "Ended its turn without ready."
+        assert detail(
+            r#"{"id": "BP-1", "status": "working", "base": "main",
+                "review": {"verdict": "approved", "conflict": ["a.txt"]}}"#,
+            [], none)? == "Approved, rebasing onto main: its branch conflicted."
+        assert detail(
+            r#"{"id": "BP-1", "status": "todo", "worker_model": "opus"}"#,
+            [], r#"{"worker_model": "sonnet"}"#)? == "Not started. s starts it. Model: opus."
+        assert detail(
+            r#"{"id": "BP-1", "status": "needs", "why": "Asks: x?", "note": "Looking"}"#,
+            [], none)? == "Looking"
+    }
+}
+
+test "the marks are the board's" {
+    // one mark per status, the board's too (it shows mark()): each its own
+    let marks: Set<str> = Set.new()
+    for st in MARKED { marks.insert(mark(st)) }
+    assert marks.len() == MARKED.len()
+    assert !marks.contains(" ")
+    // ready and closed are told apart
+    assert mark("ready") == "✔" && mark("done") == "·"
+}
+
+test "a working task only shows what GitHub sent it back for" {
+    let gh = r#"{"state": "open", "checks": "passing", "new": 0}"#
+    let sent = r#"{"state": "open", "checks": "passing", "new": 0, "sent": true}"#
+    assert pr_phrase(task("{\"status\": \"working\", \"gh\": $gh}")) == ""
+    assert pr_phrase(task("{\"status\": \"working\", \"gh\": $sent}")) == "checks passing"
+    assert pr_phrase(task("{\"status\": \"ready\", \"gh\": $gh}")) == "checks passing"
+}
+
+test "only the agent a task waits on is stuck" {
+    provide { bp.Testing } {
+        // (is_limited: core/src/tests/test_task.rs)
+        let since = minutes_ago(25)
+        let t = task("{\"status\": \"working\", \"stuck\": {\"who\": \"worker\", \"since\": \"$since\"}}")
+        assert is_stuck(t)
+        assert stuck_phrase(t, .None) == "no progress for 25 min"
+        let review = t.clone()
+        bp.json.set(mut review, "status", .Str("review"))
+        assert !is_stuck(review)
+        assert !is_stuck(task(r#"{"status": "working"}"#))
+        // a record of the wrong shape is none
+        assert !is_stuck(task(r#"{"status": "working", "stuck": 1}"#))
+    }
+}
+
+test "a task closed with its branch kept" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let pushed = task(r#"{"id": "BP-2", "status": "done", "kept": {"branch": "rust", "remote": "github"}}"#)
+        let all = every([pushed.clone()])
+        assert status_detail(cfg, pushed, "", .None) == "Closed, branch kept: rust on github."
+        let here = task(r#"{"status": "done", "kept": {"branch": "rust", "remote": null}}"#)
+        assert status_detail(cfg, here, "", .None) == "Closed, branch kept here: rust, not pushed."
+        // what waits on it keeps waiting: its work isn't on the base branch
+        let after = task(r#"{"id": "BP-3", "status": "todo", "after": ["BP-2"]}"#)
+        assert waits_phrase(after, all) == "Waits on BP-2 (branch kept, not merged)"
+    }
+}
+
+test "a task from the backlog says where it came from" {
+    let plain = task(r#"{"id": "BP-1", "status": "todo"}"#)
+    assert from_mark(plain) == " " && from_detail(plain) == ""
+    let by_hand = task(
+        r#"{"id": "BP-2", "status": "todo", "from": "L7", "origin": "backlog", "started_by": "c1"}"#,
+    )
+    assert from_mark(by_hand) == "↻" && from_detail(by_hand) == "From the backlog (L7)."
+    // last in the sentence for one started by hand, first for one that started itself
+    assert from_around(by_hand, ["Not started.", "", "Model: opus."])
+        == "Not started. Model: opus. From the backlog (L7)."
+    let itself = task(
+        r#"{"id": "BP-3", "status": "working", "from": "L8", "origin": "check", "started_by": "itself"}"#,
+    )
+    assert from_around(itself, ["Working."]) == "Started by itself (L8). Working."
+    // closed, it keeps its mark but its sentence doesn't say it
+    let done = task(r#"{"id": "BP-4", "status": "done", "from": "L9", "origin": "backlog"}"#)
+    assert from_mark(done) == "↻" && from_detail(done) == ""
+}
+
+test "a ready task's sentence ends with its risk" {
+    provide { bp.Testing } {
+        let t = task(
+            r#"{"id": "BP-1", "status": "ready", "pr": "https://github.com/a/b/pull/41",
+                "review": {"verdict": "approved", "kind": "full"},
+                "risk": {"level": "high", "why": "changes how accept merges"}}"#,
+        )
+        let want = "PR #41, approved by full review. High risk: changes how accept merges."
+        assert status_detail(config("{}"), t, "", .None) == want
+        // once it's working again, its old label isn't said
+        let working = t.clone()
+        bp.json.set(mut working, "status", .Str("working"))
+        assert !status_detail(config("{}"), working, "", .None).contains("risk")
+    }
+}
+
+test "a worker waiting on its job says so" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let test_job = task(r#"{"id": "BP-1", "status": "working", "job": {"what": "cargo test", "since": "x"}}"#)
+        let want = "Waiting on its job (cargo test): it takes another turn when that ends."
+        assert status_detail(cfg, test_job, "", .None) == want
+        let null_job = task(r#"{"id": "BP-1", "status": "working", "job": {"what": null, "since": "x"}}"#)
+        assert status_detail(cfg, null_job, "", .None)
+            == "Waiting on its background job: it takes another turn when that ends."
+    }
+}
+
+test "counts in words" {
+    assert count_phrase(1, "needs") == "1 needs you"
+    assert count_phrase(2, "needs") == "2 need you"
+    assert count_phrase(1, "ready") == "1 ready"
+    assert count_phrase(3, "running") == "3 running"
+}
+
+test "unknown statuses and counts" {
+    assert mark("odd") == " " && mark("") == " "
+    assert count_phrase(0, "needs") == "0 need you"
+    assert count_phrase(0, "ready") == "0 ready"
+    assert count_phrase(1, "running") == "1 running"
+}
+
+test "a task from an untrusted issue is kept for you" {
+    let on = config(r#"{"auto_accept": true}"#)
+    let off = config(r#"{"auto_accept": false}"#)
+    let untrusted = task(r#"{"status": "ready", "origin": "issue", "issue_trusted": false}"#)
+    assert auto_detail(on, untrusted) == "Kept for you: from an issue whose author isn't trusted."
+    let asked = task(r#"{"status": "ready", "origin": "issue", "auto_accept": true}"#)
+    assert auto_detail(off, asked) == "Kept for you: from an issue whose author isn't trusted."
+    assert auto_detail(off, untrusted) == ""
+    let trusted = task(
+        r#"{"status": "ready", "origin": "issue", "issue_trusted": true, "auto_accept": true}"#,
+    )
+    assert auto_detail(off, trusted) == "Auto-accepts once approved."
+}
+
+test "every indexes tasks by id" {
+    let m = every([
+        task(r#"{"id": "BP-1", "status": "ready"}"#),
+        task(r#"{"id": "BP-2", "status": "todo"}"#),
+    ])
+    assert m.len() == 2
+    let one = m.get_view_str("BP-1")
+    match one {
+        .Some(v) => assert v.status == .Some("ready"),
+        .None => assert false,
+    }
+    assert m.get_view_str("BP-9") is .None
+    let dup = every([
+        task(r#"{"id": "BP-1", "status": "ready"}"#),
+        task(r#"{"id": "BP-1", "status": "done"}"#),
+    ])
+    assert dup.len() == 1
+    match dup.get_view_str("BP-1") {
+        .Some(v) => assert v.status == .Some("done"),
+        .None => assert false,
+    }
+}
+
+test "open dependencies and what a todo waits on" {
+    let tasks: Vec<Vec<bp.json.Field>> = [
+        task(r#"{"id": "BP-1", "status": "ready"}"#),
+        task(r#"{"id": "BP-2", "status": "done"}"#),
+        task(r#"{"id": "BP-3", "status": "done", "kept": {"branch": "x"}}"#),
+        task(r#"{"id": "BP-4", "status": "dropped"}"#),
+        task(r#"{"id": "BP-5", "status": "done", "kept": false}"#),
+        task(r#"{"id": "BP-6", "status": null}"#),
+    ]
+    let all = every(tasks)
+    let t = task(
+        r#"{"status": "todo", "after": ["BP-1", "BP-2", "BP-3", "BP-4", "BP-5", "BP-6", "BP-7"]}"#,
+    )
+    let deps = open_deps(t, all)
+    assert deps.len() == 5
+    assert deps[0].0 == "BP-1" && deps[0].1 == .Some("ready")
+    assert deps[1].0 == "BP-3" && deps[1].1 == .Some("done")
+    assert deps[2].0 == "BP-4" && deps[2].1 == .Some("dropped")
+    assert deps[3].0 == "BP-6" && deps[3].1 is .None
+    assert deps[4].0 == "BP-7" && deps[4].1 is .None
+    let want = "Waits on BP-1, BP-3 (branch kept, not merged), BP-4 (dropped), BP-6 (missing), BP-7 (missing)"
+    assert waits_phrase(t, all) == want
+    let odd = task(r#"{"status": "todo", "after": ["BP-1", 2, true, null]}"#)
+    let odd_deps = open_deps(odd, all)
+    assert odd_deps.len() == 4
+    assert odd_deps[0].0 == "BP-1" && odd_deps[0].1 == .Some("ready")
+    assert odd_deps[1].0 == "2" && odd_deps[1].1 is .None
+    assert odd_deps[2].0 == "True" && odd_deps[2].1 is .None
+    assert odd_deps[3].0 == "None" && odd_deps[3].1 is .None
+    assert waits_phrase(task(r#"{"status": "ready", "after": ["BP-1"]}"#), all) == ""
+    assert waits_phrase(task(r#"{"status": "todo"}"#), all) == ""
+    assert open_deps(task(r#"{"status": "todo", "after": "BP-1"}"#), all).is_empty()
+    assert open_deps(task(r#"{"status": "todo", "after": null}"#), all).is_empty()
+    assert waits_phrase(task(r#"{"status": "todo", "after": ["BP-9"]}"#), all) == "Waits on BP-9 (missing)"
+}
+
+test "the agent block a task waits on" {
+    assert agent_block(task(r#"{"status": "review", "review": {"block": "b1"}}"#)) == .Some("b1")
+    assert agent_block(task(r#"{"status": "review", "review": {"block": 7}}"#)) == .Some("7")
+    assert agent_block(task(r#"{"status": "review", "review": {"block": true}}"#)) == .Some("True")
+    assert agent_block(task(r#"{"status": "review", "review": {"block": ""}}"#)) is .None
+    assert agent_block(task(r#"{"status": "review", "review": {"block": null}}"#)) is .None
+    assert agent_block(task(r#"{"status": "review", "review": {"block": 0}}"#)) is .None
+    assert agent_block(task(r#"{"status": "review", "review": {"block": false}}"#)) is .None
+    assert agent_block(task(r#"{"status": "working", "block": "b2"}"#)) == .Some("b2")
+    assert agent_block(task(r#"{"status": "working", "block": [1, 2]}"#)) == .Some("[1, 2]")
+    assert agent_block(task(r#"{"status": "working", "review": {"block": "b1"}}"#)) is .None
+    assert agent_block(task(r#"{"status": "needs", "block": "b3"}"#)) is .None
+    assert agent_block(task(r#"{"status": "todo", "block": "b3"}"#)) is .None
+}
+
+test "board kinds in words" {
+    assert kind_of(r#"{"kind": "full"}"#) == .Some("full review")
+    assert kind_of(r#"{"kind": "light"}"#) == .Some("light review")
+    assert kind_of(r#"{"kind": "followup"}"#) == .Some("follow-up review")
+    assert kind_of(r#"{"kind": "tour"}"#) == .Some("review of your comments")
+    assert kind_of(r#"{"kind": "rebase"}"#) == .Some("rebase check")
+    assert kind_of(r#"{"kind": "rebased"}"#) == .Some("review after a rebase")
+    assert kind_of(r#"{"kind": "nope"}"#) is .None
+    assert kind_of(r#"{"kind": 1}"#) is .None
+    assert kind_of(r#"{"kind": true}"#) is .None
+    assert kind_of(r#"{"kind": null}"#) is .None
+    assert kind_of("{}") is .None
+    assert board_kind(.None) is .None
+}
+
+test "a summary's first sentence" {
+    assert first_sentence("# Recorded the demo\n\nmore") == "Recorded the demo."
+    assert first_sentence("  ##  Hello!  \nnext") == "Hello!"
+    assert first_sentence("Why?\nmore") == "Why?"
+    assert first_sentence("no stop") == "no stop."
+    assert first_sentence("\n\n###   \n\t\nFirst line") == "First line."
+    assert first_sentence("") == ""
+    assert first_sentence("###\n  ") == ""
+    assert first_sentence("  a  b  ") == "a  b."
+    assert first_sentence("a\r\nb") == "a."
+    assert first_sentence("done。") == "done。."
+}
+
+test "kept branches and backlog marks" {
+    assert kept_detail(task(r#"{"branch": "rust", "remote": "github"}"#))
+        == "Closed, branch kept: rust on github."
+    assert kept_detail(task(r#"{"branch": "rust", "remote": null}"#))
+        == "Closed, branch kept here: rust, not pushed."
+    assert kept_detail(task(r#"{"branch": "rust"}"#))
+        == "Closed, branch kept here: rust, not pushed."
+    assert kept_detail(task(r#"{"remote": "github"}"#)) == "Closed, branch kept:  on github."
+    let plain = task(r#"{"id": "BP-1", "status": "todo"}"#)
+    assert !from_backlog(plain) && from_mark(plain) == " "
+    let backlog = task(r#"{"id": "BP-2", "status": "todo", "origin": "backlog"}"#)
+    assert from_backlog(backlog) && from_mark(backlog) == "↻"
+    assert !from_backlog(task(r#"{"origin": null}"#))
+    assert !from_backlog(task(r#"{"origin": ""}"#))
+    assert !from_backlog(task(r#"{"origin": 3}"#))
+}
+
+test "a plain task has no from detail" {
+    let plain = task(r#"{"id": "BP-1", "status": "todo"}"#)
+    assert from_detail(plain) == ""
+    assert from_around(plain, ["a", "", "b"]) == "a b"
+    assert from_around(plain, []) == ""
+    assert from_around(plain, ["", ""]) == ""
+    let itself = task(r#"{"id": "BP-1", "status": "todo", "started_by": "itself"}"#)
+    assert from_detail(itself) == ""
+    assert from_around(itself, ["a", "b"]) == "a b"
+}
+
+test "PR phrase states, checks and comments" {
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "merged", "checks": "passing"}}"#))
+        == "merged on GitHub"
+    assert pr_phrase(task(r#"{"status": "working", "gh": {"state": "closed"}}"#)) == "closed on GitHub"
+    assert pr_phrase(task(r#"{"status": "working", "gh": {"state": "open", "checks": "passing"}}"#)) == ""
+    assert pr_phrase(
+        task(r#"{"status": "working", "gh": {"state": "open", "checks": "passing", "sent": true}}"#),
+    ) == "checks passing"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": 1}}"#))
+        == "checks passing, 1 new comment"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": 2}}"#))
+        == "checks passing, 2 new comments"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": true}}"#))
+        == "checks passing, True new comment"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": 1.0}}"#))
+        == "checks passing, 1.0 new comment"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": 0}}"#))
+        == "checks passing"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": false, "new": null}}"#)) == ""
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": true, "new": 3}}"#))
+        == "checks True, 3 new comments"
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": true}}"#)) == ""
+    assert pr_phrase(task(r#"{"status": "ready", "gh": {"state": "open", "checks": "passing", "new": "2"}}"#))
+        == "checks passing, 2 new comments"
+    assert sent_back_by_github(task(r#"{"gh": {"sent": true}}"#))
+    assert sent_back_by_github(task(r#"{"gh": {"sent": 1}}"#))
+    assert sent_back_by_github(task(r#"{"gh": {"sent": "yes"}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": {"sent": false}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": {"sent": 0}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": {"sent": ""}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": {"sent": null}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": {}}"#))
+    assert !sent_back_by_github(task(r#"{"gh": 1}"#))
+}
+
+test "ages in words" {
+    provide { bp.Testing } {
+        let now = at_stamp("2026-11-12T21:42:21-06:00")
+        assert ago_since("2026-11-12T21:41:21-06:00", .Some(now)) == "1m"
+        assert ago_since("2026-11-12T21:41:22-06:00", .Some(now)) == "now"
+        assert ago_since("2026-11-12T21:41:21.100-06:00", .Some(now)) == "now"
+        assert ago_since("2026-11-12T20:42:21-06:00", .Some(now)) == "1h"
+        assert ago_since("2026-11-12T20:42:22-06:00", .Some(now)) == "59m"
+        assert ago_since("2026-11-11T21:42:21-06:00", .Some(now)) == "1d"
+        assert ago_since("2026-11-10T21:42:21-06:00", .Some(now)) == "2d"
+        assert ago_since("2026-11-13T21:42:21-06:00", .Some(now)) == "now"
+        assert ago_since("not a stamp", .Some(now)) == "now"
+    }
+}
+
+test "a doing note replaces the sentence" {
+    provide { bp.Testing } {
+        let e: Map<str, Stands> = Map.new()
+        assert board_sentence([], [], e, .None, "Building the parser.") == "Building the parser."
+    }
+}
+
+test "doing now says nothing without an agent block" {
+    provide { bp.Testing } {
+        assert doing_now(task(r#"{"status": "working"}"#), .None)? == ""
+        assert doing_now(task(r#"{"status": "needs", "block": "b1"}"#), .None)? == ""
+        assert doing_now(task(r#"{"status": "review", "review": {"block": ""}}"#), .None)? == ""
+    }
+}
+
+test "from detail for backlog tasks" {
+    let by_hand = task(
+        r#"{"id": "BP-2", "status": "todo", "from": "L7", "origin": "backlog", "started_by": "c1"}"#,
+    )
+    assert from_detail(by_hand) == "From the backlog (L7)."
+    let no_from = task(r#"{"id": "BP-2", "status": "todo", "origin": "backlog"}"#)
+    assert from_detail(no_from) == "From the backlog."
+    let itself = task(
+        r#"{"id": "BP-3", "status": "finished", "from": "L8", "origin": "check", "started_by": "itself"}"#,
+    )
+    assert from_detail(itself) == "Started by itself (L8)."
+    let closed = task(r#"{"id": "BP-4", "status": "dropped", "origin": "backlog"}"#)
+    assert from_detail(closed) == ""
+    let done = task(r#"{"id": "BP-4", "status": "done", "origin": "backlog"}"#)
+    assert from_detail(done) == ""
+    assert from_around(by_hand, ["Not started."]) == "Not started. From the backlog (L7)."
+}
+
+test "limit detail words" {
+    provide { bp.Testing } {
+        let at = at_stamp("2026-11-12T21:42:21")
+        let worker = task(r#"{"scope": "global"}"#)
+        assert limit_detail(worker, .Some(at))
+            == "Usage limit, reset time unknown. t tells it to continue."
+        let reviewer = task(r#"{"scope": "global", "who": "reviewer"}"#)
+        assert limit_detail(reviewer, .Some(at))
+            == "Reviewer stopped at the usage limit, reset time unknown. ⏎ opens it."
+        let resets = task(r#"{"scope": "global", "resets": "2026-11-12T22:42:21"}"#)
+        assert limit_detail(resets, .Some(at))
+            == "Usage limit, resets 10:42 PM. Continues by itself then."
+        let bad = task(r#"{"scope": "global", "resets": "not a time"}"#)
+        // now, whenever that is
+        assert limit_detail(bad, .None).starts_with("Usage limit, resets ")
+        assert limit_detail(bad, .None).ends_with("M. Continues by itself then.")
+        let off = task(r#"{"scope": "fable", "who": "reviewer", "resets": false}"#)
+        assert limit_detail(off, .Some(at))
+            == "Reviewer stopped at Fable's limit, reset time unknown. ⏎ opens it."
+    }
+}
+
+test "status detail waiting and stopped" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        assert status_detail(cfg, task(r#"{"status": "needs"}"#), "", .Some(at)) == "Waiting for you."
+        assert status_detail(cfg, task(r#"{"status": "needs", "why": "Asks: x?"}"#), "", .Some(at))
+            == "Asks: x?"
+        assert status_detail(cfg, task(r#"{"status": "triage"}"#), "", .Some(at))
+            == "Waiting for its coordinator."
+        assert status_detail(cfg, task(r#"{"status": "triage", "why": "Wait"}"#), "", .Some(at)) == "Wait"
+        let ended = "Ended its turn without saying ready"
+        assert status_detail(cfg, task("{\"status\": \"needs\", \"why\": \"$ended\"}"), "", .Some(at))
+            == "Stopped mid-task, probably with a question. p shows its screen."
+        assert status_detail(cfg, task("{\"status\": \"triage\", \"why\": \"$ended\"}"), "", .Some(at))
+            == "Ended its turn without ready."
+        assert status_detail(cfg, task(r#"{"status": "stopped"}"#), "", .Some(at))
+            == "Its agent exited. r resumes it."
+        assert status_detail(cfg, task(r#"{"status": "needs", "why": 5}"#), "", .Some(at)) == "5"
+        assert status_detail(cfg, task(r#"{"status": "odd"}"#), "", .Some(at)) == ""
+    }
+}
+
+test "status detail review and finished" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        assert status_detail(cfg, task(r#"{"status": "review"}"#), "", .Some(at))
+            == "Reviewer on round 1 of 2."
+        assert status_detail(cfg, task(r#"{"status": "review", "review": {"round": 3, "kind": "tour"}}"#),
+            "", .Some(at)) == "Review of your comments on round 3 of 2."
+        assert status_detail(cfg, task(r#"{"status": "review", "review": {"round": 0, "kind": "odd"}}"#),
+            "", .Some(at)) == "Review on round 1 of 2."
+        assert status_detail(task("{}"), task(r#"{"status": "review", "review": {"kind": "rebase"}}"#),
+            "", .Some(at)) == "Rebase check on round 1 of None."
+        assert status_detail(cfg, task(r#"{"status": "finished", "summary": "Done it"}"#), "", .Some(at))
+            == "Finished, nothing to merge: Done it. a closes it."
+        assert status_detail(cfg, task(r#"{"status": "finished"}"#), "", .Some(at))
+            == "Finished, nothing to merge. a closes it."
+        assert status_detail(cfg, task(r#"{"status": "finished", "keep_branch": true}"#), "", .Some(at))
+            == "Finished, branch to be kept. a closes it, keeping the branch."
+    }
+}
+
+test "status detail ready" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        let pr = "https://github.com/a/b/pull/41"
+        let approved = task(
+            "{\"status\": \"ready\", \"pr\": \"$pr\", \"review\": {\"verdict\": \"approved\"}}",
+        )
+        assert status_detail(cfg, approved, "", .Some(at)) == "PR #41, approved by review."
+        let changes = task(
+            "{\"status\": \"ready\", \"pr\": \"$pr\", \"review\": {\"verdict\": \"changes\"}}",
+        )
+        assert status_detail(cfg, changes, "", .Some(at)) == "PR #41. Review still asks for changes."
+        let open_pr = task("{\"status\": \"ready\", \"pr\": \"$pr\"}")
+        assert status_detail(cfg, open_pr, "", .Some(at)) == "PR #41."
+        assert status_detail(cfg, task(r#"{"status": "ready"}"#), "", .Some(at)) == "Done."
+        let nothing = task(r#"{"status": "ready", "nothing_to_merge": true}"#)
+        assert status_detail(cfg, nothing, "", .Some(at)) == "Done, with nothing to merge."
+        let rebased = task(r#"{"status": "ready", "rebased": "main"}"#)
+        assert status_detail(cfg, rebased, "", .Some(at)) == "Done. Rebased onto main."
+        let risk = task(r#"{"status": "ready", "risk": {"level": "high"}}"#)
+        assert status_detail(cfg, risk, "", .Some(at)) == "Done. High risk."
+        let local = task(r#"{"status": "ready", "local": true, "branch": "fix"}"#)
+        assert status_detail(cfg, local, "", .Some(at)) == "Local branch fix."
+        let local_empty = task(r#"{"status": "ready", "local": true}"#)
+        assert status_detail(cfg, local_empty, "", .Some(at)) == "Local branch ."
+        let local_pr = task("{\"status\": \"ready\", \"local\": true, \"pr\": \"$pr\"}")
+        assert status_detail(cfg, local_pr, "", .Some(at)) == "PR #41."
+    }
+}
+
+test "status detail working and done" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        let job_no_what = task(r#"{"status": "working", "job": {"since": "x"}}"#)
+        assert status_detail(cfg, job_no_what, "", .Some(at))
+            == "Waiting on its background job: it takes another turn when that ends."
+        let sent = task(r#"{"status": "working", "gh": {"sent": true}}"#)
+        assert status_detail(cfg, sent, "", .Some(at)) == "Fixing what GitHub said."
+        let changes = task(r#"{"status": "working", "review": {"verdict": "changes", "round": 2}}"#)
+        assert status_detail(cfg, changes, "", .Some(at)) == "Fixing what review round 2 found."
+        let conflict = task(
+            r#"{"status": "working", "base": "main", "review": {"verdict": "approved", "conflict": true}}"#,
+        )
+        assert status_detail(cfg, conflict, "", .Some(at))
+            == "Approved, rebasing onto main: its branch conflicted."
+        assert status_detail(cfg, task(r#"{"status": "working"}"#), "", .Some(at)) == ""
+        assert status_detail(cfg, task(r#"{"status": "todo"}"#), "", .Some(at))
+            == "Not started. s starts it."
+        assert status_detail(cfg, task(r#"{"status": "todo"}"#), "Waits on BP-1", .Some(at))
+            == "Waits on BP-1."
+        let kept = task(r#"{"status": "done", "kept": {"branch": "rust", "remote": "github"}}"#)
+        assert status_detail(cfg, kept, "", .Some(at)) == "Closed, branch kept: rust on github."
+        let merged = task(r#"{"status": "done", "local": true, "merged": true, "base": "main"}"#)
+        assert status_detail(cfg, merged, "", .Some(at)) == "Accepted. Merged into main."
+        let local = task(r#"{"status": "done", "local": true}"#)
+        assert status_detail(cfg, local, "", .Some(at)) == "Accepted."
+        let closed = task(r#"{"status": "done", "closed": true}"#)
+        assert status_detail(cfg, closed, "", .Some(at)) == "Closed, nothing to merge."
+        let pr = task(r#"{"status": "done", "pr": "https://github.com/a/b/pull/41"}"#)
+        assert status_detail(cfg, pr, "", .Some(at)) == "Accepted. PR #41 merged."
+        assert status_detail(cfg, task(r#"{"status": "done"}"#), "", .Some(at)) == "Accepted."
+        assert status_detail(cfg, task(r#"{"status": "dropped"}"#), "", .Some(at)) == "Dropped."
+    }
+}
+
+test "status detail note, stuck and limit" {
+    provide { bp.Testing } {
+        let cfg = config("{}")
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        let note = task(r#"{"status": "needs", "note": 5}"#)
+        assert status_detail(cfg, note, "", .Some(at)) == "5"
+        let since = "2026-11-12T21:17:21-06:00"
+        let worker = task(
+            "{\"status\": \"working\", \"stuck\": {\"who\": \"worker\", \"since\": \"$since\"}}",
+        )
+        assert status_detail(cfg, worker, "", .Some(at)) == "No progress for 25 min. p shows its screen."
+        let reviewer = task(
+            "{\"status\": \"review\", \"stuck\": {\"who\": \"reviewer\", \"since\": \"$since\"}}",
+        )
+        assert status_detail(cfg, reviewer, "", .Some(at))
+            == "Reviewer has shown no progress for 25 min. ⏎ opens it."
+        let limited = task(r#"{"status": "working", "limit": {"scope": "global"}}"#)
+        assert status_detail(cfg, limited, "", .Some(at))
+            == "Usage limit, reset time unknown. t tells it to continue."
+    }
+}
+
+test "stuck phrases in hours" {
+    provide { bp.Testing } {
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        let since = "2026-11-12T19:42:21-06:00"
+        let t = task("{\"status\": \"working\", \"stuck\": {\"who\": \"worker\", \"since\": \"$since\"}}")
+        assert stuck_phrase(t, .Some(at)) == "no progress for 2 h"
+        let since = "2026-11-12T19:43:22-06:00"
+        let t = task("{\"status\": \"working\", \"stuck\": {\"who\": \"worker\", \"since\": \"$since\"}}")
+        assert stuck_phrase(t, .Some(at)) == "no progress for 118 min"
+        assert stuck_phrase(task(r#"{"status": "working"}"#), .Some(at)) == ""
+    }
+}
+
+test "auto detail choices" {
+    let on = config(r#"{"auto_accept": true}"#)
+    let off = config(r#"{"auto_accept": false}"#)
+    let ready = task(r#"{"status": "ready"}"#)
+    assert auto_detail(on, ready) == ""
+    assert auto_detail(off, ready) == ""
+    let waiting = task(r#"{"status": "ready", "auto_wait": true}"#)
+    assert auto_detail(on, waiting) == "Auto-accepts once its checks pass."
+    let untrusted_waiting = task(
+        r#"{"status": "ready", "auto_wait": true, "origin": "issue", "issue_trusted": false}"#,
+    )
+    assert auto_detail(off, untrusted_waiting) == "Auto-accepts once its checks pass."
+    let refused = task(r#"{"status": "ready", "auto_accept": false}"#)
+    assert auto_detail(on, refused) == "Kept for you: no auto-accept."
+    let asked = task(r#"{"status": "ready", "auto_accept": true}"#)
+    assert auto_detail(off, asked) == "Auto-accepts once approved."
+    assert auto_detail(on, asked) == ""
+    let done = task(r#"{"status": "done", "auto_wait": true, "origin": "issue", "issue_trusted": false}"#)
+    assert auto_detail(on, done) == ""
+    let trusted = task(r#"{"status": "ready", "origin": "issue", "issue_trusted": true}"#)
+    assert auto_detail(off, trusted) == ""
+    let untrusted_off = task(r#"{"status": "ready", "origin": "issue", "issue_trusted": false}"#)
+    assert auto_detail(off, untrusted_off) == ""
+    let zero = task(r#"{"status": "ready", "auto_accept": 0}"#)
+    assert auto_detail(on, zero) == ""
+    let one = task(r#"{"status": "ready", "auto_accept": 1}"#)
+    assert auto_detail(off, one) == ""
+}
+
+test "model detail and with gh" {
+    let cfg = config(r#"{"worker_model": "sonnet"}"#)
+    let t = task(r#"{"status": "working", "worker_model": "opus"}"#)
+    assert model_detail(cfg, t) == "Model: opus."
+    let same = task(r#"{"status": "working", "worker_model": "sonnet"}"#)
+    assert model_detail(cfg, same) == ""
+    let closed = task(r#"{"status": "done", "worker_model": "opus"}"#)
+    assert model_detail(cfg, closed) == ""
+    let plain = task(r#"{"status": "working"}"#)
+    assert model_detail(cfg, plain) == ""
+    let merged = task(r#"{"status": "ready", "gh": {"state": "merged"}}"#)
+    assert with_gh(merged, "Done.") == "Done. Merged on GitHub."
+    let closed_pr = task(r#"{"status": "done", "gh": {"state": "merged"}}"#)
+    assert with_gh(closed_pr, "Done.") == "Done."
+    let noted = task(r#"{"status": "ready", "note": "x", "gh": {"state": "merged"}}"#)
+    assert with_gh(noted, "Done.") == "Done."
+    let quiet = task(r#"{"status": "ready"}"#)
+    assert with_gh(quiet, "Done.") == "Done."
+    assert with_gh(merged, " hi ") == "hi  Merged on GitHub."
+}
+
+test "finished detail words" {
+    let t = task(r#"{"status": "finished"}"#)
+    assert finished_detail(t) == "Finished, nothing to merge."
+    let with = task(r###"{"status": "finished", "summary": "## Did it!\nmore"}"###)
+    assert finished_detail(with) == "Finished, nothing to merge: Did it!"
+    let kept = task(r#"{"status": "finished", "keep_branch": true, "summary": "Ported"}"#)
+    assert finished_detail(kept) == "Finished, branch to be kept: Ported."
+}
+
+test "ago and stale from a task's stamp" {
+    provide { bp.Testing } {
+        let at = at_stamp("2026-11-12T21:42:21-06:00")
+        let t = task(r#"{"status": "needs", "since": "2026-11-12T21:37:21-06:00"}"#)
+        assert ago(t, .Some(at)) == "5m"
+        assert stale(t, .Some(at))
+        let updated = task(r#"{"status": "needs", "updated": "2026-11-12T21:37:21-06:00"}"#)
+        assert ago(updated, .Some(at)) == "5m"
+        let old = task(r#"{"status": "needs", "since": "2026-11-12T21:37:22-06:00"}"#)
+        assert !stale(old, .Some(at))
+        let working = task(r#"{"status": "working", "since": "2026-11-12T21:37:21-06:00"}"#)
+        assert !stale(working, .Some(at))
+        let none = task(r#"{"status": "needs"}"#)
+        assert ago(none, .Some(at)) == "" && !stale(none, .Some(at))
+    }
+}
+
+test "mark colours" {
+    assert mark_color(task(r#"{"status": "working", "stuck": {"who": "worker"}}"#)) == "1;33"
+    assert mark_color(task(r#"{"status": "needs"}"#)) == "1;33"
+    assert mark_color(task(r#"{"status": "stopped"}"#)) == "1;31"
+    assert mark_color(task(r#"{"status": "ready"}"#)) == "1;32"
+    assert mark_color(task(r#"{"status": "finished"}"#)) == "1;32"
+    assert mark_color(task(r#"{"status": "review"}"#)) == "1;34"
+    for st in ["working", "todo", "done", "dropped", "triage", "odd"] {
+        assert mark_color(task("{\"status\": \"$st\"}")) == "2"
+    }
+}
+
+test "doing said note states and ages" {
+    provide { bp.Testing } {
+        let at = at_stamp("2026-11-12T21:43:21-06:00")
+        let base = "2026-11-12T21:42:21-06:00"
+        let t = task("{\"status\": \"working\", \"since\": \"$base\"}")
+        let since = secs(at_stamp(base)) - 30.0
+        let now = secs(at)
+        let good: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("  building  the parser \n now ")),
+            bp.json.of("at", .Float(since)),
+        ]
+        assert doing_said(t, good, .Some(at)) == "building the parser now"
+        let old: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("old")),
+            bp.json.of("at", .Float(now - DOING_FOR - 1.0)),
+        ]
+        assert doing_said(t, old, .Some(at)) == ""
+        let edge: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("edge")),
+            bp.json.of("at", .Float(now - DOING_FOR)),
+        ]
+        assert doing_said(t, edge, .Some(at)) == "" // before the task's status
+        let long = task(r#"{"status": "working", "since": "2026-11-12T20:00:00-06:00"}"#)
+        assert doing_said(long, edge, .Some(at)) == "edge"
+        assert doing_said(long, old, .Some(at)) == ""
+        let early: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("early")),
+            bp.json.of("at", .Float(since - 1.0)),
+        ]
+        assert doing_said(t, early, .Some(at)) == ""
+        let idle: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("idle")),
+            bp.json.of("text", bp.json.text("idle")),
+            bp.json.of("at", .Float(now)),
+        ]
+        assert doing_said(t, idle, .Some(at)) == ""
+        let boolean: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("bool")),
+            bp.json.of("at", .Bool(true)),
+        ]
+        assert doing_said(t, boolean, .Some(at)) == ""
+        let no_at: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("no at")),
+        ]
+        assert doing_said(t, no_at, .Some(at)) == ""
+        let number: Vec<bp.json.Field> = [
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", .Int(5)),
+            bp.json.of("at", .Float(now)),
+        ]
+        assert doing_said(t, number, .Some(at)) == "5"
+        let no_stamp = task(r#"{"status": "working"}"#)
+        assert doing_said(no_stamp, good, .Some(at)) == "building the parser now"
+        let noted = task("{\"status\": \"working\", \"since\": \"$base\", \"note\": \"x\"}")
+        assert doing_said(noted, good, .Some(at)) == ""
+        let stuck = task("{\"status\": \"working\", \"since\": \"$base\", \"stuck\": {\"who\": \"worker\"}}")
+        assert doing_said(stuck, good, .Some(at)) == ""
+        let limited = task("{\"status\": \"working\", \"since\": \"$base\", \"limit\": {\"who\": \"worker\"}}")
+        assert doing_said(limited, good, .Some(at)) == ""
+    }
+}
+
+test "doing now reads the agent's note file" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let t = task(r#"{"status": "working", "block": "b1"}"#)
+        let path = "${env.state()}/doing/b1.json"
+        std.sys.Fs.make_dir_all("${env.state()}/doing")?
+        let now = bp.timeutil.now()
+        let when = secs(now)
+        let note = bp.json.dict([
+            bp.json.of("state", bp.json.text("working")),
+            bp.json.of("text", bp.json.text("building  the parser")),
+            bp.json.of("at", .Float(when)),
+        ])
+        std.sys.write_text(path, bp.json.dumps(note))?
+        assert doing_now(t, .Some(now))? == "building the parser"
+        std.sys.write_text(path, "[1]")?
+        assert doing_now(t, .Some(now))? == ""
+        std.sys.Fs.remove(path)?
+        assert doing_now(t, .Some(now))? == ""
+        std.sys.write_text(path, "{oops")?
+        let failed: str = try {
+            let _ = doing_now(t, .Some(now))?
+            ""
+        } catch {
+            bp.Fail.Said { msg } => msg,
+            _ => "",
+        }
+        assert failed.starts_with("$path doesn't parse (") && failed.ends_with("): fix it, or move it away")
+    }
+}

@@ -1,0 +1,310 @@
+/// Answering a task's prompt from the board, and replying to what the coordinator asked:
+/// `prompt`, `answer` and `reply`.
+///
+/// A task whose agent is at a prompt can be answered from the board: `prompt` asks its
+/// host for the question and its options (Rex reads them off the pane's screen,
+/// screen/prompt.blood), and `answer` gives one of them, once it has asked again and found
+/// the same question there. A coordinator's own pane is read and answered the same way
+/// (`--coordinator`, whose_pane.blood), and so is the chief's (`--chief`), whose prompts are
+/// the person's alone to answer. A task the coordinator asked the person about (`ask`) is answered with `reply`:
+/// the answer goes to the coordinator, never to the worker.
+namespace cmd.answer
+
+priv fn task_arg() -> cmd.args.Arg {
+    cmd.args.pos("id", .Maybe, "the task, like BP-3 (none with --coordinator)")
+}
+
+priv fn answer_args() -> Vec<cmd.args.Arg> {
+    [
+        task_arg(),
+        cmd.args.pos(
+            "key",
+            .One,
+            "the option: its number, or y or n; where several may be chosen, each one's number, as 1,3",
+        ),
+        cmd.args.value("--prompt", "ID", "refuse unless it is still this prompt (its id from `prompt`)"),
+        cmd.whose_pane.coordinator_arg(),
+        cmd.whose_pane.chief_arg(),
+        cmd.whose_pane.repo_arg(),
+    ]
+}
+
+priv fn prompt_args() -> Vec<cmd.args.Arg> {
+    [
+        task_arg(),
+        cmd.args.value("--lines", "LINES", "how many lines of screen (default 40)"),
+        cmd.args.flag("--json", "print it as JSON, as it does when piped"),
+        cmd.whose_pane.coordinator_arg(),
+        cmd.whose_pane.chief_arg(),
+        cmd.whose_pane.repo_arg(),
+    ]
+}
+
+pub fn prompt_now(t: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let at = try { prompt_pane(t)? } catch { _ => return .None }
+    question_of(at.agent)
+}
+
+pub fn coordinator_prompt_now(repo: bp.repo.Repo, cid: str) -> Option<str> needs { bp.Sys } {
+    let .Some(c) = cmd.coordinators.coordinator(repo, cid) else { return .None }
+    question_of(cmd.host.Agent.of(c))
+}
+
+/// Who a task is stopped on at a prompt ("worker" or "reviewer"), and its agent.
+pub struct AtPrompt {
+    pub who: str
+    pub agent: cmd.host.Agent
+}
+
+/// (who, agent) the task is stopped on at a prompt. Fails when it isn't at one, or its
+/// agent isn't running.
+pub fn prompt_pane(t: [bp.json.Field]) -> AtPrompt needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id")
+    let who = bp.task.waits_on(t) ?? ""
+    if who.is_empty() || bp.json.s(t, "status") != "needs" || bp.json.s(bp.json.obj(t, "stop"), "kind") != "prompt" {
+        fail bp.said("$id isn't waiting at a prompt")
+    }
+    let agent = cmd.agents.agent(t, who)
+    if !agent.alive()? { fail bp.said("$id's $who isn't running") }
+    AtPrompt { who, agent }
+}
+
+/// `prompt`: the prompt a task's agent (or a coordinator) is at, with the end of its screen
+/// (in colour), as JSON when piped (prompt_view.blood on a terminal). "question" is null when
+/// the screen shows none now. "draft": something is half-typed in its input box (never
+/// while a question shows: there is no input box then).
+pub fn cmd_prompt(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = prompt_args()
+    let a = cmd.args.Args.parse("prompt", argv, spec)?
+    let n: i64 = 40
+    if a.opt("--lines") is .Some(v) {
+        n = cmd.start.peek.py_int(v) ?? {
+            return cmd.args.usage_error("prompt", spec, "argument --lines: invalid int value: '$v'")?
+        }
+    }
+    let at = at_prompt("prompt", spec, a)?
+    let question = at.agent.question()?
+    let draft = question.is_none() && at.agent.holds()? == .Some(.Draft)
+    let out: Vec<bp.json.Field> = [bp.json.of("who", .Str(at.who.clone()))]
+    if question is .Some(p) {
+        let options: Vec<bp.json.Value> = []
+        for o in p.options { options.push(.List([.Str(o.0.clone()), .Str(o.1.clone())])) }
+        let checked: Vec<str> = if p.checked is .Some(c) { c.clone() } else { [] }
+        bp.json.set(mut out, "question", .Str(p.question.clone()))
+        bp.json.set(mut out, "options", .List(options))
+        bp.json.set(mut out, "id", .Str(p.id.clone()))
+        bp.json.set(mut out, "several", .Bool(p.checked.is_some()))
+        bp.json.set(mut out, "checked", bp.json.of_strs(checked))
+    } else {
+        bp.json.set(mut out, "question", .Null)
+        bp.json.set(mut out, "options", .List([]))
+        bp.json.set(mut out, "id", .Null)
+        bp.json.set(mut out, "several", .Bool(false))
+        bp.json.set(mut out, "checked", .List([]))
+    }
+    bp.json.set(mut out, "screen", bp.json.of_strs(at.agent.read_end(n, true)?))
+    bp.json.set(mut out, "draft", .Bool(draft))
+    if a.flag("--json") || !std.sys.Stdio.is_tty(1) {
+        bp.println(bp.json.dumps_line_obj(out))
+    } else {
+        cmd.show.print_all(cmd.prompt_view.lines(out, at.target, cmd.task_line.term_width()))?
+    }
+    0
+}
+
+/// `answer`: press one of the options of the prompt a task's agent (or a coordinator) is
+/// at, as the person would in its pane. Refuses unless its screen still shows that
+/// prompt (--prompt, its id from `prompt`).
+pub fn cmd_answer(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let spec = answer_args()
+    let a = cmd.args.Args.parse("answer", argv, spec)?
+    if a.flag("--chief") { return answer_chief(spec, a)? }
+    if a.arg("id").is_none() && a.opt("--coordinator").is_none() {
+        // a lone positional is taken as the key: the task's ID was given, its key wasn't
+        return cmd.args.usage_error("answer", spec, "the following arguments are required: key")?
+    }
+    let (repo, pane) = cmd.whose_pane.named("answer", spec, a)?
+    let task: Vec<bp.json.Field> = []
+    let coordinator: str = ""
+    match pane {
+        .Task(t) => task = t.clone(),
+        .Coordinator(cid, _) => coordinator = cid.clone(),
+    }
+    cmd.persons.check_agents(repo, "answering another agent's prompt", cmd.persons.SAY)?
+    if !task.is_empty() { cmd.hands.take(repo, bp.json.s(task, "id"), "answering its prompt")? }
+    let at = at_prompt_of(repo, pane)?
+    let whose = at.target.whose
+    let .Some(p) = still_at(at.agent, a)? else {
+        fail bp.said("$whose isn't at that prompt any more: nothing was sent")
+    }
+    let (keys, label) = keys_for(p, a.arg("key") ?? "")?
+    let rule = cmd.chief.rules.prompt(label)
+    if cmd.chief.gate.gate("answer", argv, repo, task, coordinator, rule, .Some(p.id.clone()))? is .Asked { return 0 }
+    give(at.agent, p, keys)?
+    bp.println("answered $whose: ${std.text.join(keys, ",")} ($label)")
+    0
+}
+
+/// `reply`: the person's answer to what the coordinator asked about a task (`ask`). It
+/// goes to the task's coordinator as "BP-3: <answer>": typed into its pane, or as news
+/// with config --news monitor. A task asked about while it wasn't stopped goes back to
+/// the status it had then. A stopped one leaves needs as `ok` would, or goes to its
+/// coordinator when its agent isn't running.
+pub fn cmd_reply(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("reply", argv, [
+        cmd.args.pos("id", .One, "the task, like BP-3"),
+        cmd.args.pos("answer", .Many, "the answer"),
+    ])?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", "replying about it")?
+    let id = bp.json.s(t, "id").to_owned()
+    cmd.persons.check_agents(repo, "replying about $id", cmd.persons.SAY)?
+    if bp.json.s(t, "status") != "needs" || !bp.json.yes(t, "ask") {
+        fail bp.said("$id has no question from its coordinator to answer")
+    }
+    let text = bp.text.squash(std.text.join(a.args("answer"), " "))
+    if text.is_empty() { fail bp.said("give the answer") }
+    if cmd.coordinators.sees_to(repo, t)?.is_empty() {
+        let instead = "`bullpen tell $id` tells its worker instead"
+        fail bp.said("no coordinator is running to take the answer: $instead")
+    }
+    if cmd.chief.gate.gate("reply", argv, repo, t, "", .None)? is .Asked { return 0 }
+    let question = bp.json.s(t, "why").to_owned()
+    if bp.json.yes(t, "asked_from") {
+        let was = bp.json.obj(t, "asked_from").to_vec()
+        // it wasn't stopped: back to what it was doing
+        let why: Option<str> = if bp.json.at(was, "why") is .Some(.Str(w)) { .Some(w.clone()) } else { .None }
+        bp.task.set_status(mut t, bp.json.s(was, "status"), why, .None)
+    } else if cmd.agents.running(t, .None)? {
+        bp.task.ok(mut t)
+    } else {
+        bp.task.set_status(mut t, "triage", .Some(bp.task.clip("The person answered: $text", 160)), .None)
+    }
+    cmd.saves.save(repo, mut t)?
+    cmd.typing.typing(try {
+        let chief = cmd.chief.gate.cleared()
+        let typed = if chief { "$id: Chief: $text" } else { "$id: $text" }
+        let who = if chief { "the chief answers for the person" } else { "the person answers" }
+        let line = "$id: $who \"${bp.task.clip(question, 120)}\": $text"
+        cmd.news.news(repo, t, .Answer, line, cmd.news.Opts { typed })?
+        bp.println("sent $id's answer to its coordinator")
+    })?
+}
+
+/// The ID of the prompt an agent is at now; None when it is at none, or can't be asked.
+priv fn question_of(a: cmd.host.Agent) -> Option<str> needs { bp.Sys } {
+    let p = try { a.question()? } catch { _ => return .None }
+    if p is .Some(q) { .Some(q.id.clone()) } else { .None }
+}
+
+/// Who is at a prompt (worker, reviewer, coordinator or chief), whose it is in the messages
+/// (BP-3's worker, c1 in proj) and its agent.
+struct Whose {
+    who: str
+    target: cmd.prompt_view.Target
+    agent: cmd.host.Agent
+}
+
+/// The pane the command's arguments name, at a prompt. A task fails unless it is stopped at
+/// a prompt; a coordinator's pane is read as it is.
+priv fn at_prompt(
+    name: str,
+    spec: [cmd.args.Arg],
+    a: cmd.args.Args,
+) -> Whose needs { bp.Sys } fails { bp.Fail } {
+    if cmd.whose_pane.chief(name, spec, a, true)? is .Some(agent) {
+        let target = cmd.prompt_view.Target { whose: "the chief", named: ["--chief"] }
+        return Whose { who: "chief", target, agent: agent.clone() }
+    }
+    let (repo, pane) = cmd.whose_pane.named(name, spec, a)?
+    let at = at_prompt_of(repo, pane)?
+    if a.opt("--repo") is .Some(path) {
+        at.target.named.push("--repo")
+        at.target.named.push(path.to_owned())
+    }
+    at
+}
+
+priv fn at_prompt_of(repo: bp.repo.Repo, pane: cmd.whose_pane.Pane) -> Whose needs { bp.Sys } fails { bp.Fail } {
+    match pane {
+        .Task(t) => {
+            let at = prompt_pane(t)?
+            let id = bp.json.s(t, "id")
+            let target = cmd.prompt_view.Target { whose: "$id's ${at.who}", named: ["$id"] }
+            Whose { who: at.who.clone(), target, agent: at.agent.clone() }
+        },
+        .Coordinator(cid, agent) => {
+            let named: Vec<str> = ["--coordinator", cid.clone()]
+            let target = cmd.prompt_view.Target { whose: "$cid in ${repo.name()}", named }
+            Whose { who: "coordinator", target, agent: agent.clone() }
+        },
+    }
+}
+
+/// The prompt the agent is at, unless --prompt names another.
+priv fn still_at(
+    agent: cmd.host.Agent,
+    a: cmd.args.Args,
+) -> Option<cmd.screen.prompt.Prompt> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(p) = agent.question()? else { return .None }
+    if a.opt("--prompt") is .Some(want) { if want != p.id { return .None } }
+    .Some(p)
+}
+
+priv fn keys_for(p: cmd.screen.prompt.Prompt, given: str) -> (Vec<str>, str) fails { bp.Fail } {
+    let keys: Vec<str> = []
+    let labels: Vec<str> = []
+    let known = true
+    for word in std.text.split(bp.rs.lower(given), ",") {
+        let key = bp.text.strip(word).to_owned()
+        if keys.contains(key) { known = false }
+        let at = position(p, key)
+        if at is .Some(i) { labels.push(p.options[i].1.clone()) } else { known = false }
+        keys.push(key)
+    }
+    if !known {
+        let all: Vec<str> = []
+        for o in p.options { all.push(o.0.clone()) }
+        let options = std.text.join(all, ", ")
+        fail bp.said("$given isn't one of the prompt's options ($options): nothing was sent")
+    }
+    if keys.len() > 1 && p.checked.is_none() {
+        fail bp.said("only one option is chosen there, not $given: nothing was sent")
+    }
+    (keys, std.text.join(labels, ", "))
+}
+
+/// Where this key is in the prompt's options.
+priv fn position(p: cmd.screen.prompt.Prompt, key: str) -> Option<u64> {
+    for i in 0..p.options.len() {
+        if p.options[i].0 == key { return .Some(i) }
+    }
+    .None
+}
+
+priv fn give(agent: cmd.host.Agent, p: cmd.screen.prompt.Prompt, keys: [str]) needs { bp.Sys } fails { bp.Fail } {
+    if p.checked.is_some() {
+        agent.check(p, keys)?
+    } else if p.chosen.is_some() {
+        agent.choose(p, position(p, keys[0]) ?? 0)?
+    } else {
+        agent.answer(keys[0])?
+    }
+}
+
+priv fn answer_chief(spec: [cmd.args.Arg], a: cmd.args.Args) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    if cmd.persons.chief_here() {
+        let why = "this is the chief's pane, and its prompts are the person's to answer"
+        fail bp.said("not answering the chief's prompt: $why")
+    }
+    cmd.persons.check_anywhere("answering the chief's prompt", cmd.persons.SAY)?
+    let given = a.arg("id") ?? a.arg("key") ?? ""
+    let .Some(agent) = cmd.whose_pane.chief("answer", spec, a, true)? else { return 1 }
+    let .Some(p) = still_at(agent, a)? else {
+        fail bp.said("the chief isn't at that prompt any more: nothing was sent")
+    }
+    let (keys, label) = keys_for(p, given)?
+    give(agent, p, keys)?
+    bp.println("answered the chief: ${std.text.join(keys, ",")} ($label)")
+    0
+}

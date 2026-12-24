@@ -1,0 +1,103 @@
+namespace cmd.opencode_plugin
+
+priv fn repo_at(root: str) -> bp.repo.Repo {
+    bp.repo.Repo { root: root.clone(), dir: std.path.join(root, ".state"), cfg: [], own: [] }
+}
+
+test "its hooks are one line of json in the plugin and read back" {
+    provide { bp.Testing } {
+        let hooks: Vec<bp.json.Field> = []
+        bp.json.set(mut hooks, "bullpen-worker-stop", entry("bullpen _worker_stop /x/turns/BP-1.json"))
+        let plugin = text(hooks)
+        assert plugin.starts_with("// bullpen's plugin for OpenCode")
+        assert plugin.contains("export default {\n  id: \"bullpen\",")
+        assert std.text.count(plugin, "const HOOKS = ") == 1
+        assert !plugin.contains("__HOOKS__")
+        let line: str = ""
+        let found = false
+        for l in bp.rs.lines(plugin) {
+            if l.starts_with(HOOKS) {
+                let tail: view str = l[HOOKS.len()..]
+                line = tail.to_owned()
+                found = true
+                break
+            }
+        }
+        assert found
+        let n = line.len()
+        while n > 0 && line.byte(n - 1) == ';' { n -= 1 }
+        let tail: view str = line[..n]
+        let back = (read_named_text(tail.to_owned(), FILE)?) ?? { fail NotFound {} }
+        assert back == hooks
+        let stop = bp.json.obj(back, "bullpen-worker-stop")
+        let turn: view str = bp.json.s(stop, "turn")
+        assert turn.contains(" _agy_turn") && turn.ends_with(">/dev/null 2>&1")
+    }
+}
+
+test "it is written excluded and taken out with its last hook" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = env.dir.clone()
+        let _ = bp.proc.git(dir, ["init", "-q"], true)?
+        let repo = repo_at(dir)
+        let h: cmd.agy_hooks.Hooks = .OpenCode
+        assert h.put(repo, dir, "bullpen-worker-stop", "stop")?
+        assert !h.put(repo, dir, "bullpen-worker-stop", "stop")?
+        assert h.current(dir, "bullpen-worker-stop", "stop")?
+        assert !h.current(dir, "bullpen-worker-stop", "other")?
+        assert h.ignored(dir)?
+        let exclude = std.sys.Fs.read_text("$dir/.git/info/exclude")?
+        assert exclude.contains("${MARK}\n/$FILE\n")
+        assert h.take(repo, dir, "bullpen-worker-stop")?
+        let exists = std.sys.Fs.exists("$dir/.opencode") ?? false
+        assert !exists
+        let exclude = std.sys.Fs.read_text("$dir/.git/info/exclude")?
+        assert !exclude.contains(FILE)
+    }
+}
+
+test "a plugin git tracks is never written" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = env.dir.clone()
+        let _ = bp.proc.git(dir, ["init", "-q"], true)?
+        std.sys.Fs.make_dir_all("$dir/.opencode/plugins")?
+        std.sys.Fs.write("$dir/$FILE", std.bytes.of_str("export default {};\n"))?
+        let _ = bp.proc.git(dir, ["add", FILE], true)?
+        let h: cmd.agy_hooks.Hooks = .OpenCode
+        let why = h.refusal(dir) ?? { fail NotFound {} }
+        assert why.contains("git tracks .opencode/plugins/bullpen.js")
+        assert (try h.put(repo_at(dir), dir, "bullpen-worker-stop", "stop")) is .Err(_)
+        let read_res: Result<Option<bp.json.Value>, bp.Fail> = try h.found(dir, "bullpen-worker-stop")
+        let read = match read_res {
+            .Err(e) => std.text.show(e),
+            .Ok(_) => "",
+        }
+        assert read.contains("isn't bullpen's plugin")
+    }
+}
+
+test "the plugin template is the template file" {
+    provide { std.sys.SystemFs } {
+        let candidates: Vec<str> = [
+            "../cli/src/opencode_plugin.js",
+            "../../cli/src/opencode_plugin.js",
+            "cli/src/opencode_plugin.js",
+        ]
+        let path: str = ""
+        let found = false
+        for c in candidates {
+            if std.sys.Fs.exists(c) ?? false {
+                path = c.clone()
+                found = true
+                break
+            }
+        }
+        assert found
+        let bytes = std.sys.Fs.read(path)?
+        assert bytes == std.bytes.of_str(TEMPLATE)
+    }
+}

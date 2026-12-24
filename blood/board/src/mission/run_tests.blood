@@ -1,0 +1,31 @@
+namespace board.mission.run
+
+test "the command line and what a reload starts with" {
+    provide { bp.Testing } {
+        let a = parse_args(["--state", "/s", "--bullpen", "/b"])?
+        assert a.state == "/s" && a.bullpen == "/b" && a.select == .None
+        assert (try parse_args(["--state", "/s"])) is .Err(_)
+        assert (try parse_args(["--what", "x"])) is .Err(_)
+        let m = board.mission.Mission.new("/s", "/b", .None)
+        let sel: Option<board.mission.Sel> = .Some(board.mission.Sel { dir: "/s/repos/shop", id: "BP-3" })
+        m.sel = sel.clone()
+        let args = restart_args(m)
+        let again = parse_args(args.slice(1, args.len()))?
+        assert again.select == sel && again.reloaded
+    }
+}
+
+test "which coordinators are alive and which wait from bullpen repos json" {
+    let shop = std.text.join([
+        "{\"dir\": \"/s/repos/shop\", \"coordinators\": [{\"id\": \"c1\", \"alive\": true, \"waits\": true}, ",
+        "{\"id\": \"c2\", \"alive\": false}]}",
+    ], "")
+    let web = "{\"dir\": \"/s/repos/web\", \"coordinators\": [{\"id\": \"c1\", \"alive\": null}]}"
+    let list = alive_from("{\"repos\": [$shop, $web], \"chief\": {\"alive\": true}}") ?? []
+    assert list.len() == 2
+    assert list[0].0 == "/s/repos/shop" && list[0].1 == "c1" && list[0].2 == bp.fleet.Asked { alive: true, waits: true }
+    assert list[1].0 == "/s/repos/shop" && list[1].1 == "c2" && list[1].2 == bp.fleet.Asked {
+        alive: false, waits: false
+    }
+    assert alive_from("bullpen: no") is .None
+}

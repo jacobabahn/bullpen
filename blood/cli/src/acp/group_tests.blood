@@ -1,0 +1,26 @@
+namespace cmd.acp.group
+
+priv fn group(id: str, name: str) -> bp.json.Value {
+    .Dict([bp.json.of("id", bp.json.text(id)), bp.json.of("name", bp.json.text(name))])
+}
+
+test "a group is taken only whole" {
+    let text = "{\"threadId\": \"t1\", \"group\": "
+    text.push("{\"id\": \"g1\", \"name\": \"bullpen · c1\", \"extra\": 1}}")
+    let t = cmd.acp.fake.o(text)
+    assert group_of(t) == .Some(group("g1", "bullpen · c1"))
+    assert group_of(cmd.acp.fake.o("{\"group\": null}")) == .None
+    assert group_of(cmd.acp.fake.o("{}")) == .None
+    assert group_of(cmd.acp.fake.o("{\"group\": {\"id\": \"g1\"}}")) == .None
+    assert group_of(cmd.acp.fake.o("{\"group\": {\"id\": \"\", \"name\": \"x\"}}")) == .None
+}
+
+test "an entry with a thread lacks a group until one is noted and only while not done with" {
+    assert lacks_group(cmd.acp.fake.o("{\"thread\": \"t1\"}"))
+    assert !lacks_group(cmd.acp.fake.o("{}"))
+    assert !lacks_group(cmd.acp.fake.o("{\"thread\": \"t1\", \"group\": \"g1\"}"))
+    assert !lacks_group(cmd.acp.fake.o(
+        "{\"thread\": \"t1\", \"settle\": \"2026-12-08T10:00:00Z\"}"))
+    assert !lacks_group(cmd.acp.fake.o(
+        "{\"thread\": \"t1\", \"settled\": \"2026-12-08T10:00:00Z\"}"))
+}

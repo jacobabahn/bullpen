@@ -1,0 +1,38 @@
+namespace web.tree
+
+/// An inotify event's bytes, its name padded to 16.
+priv fn event(mask: u32, name: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for v in [1u32, mask, 0u32, 16u32] { out.push_u32_le(v) }
+    let bytes = std.bytes.of_str(name)
+    for i in 0u64..16 { out.push(if i < bytes.len() { bytes[i] } else { 0 }) }
+    out
+}
+
+priv fn seen(events: [(u32, str)]) -> (bool, bool) {
+    let all: Vec<u8> = []
+    for (mask, name) in events { for b in event(mask, name) { all.push(b) } }
+    let out = Seen { changed: false, folders: false }
+    look(all, ["web.log", "web.sock"], mut out)
+    (out.changed, out.folders)
+}
+
+test "the server's own files aren't changes, and others are" {
+    assert seen([(0x2, "web.log"), (0x100, "web.sock")]) == (false, false)
+    assert seen([(0x2, "web.log"), (0x2, "web.logs")]) == (true, false)
+    assert seen([(0x2, "web.lo")]) == (true, false)
+    // a watch that ended says nothing
+    assert seen([(0x8000, "")]) == (false, false)
+}
+
+test "a folder made or moved in, or events lost, has the folders gone through again" {
+    assert seen([(0x4000_0100, "doing")]) == (true, true)
+    assert seen([(0x4000_0080, "doing")]) == (true, true)
+    assert seen([(0x4000_0200, "doing")]) == (true, false)
+    assert seen([(0x4000, "")]) == (true, true)
+}
+
+test "a folder that isn't there can't be watched" { provide { web.Testing } {
+    let e = watch("/nowhere/at/all", [])
+    assert e.kind == .NotFound
+} }

@@ -1,0 +1,301 @@
+/// Claude Code's scratch folder for a working directory: `<temp>/claude-<uid>/<the
+/// directory's path, each character but a letter or digit turned into ->` (as the folders
+/// on a machine show it: /home/me/.cache/x is `-home-me--cache-x`). A task's worker and
+/// reviewer run in its worktree, so the worktree's folder is theirs. It goes with the
+/// worktree (`names`, `forget`, from hooks.rs's remove_worktree); doctor's `temp` line
+/// (`check`) counts those of closed tasks left from before, and `doctor --fix` removes
+/// them (`fix`, `leftovers`).
+///
+/// Only a folder named for the exact path, right in `<temp>/claude-<uid>/`, is ever
+/// removed, and never through a symlink: neither `claude-<uid>` nor the folder may be one,
+/// and a link inside the folder goes as a link (remove_dir_all doesn't follow them).
+namespace cmd.claude_tmp
+
+/// A temp folder this full or fuller makes doctor's `temp` line a warning.
+pub const NEARLY_FULL: u64 = 90
+
+/// The temp folders Claude Code may keep its scratch in: BULLPEN_CLAUDE_TMP alone when
+/// set (the tests'), else CLAUDE_CODE_TMPDIR, TMPDIR and /tmp, each once.
+pub fn bases() -> Vec<str> needs { bp.Sys } {
+    let own = bp.Env.var("BULLPEN_CLAUDE_TMP")
+    match move own {
+        .Some(v) => if !v.is_empty() { return [v] },
+        .None => {},
+    }
+    let out: Vec<str> = []
+    for name in ["CLAUDE_CODE_TMPDIR", "TMPDIR"] {
+        let got = bp.Env.var(name)
+        match move got {
+            .Some(b) => {
+                if !b.is_empty() {
+                    let dup = false
+                    for x in out {
+                        if x == b {
+                            dup = true
+                            break
+                        }
+                    }
+                    if !dup { out.push(b) }
+                }
+            },
+            .None => {},
+        }
+    }
+    let has_tmp = false
+    for x in out {
+        if x == "/tmp" {
+            has_tmp = true
+            break
+        }
+    }
+    if !has_tmp { out.push("/tmp") }
+    out
+}
+
+/// `<base>/claude-<uid>`, this user's.
+pub fn root(base: str) -> str needs { bp.Sys } {
+    std.path.join(base, "claude-${bp.uid().to_u64()}")
+}
+
+/// The name Claude Code gives the scratch folder of the working directory path.
+pub fn folder_name(path: str) -> str {
+    let out = std.text.with_capacity(path.len())
+    for c in path.chars() {
+        let keep: bool = if c < 128 { std.text.is_ascii_alnum(c.to_u8()) } else { false }
+        if keep { out.push_char(c) } else { out.push_byte('-') }
+    }
+    out
+}
+
+/// The names of a worktree's scratch folders: for its path as bullpen has it and, while
+/// it's there, as the system resolves it. Empty when neither agent is Claude Code.
+pub fn names(repo: bp.repo.Repo, wt: str) -> Vec<str> needs { bp.Sys } {
+    let claude = false
+    for k in ["worker", "reviewer"] {
+        let cmd = bp.json.strs(repo.cfg, k)
+        if bp.task.is_claude(cmd) {
+            claude = true
+            break
+        }
+    }
+    if wt.is_empty() || !claude { return [] }
+    let out: Vec<str> = [folder_name(wt)]
+    let exists_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(wt))
+    let exists = match exists_got {
+        .Ok(_) => true,
+        .Err(_) => false,
+    }
+    if exists {
+        let got = try std.sys.Fs.resolve(wt)
+        if got is .Ok(real_str) {
+            let real = folder_name(real_str)
+            let dup = false
+            for x in out {
+                if x == real {
+                    dup = true
+                    break
+                }
+            }
+            if !dup { out.push(real) }
+        }
+    }
+    out
+}
+
+/// The scratch folder name in root, if it's a real folder (not a link) in a real root.
+priv fn folder(root: str, name: str) -> Option<str> needs { bp.Sys } {
+    if name.is_empty() || name.contains("/") || name == "." || name == ".." { return .None }
+    let root_got = try std.sys.Fs.stat(root)
+    let root_ok = match root_got {
+        .Ok(m) => m.kind is .Dir,
+        .Err(_) => false,
+    }
+    if !root_ok { return .None }
+    let dir = std.path.join(root, name)
+    let dir_got = try std.sys.Fs.stat(dir)
+    let dir_ok = match dir_got {
+        .Ok(m) => m.kind is .Dir,
+        .Err(_) => false,
+    }
+    if dir_ok { .Some(dir) } else { .None }
+}
+
+/// Remove the scratch folders named names, in each temp folder. Quiet: a folder that
+/// can't go stays. Returns those removed.
+pub fn forget(names: [str]) -> Vec<str> needs { bp.Sys } {
+    let roots: Vec<str> = []
+    let bs = bases()
+    for i in 0..bs.len() { roots.push(root(bs[i])) }
+    forget_in(roots, names)
+}
+
+/// forget, in the given roots (`<temp>/claude-<uid>` each).
+priv fn forget_in(roots: [str], names: [str]) -> Vec<str> needs { bp.Sys } {
+    let gone: Vec<str> = []
+    for root in roots {
+        for name in names {
+            match folder(root, name) {
+                .Some(dir) => {
+                    let removed = try std.sys.Fs.remove_tree(dir)
+                    if removed is .Ok(_) { gone.push(dir) }
+                },
+                .None => {},
+            }
+        }
+    }
+    gone
+}
+
+/// The scratch folders of closed tasks of every repo bullpen knows: named for a closed
+/// task's worktree that isn't there, and for no open task's.
+pub fn leftovers() -> Vec<str> needs { bp.Sys } {
+    let repos: Vec<bp.repo.Repo> = bp.fleet.repos(bp.paths.state()) ?? []
+    let open: Set<str> = Set.new()
+    let closed: Vec<str> = []
+    for repo in repos {
+        let tasks: Vec<Vec<bp.json.Field>> = repo.tasks() ?? []
+        for t in tasks {
+            let wt = repo.worktree_dir(t)
+            let status = bp.json.s(t, "status")
+            let shut = false
+            for c in bp.settings.CLOSED {
+                if c == status {
+                    shut = true
+                    break
+                }
+            }
+            if shut {
+                closed.push(wt)
+            } else {
+                open.insert(folder_name(wt))
+                open.insert(folder_name(bp.json.s(t, "worktree")))
+            }
+        }
+    }
+    let out: Vec<str> = []
+    let bs = bases()
+    for i in 0..bs.len() {
+        let rt = root(bs[i])
+        for j in 0..closed.len() {
+            let name = folder_name(closed[j])
+            if open.contains(name) || bp.files.exists(closed[j]) { continue }
+            match folder(rt, name) {
+                .Some(dir) => {
+                    let dup = false
+                    for x in out {
+                        if x == dir {
+                            dup = true
+                            break
+                        }
+                    }
+                    if !dup { out.push(dir) }
+                },
+                .None => {},
+            }
+        }
+    }
+    out
+}
+
+/// The space a folder takes on disk, its links not followed.
+pub fn size(dir: str) -> u64 needs { bp.Sys } {
+    let got = try std.os.lstat(dir)
+    let m = match got {
+        .Ok(st) => st,
+        .Err(_) => return 0,
+    }
+    let own: u64 = std.sys.stat_blocks(m).to_u64() * 512
+    let kind = std.sys.stat_meta(m).kind
+    if !(kind is .Dir) { return own }
+    let entries: Vec<std.sys.DirEntry> = std.sys.Fs.list(dir) ?? []
+    let total = own
+    for e in entries {
+        total += size(std.path.join(dir, e.name))
+    }
+    total
+}
+
+/// How full the filesystem at path is: (percent used, bytes free), as `df` says it.
+pub fn fullness(path: str) -> Option<(u64, u64)> needs { bp.Sys } {
+    let (all, free, avail) = bp.filesystem(path)?
+    let used = all - free
+    if used + avail == 0 { return .None }
+    .Some(((used * 100 + used + avail - 1) / (used + avail), avail))
+}
+
+/// doctor's `temp` line: how full each temp folder with Claude scratch in it is (the
+/// first, with none), and the scratch folders closed tasks left. "warn" when one is at
+/// least NEARLY_FULL percent full, "skip" when none can be told.
+pub fn check() -> (str, str) needs { bp.Sys } {
+    let bs = bases()
+    let with: Vec<str> = []
+    for i in 0..bs.len() {
+        if bp.files.is_dir(root(bs[i])) { with.push(bs[i].clone()) }
+    }
+    let shown: Vec<str> = if with.is_empty() { [bs[0].clone()] } else { with }
+    let full: bool = false
+    let told: bool = false
+    let said: Vec<str> = []
+    for b in shown {
+        match fullness(b) {
+            .Some((pct, free)) => {
+                if pct >= NEARLY_FULL { full = true }
+                told = true
+                said.push("$b is $pct% full (${human(free)} free)")
+            },
+            .None => said.push("can't tell how full $b is"),
+        }
+    }
+    let left = leftovers()
+    let tail: str = ""
+    if left.is_empty() {
+        tail = "no Claude scratch folders left by closed tasks"
+    } else {
+        let total: u64 = 0
+        for d in left { total += size(d) }
+        let plural: str = if left.len() == 1 { "" } else { "s" }
+        tail = "${left.len()} Claude scratch folder$plural of closed tasks hold ${human(total)}: "
+        tail.push("`bullpen doctor --fix` removes them")
+    }
+    let st: str = if full { "warn" } else if told { "ok" } else { "skip" }
+    let summary = std.text.join(said, "; ")
+    (st, "$summary; $tail")
+}
+
+/// `doctor --fix`'s part: remove the scratch folders closed tasks left. What it did, or None.
+pub fn fix() -> Option<str> needs { bp.Sys } {
+    let left = leftovers()
+    if left.is_empty() { return .None }
+    let n: u64 = 0
+    let freed: u64 = 0
+    for d in left {
+        let took = size(d)
+        let removed = try std.sys.Fs.remove_tree(d)
+        if removed is .Ok(_) {
+            n += 1
+            freed += took
+        }
+    }
+    let plural: str = if n == 1 { "" } else { "s" }
+    let did = "removed $n Claude scratch folder$plural of closed tasks (${human(freed)})"
+    if n < left.len() {
+        did.push("; ${left.len() - n} couldn't go")
+    }
+    .Some(did)
+}
+
+/// A size as people read it: "9.8 GB", "120 MB", "4 KB".
+pub fn human(bytes: u64) -> str {
+    let units: [str; 5] = ["bytes", "KB", "MB", "GB", "TB"]
+    let n: f64 = bytes.to_f64()
+    let i: u64 = 0
+    while n >= 1000.0 && i + 1 < units.len() {
+        n /= 1000.0
+        i += 1
+    }
+    if i == 0 || n >= 10.0 {
+        "${n.round().to_u64()} ${units[i]}"
+    } else {
+        "${std.text.fmt_f64_fixed_ties_even(n, 1)} ${units[i]}"
+    }
+}

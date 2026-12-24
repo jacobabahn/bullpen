@@ -1,0 +1,92 @@
+/// Fitting text to columns: width, fit, pad, wrap. The width is bullpen-core's, which
+/// `ls` cuts by too.
+namespace board.model
+
+pub fn width(text: str) -> u64 { bp.text.width(text) }
+
+pub fn first_fit(texts: [str], w: u64) -> str {
+    for t in texts {
+        if width(t) <= w { return "$t" }
+    }
+    if texts.is_empty() { return fit("", w) }
+    fit(texts[texts.len() - 1], w)
+}
+
+/// Cut text to width, with an ellipsis when it doesn't fit.
+pub fn fit(text: str, w: u64) -> str { bp.text.fit(text, w.to_i64()) }
+
+pub fn pad(text: str, w: u64) -> str {
+    let out: str = ""
+    out.push(text)
+    let n = width(text)
+    if w > n {
+        for _ in 0..(w - n) { out.push(" ") }
+    }
+    out
+}
+
+/// Wrap text into at most `lines` lines of width columns, ending in " …" when cut.
+pub fn wrap(text: str, w: u64, lines: u64) -> Vec<str> {
+    let w = std.num.max(w, 1u64)
+    let out: Vec<str> = []
+    let cur: str = ""
+    for word_view in bp.rs.words(text) {
+        let word: str = "$word_view"
+        // a word longer than a line is broken across lines
+        while width(word) > w {
+            let room = if cur.is_empty() { w } else {
+                let used = width(cur) + 1
+                if used >= w { 0 } else { w - used }
+            }
+            if room == 0 {
+                out.push(std.mem.take(mut cur))
+                continue
+            }
+            let parts = split_at_width(word, room)
+            let head = parts.0
+            let tail = parts.1
+            if cur.is_empty() { cur = head } else { cur = "${cur} $head" }
+            out.push(std.mem.take(mut cur))
+            word = tail
+        }
+        if cur.is_empty() {
+            cur = word
+        } else if width(cur) + 1 + width(word) <= w {
+            cur = "${cur} $word"
+        } else {
+            out.push(std.mem.replace(mut cur, move word))
+        }
+    }
+    if !cur.is_empty() || out.is_empty() { out.push(cur) }
+    let lim = std.num.max(lines, 1u64)
+    if out.len() > lim {
+        out.truncate(lim)
+        let last = lim - 1
+        let ended: str = "${out[last]} …"
+        if width(out[last]) + 2 > w {
+            out[last] = fit(ended, w)
+        } else {
+            out[last] = ended
+        }
+    }
+    out
+}
+
+pub fn split_at_width(s: str, w: u64) -> (str, str) {
+    let used: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let cw = bp.text.char_width(d.c)
+        if used + cw > w {
+            let head: str = ""
+            head.push(s[..i])
+            let tail: str = ""
+            tail.push(s[i..])
+            return (head, tail)
+        }
+        used += cw
+        i += d.len
+    }
+    ("$s", "")
+}

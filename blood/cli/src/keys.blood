@@ -1,0 +1,266 @@
+/// bullpen's key bindings in the Rex config: the line that loads
+/// lua/keys.lua, `keys --install` adding it, and the hash accept checks to reload Rex's
+/// config (or say to) when keys.lua changed.
+namespace cmd.keys
+
+const KEYS: [cmd.args.Arg; 1] = [
+    cmd.args.flag(
+        "--install",
+        "add the line to the end of your Rex config if it's missing, then `rex config reload`",
+    ),
+]
+
+pub const KEYS_CHANGED: str = "Keys changed: run `rex config reload`"
+
+priv fn keys_lua() -> str needs { bp.Sys } {
+    std.path.join(std.path.join(bp.paths.home(), "lua"), "keys.lua")
+}
+
+/// The line for the Rex config: keys.lua's setup, with this bullpen (and its state
+/// folder, when BULLPEN_STATE sets one).
+pub fn keys_line() -> str needs { bp.Sys } {
+    let opts = "bin = \"${bp.paths.self_bin()}\""
+    if bp.Env.var("BULLPEN_STATE") is .Some(v) && !v.is_empty() {
+        opts.push(", state = \"${bp.paths.state()}\"")
+    }
+    "dofile(\"${keys_lua()}\").setup{ $opts }"
+}
+
+/// keys.lua as it is, which Rex reads only when its config loads: an accept that
+/// changes it says to reload.
+pub fn keys_hash() -> Option<str> needs { bp.Sys } {
+    let got: Option<str> = try {
+        .Some(bp.proc.file_hash(keys_lua())?)
+    } catch {
+        _ => .None
+    }
+    got
+}
+
+priv fn rex_config_path() -> str needs { bp.Sys } {
+    if bp.Env.var("REX_CONFIG") is .Some(p) {
+        if !p.is_empty() { return expanduser(p) }
+    }
+    let base: str = match bp.Env.var("XDG_CONFIG_HOME") {
+        .Some(v) if !v.is_empty() => v,
+        _ => std.path.join(bp.paths.user_home(), ".config"),
+    }
+    std.path.join(std.path.join(base, "rex"), "init.lua")
+}
+
+priv fn expanduser(p: str) -> str needs { bp.Sys } {
+    if !p.starts_with("~") { return p.clone() }
+    let rest: view str = p[1..]
+    if rest.is_empty() { return bp.paths.user_home() }
+    if rest.starts_with("/") { return "${bp.paths.user_home()}$rest" }
+    p.clone()
+}
+
+priv fn space(c: std.text.Char) -> bool {
+    std.text.is_whitespace(c) || (c >= 0x1c && c <= 0x1f)
+}
+
+priv fn skip_space(rest: str, from: u64) -> u64 {
+    let i = from
+    while i < rest.len() {
+        let d = std.text.decode_char(rest, i)
+        if !space(d.c) { break }
+        i += d.len
+    }
+    i
+}
+
+/// The keys.lua files the config's text loads with `dofile("…keys.lua").setup` (the
+/// regex `dofile\s*\(\s*["']([^"']*keys\.lua)["']\s*\)\s*\.\s*setup`, each match).
+pub fn keys_in_config(text: str) -> Vec<str> {
+    let out: Vec<str> = []
+    let at: u64 = 0
+    loop {
+        let rest: view str = text[at..]
+        let i = rest.find("dofile") ?? rest.len()
+        if i == rest.len() { break }
+        let start = at + i
+        let after = start + "dofile".len()
+        match keys_at(text[after..]) {
+            .Some((file, used)) => {
+                out.push(file)
+                at = after + used
+            },
+            .None => at = start + 1,
+        }
+    }
+    out
+}
+
+priv fn keys_at(rest: str) -> Option<(str, u64)> {
+    let i = skip_space(rest, 0)
+    if i >= rest.len() || rest.byte(i) != '(' { return .None }
+    i += 1
+    i = skip_space(rest, i)
+    if i >= rest.len() || (rest.byte(i) != '"' && rest.byte(i) != '\'') { return .None }
+    i += 1
+    let .Some(end) = std.text.find_byte_from(rest, i, { b => b == '"' || b == '\'' }) else {
+        return .None
+    }
+    let file: view str = rest[i..end]
+    if !file.ends_with("keys.lua") { return .None }
+    i = end + 1
+    for want in [")", ".", "setup"] {
+        i = skip_space(rest, i)
+        if i >= rest.len() || !rest[i..].starts_with(want) { return .None }
+        i += want.len()
+    }
+    .Some((file.to_owned(), i))
+}
+
+/// `keys`: print the Rex config line for bullpen's key bindings (--install: add it).
+pub fn cmd_keys(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("keys", argv, KEYS)?
+    if a.flag("--install") {
+        install_keys()?
+        return 0
+    }
+    let said = "-- Add to your Rex config (rex config shows where), then run `rex config reload`\n"
+    said.push("-- (`bullpen keys --install` does both):\n")
+    said.push(keys_line())
+    said.push("\n")
+    said.push("-- Defaults: cmd+;>n next task needing you, cmd+;>b board, cmd+;>c coordinator,\n")
+    said.push("-- cmd+;>j jump to any open task (type part of it, in any repository),\n")
+    said.push("-- and ctrl+escape puts the worker pane you're in back into its capsule.\n")
+    said.push("-- Change them with prefix = \"...\", or keys = { next = ..., board = ..., coordinator = ..., ")
+    said.push("jump = ..., hide = ... }.")
+    bp.println(said)
+    0
+}
+
+priv fn install_keys() needs { bp.Sys } fails { bp.Fail } {
+    let path = rex_config_path()
+    let text = try {
+        let bytes = std.sys.Fs.read(path)?
+        std.text.from_utf8_lossy(bytes)
+    } catch {
+        std.sys.IoError { kind: .NotFound, .. } => "",
+        e => fail bp.io(e),
+    }
+    let found = keys_in_config(text)
+    if loads(text, keys_lua()) {
+        bp.println("already in $path")
+    } else if !found.is_empty() {
+        let other = found[0]
+        fail bp.said("$path already loads another keys.lua ($other): change that line to\n${keys_line()}")
+    } else {
+        if std.path.parent_view(path) is .Some(dir) {
+            try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail bp.io(e) }
+        }
+        let gap: view str = if text.is_empty() {
+            ""
+        } else if text.ends_with("\n") {
+            "\n"
+        } else {
+            "\n\n"
+        }
+        {
+            let fd = try {
+                std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o666)?
+            } catch {
+                e => fail bp.io(e),
+            }
+            defer std.sys.Fs.close_quiet(move fd)
+            let line = "$gap-- bullpen's keys (`bullpen keys` says what they are)\n${keys_line()}\n"
+            try { std.sys.Fs.write_all(fd, line)? } catch { e => fail bp.io(e) }
+            bp.println("added to the end of $path")
+        }
+    }
+    if bp.proc.which(bp.paths.rex()) is .None {
+        fail bp.said("rex isn't on PATH: run `rex config reload` once it is")
+    }
+    match reload() {
+        .Ok(_) => {},
+        .Err(said) => fail bp.said("`rex config reload` failed: $said"),
+    }
+    bp.println("Rex config reloaded: the cmd+; keys work now")
+}
+
+priv fn loads(text: str, keys: str) -> bool needs { bp.Sys } {
+    let ours = bp.paths.resolve(keys)
+    for f in keys_in_config(text) {
+        if bp.paths.resolve(expanduser(f)) == ours { return true }
+    }
+    false
+}
+
+priv fn reload() -> Result<(), str> needs { bp.Sys } {
+    let p: bp.proc.Done = try {
+        cmd.rex.reload_config()?
+    } catch {
+        e => return .Err(std.text.show(e)),
+    }
+    if p.ok() { return .Ok(()) }
+    let raw: view str = if p.stderr.is_empty() { p.stdout } else { p.stderr }
+    let said = bp.text.strip(raw).to_owned()
+    if said.is_empty() { .Err("it said nothing") } else { .Err(said) }
+}
+
+@derive(Eq)
+pub enum Reload {
+    Done
+    LeftToYou
+    Failed(str)
+}
+
+pub fn reload_changed_keys() -> Reload needs { bp.Sys } {
+    let config: Vec<u8> = try {
+        std.sys.Fs.read(rex_config_path())?
+    } catch {
+        _ => []
+    }
+    let mine = bp.Env.var("BULLPEN_REX")
+    let config_text = std.text.from_utf8_lossy(config)
+    if !reaches_the_persons_rex(mine, cmd.build.no_build(), config_text, keys_lua()) {
+        return .LeftToYou
+    }
+    if bp.proc.which(bp.paths.rex()) is .None { return .LeftToYou }
+    let running: bool = try {
+        cmd.rex.server_status()?.ok()
+    } catch {
+        _ => false
+    }
+    if !running { return .LeftToYou }
+    match reload() {
+        .Ok(_) => .Done,
+        .Err(said) => .Failed(said),
+    }
+}
+
+priv fn reaches_the_persons_rex(
+    bullpen_rex: Option<str>,
+    fixture: bool,
+    config: str,
+    keys: str,
+) -> bool needs { bp.Sys } {
+    bullpen_rex.is_none() && !fixture && loads(config, keys)
+}
+
+const OLD: str = "(the cmd+; keys run the old ones until then)"
+
+pub fn keys_changed_news_and_board_line(r: Reload) -> (Option<str>, str) {
+    match r {
+        .Done => {
+            let news: Option<str> = .None
+            (news, "Keys changed: Rex's config was reloaded, so the cmd+; keys run the new ones")
+        },
+        .LeftToYou => {
+            let news: Option<str> = .Some(
+                "Keys changed: tell the person to run `rex config reload` $OLD",
+            )
+            (news, KEYS_CHANGED.clone())
+        },
+        .Failed(said) => {
+            let news: Option<str> = .Some(
+                "Keys changed, and `rex config reload` failed: $said. Tell the person to run it $OLD",
+            )
+            let board = "Keys changed: `rex config reload` failed ($said): run it once Rex is fixed"
+            (news, board)
+        },
+    }
+}

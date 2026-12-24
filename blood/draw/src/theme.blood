@@ -1,0 +1,282 @@
+/// The image look's colours: the terminal's own (its foreground, background and the
+/// palette's red, green, yellow and blue, asked by OSC 10, 11 and 4: answers.blood), so an
+/// image follows the Rex theme; the colours the terminal doesn't say are xterm's. The
+/// tones drawn with them (dim text, a faint fill, a rule, a keycap) and what each status
+/// and risk's colour is (the board's meanings: amber needs you, red stopped or high risk,
+/// green ready or low risk, blue in review). The board's colours for a flag are its own
+/// (board/src/image/theme.blood); the tour's for code are cli/src/stepper/look/.
+namespace draw.theme
+
+/// A colour as the terminal says it.
+@derive(Copy, Eq, Hash, Show)
+pub struct Rgb {
+    pub r: u8
+    pub g: u8
+    pub b: u8
+}
+
+@inline pub fn rgb(r: u8, g: u8, b: u8) -> Rgb { Rgb { r, g, b } }
+
+@derive(Copy, Eq, Hash, Show)
+pub struct Theme {
+    pub fg: Rgb
+    pub bg: Rgb
+    pub red: Rgb
+    pub green: Rgb
+    pub yellow: Rgb
+    pub blue: Rgb
+}
+
+/// A dark terminal's, for what the terminal doesn't say (Rust's `Theme::default()`).
+pub fn Theme.dark() -> Theme {
+    Theme {
+        fg: rgb(0xe5, 0xe5, 0xe5),
+        bg: rgb(0x1e, 0x1e, 0x1e),
+        red: rgb(0xf1, 0x4c, 0x4c),
+        green: rgb(0x23, 0xd1, 0x8b),
+        yellow: rgb(0xf5, 0xc5, 0x42),
+        blue: rgb(0x3b, 0x8e, 0xea),
+    }
+}
+
+/// A light terminal's (GitHub's light colours): `--render --theme light`, for
+/// checking the image on white.
+pub fn Theme.light() -> Theme {
+    Theme {
+        fg: rgb(0x24, 0x29, 0x2f),
+        bg: rgb(0xff, 0xff, 0xff),
+        red: rgb(0xcf, 0x22, 0x2e),
+        green: rgb(0x1a, 0x7f, 0x37),
+        yellow: rgb(0x9a, 0x67, 0x00),
+        blue: rgb(0x09, 0x69, 0xda),
+    }
+}
+
+/// The theme `--theme` names: light, or dark (the default's).
+pub fn Theme.named(name: str) -> Option<Theme> {
+    match name {
+        "light" => .Some(Theme.light()),
+        "dark" => .Some(Theme.dark()),
+        _ => .None,
+    }
+}
+
+/// A palette entry's index (1 red, 2 green, 3 yellow, 4 blue) and its colour.
+@derive(Copy, Eq)
+pub struct Entry {
+    pub index: u8
+    pub color: Rgb
+}
+
+/// What the terminal said about its colours (None: it didn't).
+@derive(Eq)
+pub struct Said {
+    pub fg: Option<Rgb> = .None
+    pub bg: Option<Rgb> = .None
+    pub palette: Vec<Entry> = []
+}
+
+/// This theme with what the terminal said over it.
+pub fn Theme.with(t: Theme, said: Said) -> Theme {
+    Theme {
+        fg: said.fg ?? t.fg,
+        bg: said.bg ?? t.bg,
+        red: entry(said, 1, t.red),
+        green: entry(said, 2, t.green),
+        yellow: entry(said, 3, t.yellow),
+        blue: entry(said, 4, t.blue),
+    }
+}
+
+priv fn entry(said: Said, i: u8, d: Rgb) -> Rgb {
+    for e in said.palette {
+        if e.index == i { return e.color }
+    }
+    d
+}
+
+pub fn Theme.text(t: Theme) -> [u8; 4] { solid(t.fg) }
+
+/// Dim text: the foreground at 70% (76% on a light theme, where thin grey type on
+/// white goes faint), which reads at over 4.5:1 on a light theme's white, even on
+/// the selected card (and at over 6:1 on a dark one).
+pub fn Theme.dim(t: Theme) -> [u8; 4] {
+    faint(t.fg, if luminance(t.bg) > luminance(t.fg) { 0.76 } else { 0.7 })
+}
+
+/// A group's name: the foreground, a little dim, so the titles under it lead.
+pub fn Theme.heading(t: Theme) -> [u8; 4] { faint(t.fg, 0.78) }
+
+/// The title of a task that isn't waiting on you (working, in review, queued): the
+/// foreground a step back, so the titles that are yours lead the list.
+pub fn Theme.soft(t: Theme) -> [u8; 4] { faint(t.fg, 0.86) }
+
+/// A quiet title (the coordinator's task, a closed one): dimmer than the rest, a
+/// step above its own lines.
+pub fn Theme.quiet(t: Theme) -> [u8; 4] { faint(t.fg, 0.8) }
+
+/// Each part of two or three colours, weighed: (a·x + b·y + c·z) / by.
+priv fn mixed(x: Rgb, a: u32, y: Rgb, b: u32, z: Rgb, c: u32, by: u32) -> Rgb {
+    let r = (x.r.to_u32() * a + y.r.to_u32() * b + z.r.to_u32() * c) / by
+    let g = (x.g.to_u32() * a + y.g.to_u32() * b + z.g.to_u32() * c) / by
+    let l = (x.b.to_u32() * a + y.b.to_u32() * b + z.b.to_u32() * c) / by
+    rgb(r.to_u8(), g.to_u8(), l.to_u8())
+}
+
+/// The selected card's fill: the terminal's blue toward the foreground, faintly (a
+/// little more on a dark pane, where a faint fill lifts less), so the card reads as
+/// chosen, as its edge's colour, not as a grey, disabled one.
+pub fn Theme.tint(t: Theme) -> [u8; 4] {
+    let c = mixed(t.blue, 2, t.fg, 1, t.fg, 0, 3)
+    faint(c, if luminance(t.fg) > luminance(t.bg) { 0.2 } else { 0.12 })
+}
+
+/// A working mark's ring: the foreground, a little stronger than the tint (more
+/// on a light pane, where a faint grey ring all but goes).
+pub fn Theme.tint_strong(t: Theme) -> [u8; 4] {
+    faint(t.fg, if luminance(t.fg) > luminance(t.bg) { 0.25 } else { 0.34 })
+}
+
+/// The selected card's edge: the terminal's blue, a little clear, so it's mixed into
+/// the card's own fill. Nothing else on the board is boxed but a selected task that
+/// needs you (edged in its own colour), so the ring is the selection wherever it is.
+pub fn Theme.edge(t: Theme) -> [u8; 4] { faint(t.blue, EDGE) }
+
+/// The rule under the top line and over the bottom rows: the foreground, faintly.
+pub fn Theme.rule(t: Theme) -> [u8; 4] { faint(t.fg, 0.12) }
+
+/// A key's cap, and its edge: the foreground, faintly.
+pub fn Theme.cap(t: Theme) -> [u8; 4] { faint(t.fg, 0.07) }
+
+pub fn Theme.cap_edge(t: Theme) -> [u8; 4] { faint(t.fg, 0.28) }
+
+/// A status's colour for a shape (a mark, a segment of the status bar, a dot): its
+/// colour, lifted (`lit`); None for the dim ones.
+pub fn Theme.shape(t: Theme, status: str) -> Option<[u8; 4]> {
+    let c = t.status(status)?
+    .Some(solid(lit(rgb(c[0], c[1], c[2]))))
+}
+
+/// A status's colour, as ui::mark_style gives it; None for the dim ones.
+pub fn Theme.status(t: Theme, status: str) -> Option<[u8; 4]> {
+    match status {
+        "needs" => .Some(solid(t.yellow)),
+        "stopped" => .Some(solid(t.red)),
+        "ready" => .Some(solid(t.green)),
+        "finished" => .Some(solid(t.teal())),
+        "review" => .Some(solid(t.blue)),
+        _ => .None,
+    }
+}
+
+/// A group's colour in the header's status bar, by its first status: what waits on
+/// you in its status's colour (finished its teal), in review blue, the
+/// coordinator's a violet of its own, and what's working or queued in the
+/// foreground, the queued fainter.
+pub fn Theme.group(t: Theme, status: str) -> [u8; 4] {
+    match status {
+        "needs" | "stopped" | "ready" | "finished" | "review" => t.shape(status) ?? t.text(),
+        "working" => faint(t.fg, 0.6),
+        "triage" => solid(t.between()),
+        _ => faint(t.fg, 0.42),
+    }
+}
+
+/// Amber a quarter of the way to red, at its brightest: what's yours as a fill (a
+/// faint yellow on a dark pane is olive; this stays warm). The tour washes your
+/// comments with it.
+pub fn Theme.amber(t: Theme) -> Rgb { bright(mixed(t.yellow, 3, t.red, 1, t.red, 0, 4)) }
+
+/// A teal, the terminal's green half way to its blue: a finished task's, in its
+/// mark, its status bar segment and its count, apart from a ready one's green.
+pub fn Theme.teal(t: Theme) -> Rgb { mixed(t.green, 1, t.blue, 1, t.blue, 0, 2) }
+
+/// A violet between the terminal's red and blue, toward the foreground: the
+/// coordinator's tasks in the status bar, which are neither yours nor a worker's.
+pub fn Theme.between(t: Theme) -> Rgb { mixed(t.red, 3, t.blue, 4, t.fg, 1, 8) }
+
+/// A chip's word in a colour, on that colour faintly: on a light theme the colour
+/// half way to the foreground, so it reads on its pale fill as text does.
+pub fn Theme.word(t: Theme, c: [u8; 4]) -> [u8; 4] {
+    if luminance(t.bg) <= luminance(t.fg) { return c }
+    let m = mixed(rgb(c[0], c[1], c[2]), 1, t.fg, 1, t.fg, 0, 2)
+    [m.r, m.g, m.b, c[3]]
+}
+
+/// A risk level's colour, as ui::risk_style gives it.
+pub fn Theme.risk(t: Theme, level: str) -> [u8; 4] {
+    match level {
+        "high" => solid(t.red),
+        "medium" => solid(t.yellow),
+        _ => solid(t.green),
+    }
+}
+
+/// A colour's parts times `to`, over its strongest.
+priv fn scaled(c: Rgb, to: u32, most: u32) -> Rgb {
+    rgb((c.r.to_u32() * to / most).to_u8(), (c.g.to_u32() * to / most).to_u8(), (c.b.to_u32() * to / most).to_u8())
+}
+
+priv fn strongest(c: Rgb) -> u32 { std.num.max(std.num.max(std.num.max(c.r, c.g), c.b), 1).to_u32() }
+
+/// A colour for a shape: a light theme's colours are dark, to read as text on white,
+/// and a mark or a bar in them is dull (its amber is brown), so a colour whose
+/// strongest part is under 200 is scaled up to that. A dark theme's are left as they are.
+pub fn lit(c: Rgb) -> Rgb {
+    let most = strongest(c)
+    if most >= 200 { c } else { scaled(c, 200, most) }
+}
+
+/// A colour at its brightest: its hue, scaled so its strongest part is whole. What a
+/// fill is made of (a wash, a chip): a faint fill of a dark colour is muddy.
+pub fn bright(c: Rgb) -> Rgb { scaled(c, 255, strongest(c)) }
+
+/// A colour's relative luminance, as WCAG works it out (0 black, 1 white).
+pub fn luminance(c: Rgb) -> f32 { 0.2126 * lin(c.r) + 0.7152 * lin(c.g) + 0.0722 * lin(c.b) }
+
+priv fn lin(v: u8) -> f32 {
+    let v = v.to_f32() / 255.0
+    if v <= 0.04045 { v / 12.92 } else { draw.skia.powf((v + 0.055) / 1.055, 2.4) }
+}
+
+/// How much of the selected card's edge is the terminal's blue.
+priv const EDGE: f32 = 0.85
+
+pub fn solid(c: Rgb) -> [u8; 4] { [c.r, c.g, c.b, 255] }
+
+pub fn faint(c: Rgb, alpha: f32) -> [u8; 4] { [c.r, c.g, c.b, (alpha * 255.0).round().to_u8()] }
+
+/// A colour as an OSC answer gives it: "rgb:RRRR/GGGG/BBBB" (1 to 4 hex digits each),
+/// or "#RRGGBB".
+pub fn parse_color(s: str) -> Option<Rgb> {
+    if s.starts_with("#") {
+        if s.len() != 7 { return .None }
+        return .Some(rgb(hex(s, 1, 3)?.to_u8(), hex(s, 3, 5)?.to_u8(), hex(s, 5, 7)?.to_u8()))
+    }
+    let at: u64 = if s.starts_with("rgba:") { 5 } else if s.starts_with("rgb:") { 4 } else { return .None }
+    let rest = s[at..].clone()
+    let parts = rest.split("/")
+    if parts.len() < 3 { return .None }
+    .Some(rgb(part(parts[0])?, part(parts[1])?, part(parts[2])?))
+}
+
+priv fn part(p: str) -> Option<u8> {
+    let n = p.len()
+    if n == 0 || n > 4 { return .None }
+    let max = (1u32 << (4 * n.to_u32())) - 1
+    .Some((hex(p, 0, n)? * 255 / max).to_u8())
+}
+
+/// The hex number at [from, to), with a "+" before it as Rust's `from_str_radix` takes one.
+priv fn hex(s: str, from: u64, to: u64) -> Option<u32> {
+    let i = if to - from > 1 && s.byte(from) == '+' { from + 1 } else { from }
+    let v: u32 = 0
+    while i < to {
+        let c = s.byte(i)
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' } else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 } else { return .None }
+        v = v << 4 | d.to_u32()
+        i += 1
+    }
+    .Some(v)
+}

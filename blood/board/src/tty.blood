@@ -1,0 +1,116 @@
+/// The terminal the board runs in: raw, on its other screen, with bracketed paste on (a paste
+/// arrives whole, so a newline in it doesn't send the line, and pasted text outside a line isn't
+/// taken as keys). What a frame says goes in `out`, and out to the terminal in one write.
+namespace board.tty
+
+/// The screen's size when the terminal doesn't say.
+priv const SIZE: (u16, u16) = (80, 24)
+
+pub struct Tty {
+    pub term: board.screen.Term
+    pub out: std.bytes.Bytes
+    /// The window the last frame was drawn in.
+    priv drawn: Option<(u16, u16, u16, u16)> = .None
+    /// The mode the terminal was in.
+    priv was: Option<std.os.SockValue>
+}
+
+/// Take the terminal.
+pub fn Tty.open() -> Tty needs { bp.Sys } {
+    let t = Tty { term: board.screen.Term.new(), out: std.bytes.Bytes.new(), was: bp.raw_mode(0) }
+    if t.was is .Some(m) { bp.guard(m) }
+    t.out.push_str("\x1b[?1049h\x1b[?2004h")
+    let _ = t.flush()
+    t
+}
+
+/// Give it back as it was.
+pub fn Tty.close(mut t: Tty) needs { bp.Sys } {
+    t.out.push_str("\x1b[?2004l\x1b[?1049l\x1b[?25h")
+    let _ = t.flush()
+    if t.was is .Some(m) {
+        bp.restore_mode(0, m)
+        bp.unguard()
+    }
+    t.was = .None
+}
+
+/// Write what's in `out`. False when the terminal is gone.
+pub fn Tty.flush(mut t: Tty) -> bool needs { bp.Sys } {
+    let ok = t.out.is_empty() || wrote(t.out.view_of())
+    t.out.clear()
+    ok
+}
+
+priv fn wrote(bytes: [u8]) -> bool needs { bp.Sys } {
+    let at: u64 = 0
+    while at < bytes.len() {
+        match (try std.os.Libc.write(1, bytes[at..])) {
+            .Ok(n) => {
+                if n <= 0 { return false }
+                at += n.to_u64()
+            }
+            .Err(std.os.Errno { code }) => {
+                if code != std.os.EINTR { return false }
+            }
+        }
+    }
+    true
+}
+
+/// The screen as it is now: a frame begins with it. True when the window isn't the one the last
+/// frame was drawn in: the terminal may have cleared the screen and the images with it.
+pub fn Tty.fit(mut t: Tty) -> bool needs { bp.Sys } {
+    let w = shape()
+    let other = t.drawn is .Some(was) && was != w
+    t.drawn = .Some(w)
+    t.term.fit(w.0, w.1, mut t.out)
+    other
+}
+
+pub fn Tty.area(t: Tty) -> board.screen.Rect { t.term.frame.buf.area }
+
+/// The window's columns and rows, and its size in pixels.
+pub fn shape() -> (u16, u16, u16, u16) needs { bp.Sys } {
+    let w = window() ?? { return (SIZE.0, SIZE.1, 0, 0) }
+    let (cols, rows) = if w.cols == 0 || w.rows == 0 { SIZE } else { (w.cols, w.rows) }
+    (cols, rows, w.x_pixels, w.y_pixels)
+}
+
+/// A cell's size in pixels, when the window says its own.
+pub fn cell() -> Option<draw.cut.Cell> needs { bp.Sys } {
+    let w = window()?
+    if w.x_pixels == 0 || w.y_pixels == 0 || w.cols == 0 || w.rows == 0 { return .None }
+    .Some(draw.cut.Cell { w: (w.x_pixels / w.cols).to_u32(), h: (w.y_pixels / w.rows).to_u32() })
+}
+
+priv fn window() -> Option<std.sys.Winsize> needs { bp.Sys } {
+    (try std.os.term_winsize(1)).ok()
+}
+
+/// What the terminal sends within `wait` ms: None when nothing does, no bytes when it's gone.
+pub fn read(wait: u64) -> Option<Vec<u8>> needs { bp.Sys } {
+    let fds = std.os.poll_batch(0, POLLIN)
+    match (try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), wait.to_i32())) {
+        .Ok(n) => if n <= 0 { return .None },
+        // a signal: as nothing yet
+        .Err(std.os.Errno { code }) => return if code == std.os.EINTR { .None } else { .Some([]) },
+    }
+    let buf: Vec<u8> = Vec.filled(ONCE, 0u8)
+    match (try std.os.Libc.read(0, mut buf[..])) {
+        .Ok(n) => .Some(buf.slice(0, std.num.max(n, 0).to_u64())),
+        .Err(std.os.Errno { code }) => if code == std.os.EINTR { .None } else { .Some([]) },
+    }
+}
+
+/// How much is read at once.
+pub const ONCE: u64 = 1024
+
+priv const POLLIN: i16 = 1
+
+/// Report this program's status to the terminal (the Program Status Protocol).
+pub fn status(report: str) needs { bp.Sys } {
+    let out = std.bytes.Bytes.new()
+    out.push_str("\x1b]7501;$report\x1b\\")
+    let _ = wrote(out.view_of())
+}

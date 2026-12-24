@@ -1,0 +1,29 @@
+namespace cmd.rex.read
+
+test "a live read is its content ending with a newline" {
+    assert (content_of("{\"content\": \"a\\nb\"}") ?? "none") == "a\nb\n"
+    assert (content_of("{\"content\": \"a\\n\"}") ?? "none") == "a\n"
+}
+
+test "a live read that is cut short or not json is none" {
+    assert content_of("{\"content\": \"a\", \"id\": 4}") is .None
+    assert content_of("not json") is .None
+    assert content_of("{\"no\": \"content\"}") is .None
+}
+
+test "enough lines count without the blank ones at the end" {
+    assert has_lines("a\n\nb\n\n\n", 3)
+    assert !has_lines("a\n\nb\n\n\n", 4)
+    assert has_filled_lines("a\n\nb\n c \n", 3)
+    assert !has_filled_lines("a\n\nb\n  \n", 3)
+}
+
+test "the live area is the active screen from its top left" {
+    assert bp.json.dumps_line(live_area_guess102()) == "{\"from\": {\"tag\": \"active\", \"x\": 0, \"y\": 0}}"
+}
+
+test "a vt screen's gaps are spaces and its colours can go" {
+    assert forward_as_spaces("a\x1b[3Cb\x1b[Cc\x1b[0Cd\x1b[1;2me") == "a   b cd\x1b[1;2me"
+    assert without_sgr("\x1b[1;38:5:2mred\x1b[m \x1b[2K") == "red \x1b[2K"
+    assert without_sgr("\x1b[") == "\x1b["
+}

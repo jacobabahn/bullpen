@@ -1,0 +1,591 @@
+namespace cmd.acp
+
+priv fn any_contains(items: [str], needle: str) -> bool {
+    for item in items {
+        if item.contains(needle) { return true }
+    }
+    false
+}
+
+priv fn count_text(items: [str], want: str) -> u64 {
+    let n: u64 = 0
+    for item in items {
+        if item == want { n += 1 }
+    }
+    n
+}
+
+priv fn any_status(updates: [bp.json.Value], status: str) -> bool {
+    for u in updates {
+        if cmd.acp.fake.text_at(u, "status") == status { return true }
+    }
+    false
+}
+
+priv fn tool_update_has(updates: [bp.json.Value], word: str) -> bool {
+    for u in updates {
+        if cmd.acp.fake.text_at(u, "sessionUpdate") == "tool_call_update"
+            && cmd.acp.fake.text_at(u, "status") == "completed"
+            && bp.json.compact(u.clone()).contains(word) {
+            return true
+        }
+    }
+    false
+}
+
+priv fn pressed() -> bool needs { cmd.acp.fake.Stage } {
+    for d in cmd.acp.fake.Stage.done() {
+        if d.what == "interrupt" { return true }
+    }
+    false
+}
+
+priv fn agy_size(w: cmd.acp.fake.World, who: str) -> u64 needs { bp.Sys } {
+    bp.files.size(w.agy_transcript(who)) ?? 0
+}
+
+priv fn after(seq: u64) -> u64 { (seq + 1) << 32 }
+
+priv fn typed_in_t3(mut t3: cmd.acp.fake.Client, sid: str, text: str) -> i64 needs { bp.Sys } {
+    let block = "{\"type\": \"text\", \"text\": ${cmd.acp.fake.q(text)}}"
+    t3.request("session/prompt", "{\"sessionId\": \"$sid\", \"prompt\": [$block]}")
+}
+
+priv fn agy_system(n: u64, news: str) -> str {
+    bp.json.compact(.Dict([
+        bp.json.of("step_index", .Int(n.to_i64())),
+        bp.json.of("type", bp.json.text("SYSTEM_MESSAGE")),
+        bp.json.of("status", bp.json.text("DONE")),
+        bp.json.of("created_at", bp.json.text("2026-12-08T10:00:00.000Z")),
+        bp.json.of("source", bp.json.text("SYSTEM")),
+        bp.json.of("content", bp.json.text(news)),
+    ]))
+}
+
+priv fn set_review(w: cmd.acp.fake.World, chat: str, agent: str) needs { bp.Sys } {
+    cmd.acp.fake.World.task(w, "status", cmd.acp.fake.q("review"))
+    let r: bp.json.Value = .Dict([
+        bp.json.of("round", .Int(1)),
+        bp.json.of("block", bp.json.text("blk-r")),
+        bp.json.of("chat", bp.json.text(chat)),
+        bp.json.of("commit", bp.json.text("abc1")),
+        bp.json.of("verdict", .Null),
+        bp.json.of("agent", bp.json.text(agent)),
+    ])
+    cmd.acp.fake.World.task(w, "review", bp.json.compact(r))
+}
+
+priv fn approve(w: cmd.acp.fake.World, verdict: str) needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    let t = try { w.repo.task("BP-1")? } catch { _ => none }
+    assert !t.is_empty()
+    let r = bp.json.cloned(t, "review")
+    if r is .Dict(o) {
+        let review = o.clone()
+        bp.json.set(mut review, "verdict", bp.json.text(verdict))
+        bp.json.set(mut t, "review", .Dict(review))
+        assert (try bp.json.write_obj(w.repo.task_path("BP-1"), t)) is .Ok(_)
+    }
+}
+
+test "an_antigravity_worker_and_coordinator_are_found_with_their_conversations" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        w.agy("c1")
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(1, "go"))
+        w.write_agy("c1", cmd.acp.fake.agy_turn(1, "Coordinator: start BP-1"))
+        let bp1 = match cmd.acp.agent.named(w.repo, "BP-1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert bp1.transcript(w.homes()) == .Some(w.agy_transcript("BP-1"))
+        let c1 = match cmd.acp.agent.named(w.repo, "c1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert c1.transcript(w.homes()) == .Some(w.agy_transcript("c1"))
+    }
+}
+
+test "an_antigravity_workers_attach_replays_the_turns_that_ended" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(1, "go"))
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(2, "Coordinator: more"))
+        let ended = agy_size(w, "BP-1")
+        w.write_agy("BP-1", cmd.acp.fake.agy_opening(3, "and more"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0
+                && said[0] == "Attached to **BP-1**, which runs in Rex. Its turns so far:")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-1", "make test-2"])
+            cmd.acp.fake.holds(said.contains("> **coordinator:** more"))
+            cmd.acp.fake.holds(said.contains("Turn 2 done."))
+            cmd.acp.fake.holds(!any_contains(said, "Turn 3"))
+            cmd.acp.fake.holds(cmd.acp.map.by_session(w.repo, sid) == .Some("BP-1"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == ended)
+        })
+    }
+}
+
+test "an_antigravity_turn_streams_a_step_at_a_time_and_ends_with_its_reply" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write_agy("BP-1", [cmd.acp.fake.agy_typed(20, "Coordinator: rebase on main")])
+            let id = t3.prompt(sid, "[bullpen BP-1] coordinator: rebase on main")
+            let steps: Vec<str> = [
+                cmd.acp.fake.agy_run(21, "git rebase main"),
+                cmd.acp.fake.agy_ran(22, "Successfully rebased."),
+                cmd.acp.fake.agy_said(23, "Rebased."),
+            ]
+            scope {
+                let writer = fork {
+                    cmd.acp.fake.append_slowly(w.agy_transcript("BP-1"), steps, std.time.millis(40))
+                }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                let kinds: Vec<str> = []
+                for u in a.updates { kinds.push(cmd.acp.fake.text_at(u, "sessionUpdate")) }
+                cmd.acp.fake.all_same(kinds, ["tool_call", "tool_call_update", "agent_message_chunk"])
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.updates[0], "kind") == "execute")
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.updates[0], "rawInput.command") == "git rebase main")
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.updates[1], "status") == "completed")
+                cmd.acp.fake.holds(bp.json.compact(a.updates[1].clone()).contains("Successfully rebased."))
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Rebased."])
+                cmd.acp.fake.holds(w.cursor("BP-1") == agy_size(w, "BP-1"))
+            }
+        })
+    }
+}
+
+test "a_stop_in_t3_presses_escape_and_the_call_antigravity_cancels_ends_the_turn" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.write_agy("BP-1", [
+                cmd.acp.fake.agy_typed(20, "wait a minute"), cmd.acp.fake.agy_run(21, "sleep 60"),
+            ])
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: wait a minute")
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(t3.next_update(), "sessionUpdate") == "tool_call")
+            t3.cancel(sid)
+            while !pressed() { std.time.sleep(std.time.millis(10)) }
+            w.write_agy("BP-1", [cmd.acp.fake.agy_cancelled(22)])
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "cancelled")
+            cmd.acp.fake.holds(any_status(a.updates, "failed"))
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates).contains("_Interrupted._"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == agy_size(w, "BP-1"))
+        })
+    }
+}
+
+test "an_antigravity_coordinators_news_opens_a_turn_it_shows" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("c1")
+        w.write_agy("c1", cmd.acp.fake.agy_turn(1,
+            "You are the bullpen coordinator for /p.\nYour guide follows. Follow it from now on."))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, a) = t3.attached("c1")
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates)[0].starts_with("Attached to **c1**"))
+            let news = "<SYSTEM_MESSAGE>\nCommand output:\nbullpen · BP-1 is ready\nLog: file:///x\n</SYSTEM_MESSAGE>"
+            let woke = agy_system(20, news)
+            w.write_agy("c1", [woke, cmd.acp.fake.agy_said(21, "Reviewing BP-1.")])
+            let id = t3.prompt(sid, "[bullpen c1] bullpen: BP-1 is ready")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+            cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Reviewing BP-1."])
+            cmd.acp.fake.holds(w.cursor("c1") == agy_size(w, "c1"))
+        })
+    }
+}
+
+test "an_antigravity_reviewers_latest_words_show_in_its_round" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_review(w, cmd.acp.fake.REVIEWER_CHAT, "agy")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, "[bullpen attach BP-1]")
+            let _ = t3.answer(id)
+            let id = t3.prompt(sid, cmd.acp.marker.review("BP-1", 1))
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(t3.next_update(), "title") == "Review")
+            w.write_agy("reviewer", [
+                cmd.acp.fake.agy_typed(0, "review it"), cmd.acp.fake.agy_said(1, "Reading the diff."),
+            ])
+            let u = t3.next_update()
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(u, "content.0.content.text") == "Reading the diff.")
+            approve(w, "approved")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+        })
+    }
+}
+
+test "what_the_person_types_reaches_an_antigravity_workers_pane_and_its_turn_is_the_run" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        w.write_agy("BP-1", cmd.acp.fake.agy_turn(1, "go"))
+        let starts = agy_size(w, "BP-1")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            let id = typed_in_t3(mut t3, sid, "please rebase")
+            let steps: Vec<str> = [
+                cmd.acp.fake.agy_typed(20, "please rebase"),
+                cmd.acp.fake.agy_run(21, "git rebase main"),
+                cmd.acp.fake.agy_ran(22, "ok"),
+                cmd.acp.fake.agy_said(23, "Rebased."),
+            ]
+            scope {
+                let writer = fork {
+                    cmd.acp.fake.append_slowly(w.agy_transcript("BP-1"), steps, std.time.millis(40))
+                }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                let did = cmd.acp.fake.Stage.done()
+                cmd.acp.fake.holds(did.len() == 1 && did[0].what == "tell" && did[0].pane == "blk-w"
+                    && did[0].words == "please rebase")
+                cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["git rebase main"])
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Rebased."])
+                let e = cmd.acp.map.entry(w.repo, "BP-1")
+                cmd.acp.fake.holds(bp.json.at(e, "sent") is .Some(.Int(n)) && n == starts.to_i64())
+                cmd.acp.fake.holds(w.cursor("BP-1") == agy_size(w, "BP-1"))
+            }
+        })
+    }
+}
+
+test "a_live_antigravity_workers_conversation_replays_its_turn_and_the_one_its_command_woke" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("BP-1")
+        let fixture = "${bp.paths.home()}/core/src/chat/tests/fixtures/agy-1.5.27/"
+        let from = "${fixture}da0f3626-887c-40c8-b2b7-21192591241b/.system_generated/logs/transcript_full.jsonl"
+        let _ = std.sys.Fs.copy_file(from, w.agy_transcript("BP-1"))?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0
+                && said[0] == "Attached to **BP-1**, which runs in Rex. Its turns so far:")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["sleep 25; echo slept", "ls -a"])
+            cmd.acp.fake.holds(said.contains("WAITING") && said.contains("DONE"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == agy_size(w, "BP-1"))
+        })
+    }
+}
+
+test "an_opencode_worker_and_coordinator_are_found_in_bullpens_database" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("BP-1")
+        w.opencode("c1")
+        w.oc("BP-1", cmd.acp.fake.oc_turn(1, "go"))
+        w.oc("c1", cmd.acp.fake.oc_turn(1, "Coordinator: start BP-1"))
+        let bp1 = match cmd.acp.agent.named(w.repo, "BP-1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert bp1.transcript(w.homes()) == .Some(w.oc_session("BP-1"))
+        let c1 = match cmd.acp.agent.named(w.repo, "c1") {
+            .Some(a) => a,
+            .None => {
+                assert false
+                return
+            },
+        }
+        assert c1.transcript(w.homes()) == .Some(w.oc_session("c1"))
+    }
+}
+
+test "an_attach_mid_turn_replays_the_turns_that_ended_and_the_run_shows_the_one_going_on" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("BP-1")
+        w.oc("BP-1", cmd.acp.fake.oc_turn(1, "go"))
+        w.oc("BP-1", cmd.acp.fake.oc_turn(2, "Coordinator: more"))
+        let running = cmd.acp.fake.oc_shell("call_3", "sleep 60", "running", "")
+        w.oc("BP-1", [cmd.acp.fake.oc_typed(30, "and more"), cmd.acp.fake.oc_step(31, [running], false)])
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0
+                && said[0] == "Attached to **BP-1**, which runs in Rex. Its turns so far:")
+            cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-1", "make test-2"])
+            cmd.acp.fake.holds(said.contains("> **coordinator:** more"))
+            cmd.acp.fake.holds(said.contains("Turn 2 done."))
+            cmd.acp.fake.holds(!any_contains(said, "and more"))
+            cmd.acp.fake.holds(cmd.acp.map.by_session(w.repo, sid) == .Some("BP-1"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == after(23))
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: and more")
+            let first = t3.next_update()
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(first, "sessionUpdate") == "tool_call")
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(first, "rawInput.command") == "sleep 60")
+            let done = cmd.acp.fake.oc_shell("call_3", "sleep 60", "completed", "slept")
+            let later: Vec<(i64, bp.json.Value)> = [
+                cmd.acp.fake.oc_step(31, [done], true),
+                cmd.acp.fake.oc_step(32, [cmd.acp.fake.oc_text("Turn 3 done.")], true),
+                cmd.acp.fake.oc_idle(33, "succeeded"),
+            ]
+            scope {
+                let writer = fork { w.oc_later("BP-1", later, std.time.millis(40)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                cmd.acp.fake.holds(tool_update_has(a.updates, "slept"))
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Turn 3 done."])
+                cmd.acp.fake.holds(w.cursor("BP-1") == after(33))
+            }
+        })
+    }
+}
+
+test "a_stop_in_t3_presses_escape_and_its_interrupted_idle_ends_the_turn" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("BP-1")
+        w.oc("BP-1", cmd.acp.fake.oc_turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            let running = cmd.acp.fake.oc_shell("call_2", "sleep 60", "running", "")
+            w.oc("BP-1", [
+                cmd.acp.fake.oc_typed(20, "wait a minute"), cmd.acp.fake.oc_step(21, [running], false),
+            ])
+            let id = t3.prompt(sid, "[bullpen BP-1] you, in Rex: wait a minute")
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(t3.next_update(), "sessionUpdate") == "tool_call")
+            t3.cancel(sid)
+            while !pressed() { std.time.sleep(std.time.millis(10)) }
+            let failed = cmd.acp.fake.oc_shell("call_2", "sleep 60", "error", "")
+            w.oc("BP-1", [
+                cmd.acp.fake.oc_step(21, [failed], true), cmd.acp.fake.oc_idle(22, "interrupted"),
+            ])
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "cancelled")
+            cmd.acp.fake.holds(any_status(a.updates, "failed"))
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates).contains("_Interrupted._"))
+            cmd.acp.fake.holds(w.cursor("BP-1") == after(22))
+        })
+    }
+}
+
+test "an_opencode_coordinators_news_from_its_wait_opens_a_turn_it_shows" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("c1")
+        w.oc("c1", cmd.acp.fake.oc_turn(1,
+            "You are the bullpen coordinator for /p.\nYour guide follows. Follow it from now on."))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, a) = t3.attached("c1")
+            cmd.acp.fake.holds(cmd.acp.fake.texts(a.updates)[0].starts_with("Attached to **c1**"))
+            let shell = "<background-result kind=\"shell\" id=\"sh_1\" state=\"completed\" "
+            shell.push("command=\"bullpen news --wait\">\n")
+            shell.push("bullpen · BP-1 is ready\n</background-result>")
+            let woke: bp.json.Value = .Dict([
+                bp.json.of("id", bp.json.text("msg_20")),
+                bp.json.of("type", bp.json.text("synthetic")),
+                bp.json.of("time", .Dict([bp.json.of("created", .Int(20))])),
+                bp.json.of("text", bp.json.text(shell)),
+                bp.json.of("metadata", .Dict([
+                    bp.json.of("source", bp.json.text("shell")),
+                    bp.json.of("shellID", bp.json.text("sh_1")),
+                    bp.json.of("state", bp.json.text("completed")),
+                    bp.json.of("exit", .Int(0)),
+                ])),
+            ])
+            let msgs: Vec<(i64, bp.json.Value)> = [
+                (20, woke),
+                cmd.acp.fake.oc_step(21, [cmd.acp.fake.oc_text("Reviewing BP-1.")], true),
+                cmd.acp.fake.oc_idle(22, "succeeded"),
+            ]
+            w.oc("c1", msgs)
+            let id = t3.prompt(sid, "[bullpen c1] bullpen: BP-1 is ready")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+            cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Reviewing BP-1."])
+            cmd.acp.fake.holds(w.cursor("c1") == after(22))
+        })
+    }
+}
+
+test "an_opencode_reviewers_latest_words_show_in_its_round" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        set_review(w, cmd.acp.fake.OC_REVIEWER, "opencode")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, "[bullpen attach BP-1]")
+            let _ = t3.answer(id)
+            let id = t3.prompt(sid, cmd.acp.marker.review("BP-1", 1))
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(t3.next_update(), "title") == "Review")
+            w.oc("reviewer", [
+                cmd.acp.fake.oc_typed(0, "review it"),
+                cmd.acp.fake.oc_step(1, [cmd.acp.fake.oc_text("Reading the diff.")], true),
+            ])
+            let u = t3.next_update()
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(u, "content.0.content.text") == "Reading the diff.")
+            approve(w, "approved")
+            let a = t3.answer(id)
+            cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+        })
+    }
+}
+
+test "what_the_person_types_reaches_an_opencode_workers_pane_and_its_turn_is_the_run" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("BP-1")
+        w.oc("BP-1", cmd.acp.fake.oc_turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            let id = typed_in_t3(mut t3, sid, "please rebase")
+            let ran = cmd.acp.fake.oc_shell("call_2", "git rebase main", "completed", "ok")
+            let later: Vec<(i64, bp.json.Value)> = [
+                cmd.acp.fake.oc_typed(20, "please rebase"),
+                cmd.acp.fake.oc_step(21, [ran], true),
+                cmd.acp.fake.oc_step(22, [cmd.acp.fake.oc_text("Rebased.")], true),
+                cmd.acp.fake.oc_idle(23, "succeeded"),
+            ]
+            scope {
+                let writer = fork { w.oc_later("BP-1", later, std.time.millis(40)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                let did = cmd.acp.fake.Stage.done()
+                cmd.acp.fake.holds(did.len() == 1 && did[0].what == "tell" && did[0].pane == "blk-w"
+                    && did[0].words == "please rebase")
+                cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["git rebase main"])
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates), ["Rebased."])
+                let e = cmd.acp.map.entry(w.repo, "BP-1")
+                cmd.acp.fake.holds(bp.json.cloned(e, "sent") == .Int(after(13).to_i64()))
+                cmd.acp.fake.holds(w.cursor("BP-1") == after(23))
+            }
+        })
+    }
+}
+
+test "a_message_typed_while_it_works_is_taken_in_the_same_turn" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.opencode("BP-1")
+        w.oc("BP-1", cmd.acp.fake.oc_turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, _) = t3.attached("BP-1")
+            w.oc("BP-1", cmd.acp.fake.oc_opening(2, "Coordinator: run the tests"))
+            let id = t3.prompt(sid, "[bullpen BP-1] coordinator: run the tests")
+            let later: Vec<(i64, bp.json.Value)> = [
+                cmd.acp.fake.oc_typed(22, "Also, say BANANA."),
+                cmd.acp.fake.oc_step(23, [cmd.acp.fake.oc_text("2 passed. BANANA")], true),
+                cmd.acp.fake.oc_idle(24, "succeeded"),
+            ]
+            scope {
+                let writer = fork { w.oc_later("BP-1", later, std.time.millis(40)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.holds(cmd.acp.fake.text_at(a.it, "result.stopReason") == "end_turn")
+                cmd.acp.fake.all_same(cmd.acp.fake.commands(a.updates), ["make test-2"])
+                cmd.acp.fake.all_same(cmd.acp.fake.texts(a.updates),
+                    ["> **you, in Rex:** Also, say BANANA.", "2 passed. BANANA"])
+                cmd.acp.fake.holds(w.cursor("BP-1") == after(24))
+            }
+        })
+    }
+}
+
+test "a_live_opencode_session_replays_its_turns_its_steer_and_its_sub_agents_reports" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let main = "ses_da3587b82ffeUeWx5J7rmVEQOS"
+        cmd.acp.fake.World.task(w, "agent", cmd.acp.fake.q("opencode"))
+        cmd.acp.fake.World.task(w, "chat", cmd.acp.fake.q(main))
+        let e = bp.chat.opencode_db.load(w.homes().opencode, main) ?? { assert false; .Null }
+        let messages: Vec<bp.json.Value> = if e is .Dict(o) {
+            match bp.json.list(o, "messages") {
+                .Some(all) => all.to_vec(),
+                .None => [],
+            }
+        } else {
+            []
+        }
+        let last: u64 = 10 * messages.len()
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, a) = t3.attached("BP-1")
+            let said = cmd.acp.fake.texts(a.updates)
+            cmd.acp.fake.holds(said.len() > 0
+                && said[0] == "Attached to **BP-1**, which runs in Rex. Its turns so far:")
+            let ran = cmd.acp.fake.commands(a.updates)
+            cmd.acp.fake.holds(ran.len() > 0 && ran[0] == "touch made-by-oc.txt && sleep 8 && echo finished")
+            cmd.acp.fake.holds(ran.contains("sleep 30 && echo slept"))
+            cmd.acp.fake.holds(said.contains("finished\n\nBANANA"))
+            cmd.acp.fake.holds(count_text(said, "_Interrupted._") == 2)
+            cmd.acp.fake.holds(w.cursor("BP-1") == after(last))
+        })
+    }
+}

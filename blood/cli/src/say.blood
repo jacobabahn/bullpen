@@ -1,0 +1,204 @@
+/// `say`: the person says something to a repo's coordinator, from any pane. It's typed
+/// into the coordinator's pane as if typed there, once its input is empty (as typed
+/// news waits), whatever the repo's news setting: it's the person talking, not news.
+/// From the chief's pane it's the chief talking: bullpen types `Chief: ` before its words
+/// (FROM_CHIEF), so the chief can't leave it out, and a message without it is the person's;
+/// and it goes in the chief's log (chief/gate.blood), and the chief waits on the
+/// coordinator's answer (chief/waits.blood). `say --chief`, from a coordinator's own pane, is
+/// the other way: a result of the chief's own work (chief/work.blood), which it hears as news
+/// (chief/replies.blood).
+namespace cmd.say
+
+/// `say`: type TEXT into a repo's coordinator's pane.
+pub fn cmd_say(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("say", argv, options())?
+    let st = cmd.steer.asked(a)?
+    let words = std.text.join(a.args("text"), " ")
+    if bp.rs.trim(words).is_empty() { fail bp.said("say what? give the words to type") }
+    let repo = cmd.go.repo_or_here((a.opt("--repo") ?? "").to_owned(), bp.Env.var("REX_BLOCK") ?? "")?
+    if a.flag("--chief") {
+        for other in ["--now", "--queued", "--others", "--coordinator"] {
+            if given(argv, other) {
+                fail bp.said("$other is for a message to a coordinator: `say --chief` sends the chief a result")
+            }
+        }
+        return to_the_chief(repo, words)?
+    }
+    cmd.persons.check_agents(repo, "typing to the coordinator as the person", cmd.persons.SAY)?
+    let chief = cmd.persons.chief_here()
+    let text = if chief { from_chief(words) } else { words }
+    let cid = which(repo, (a.opt("--coordinator") ?? "").to_owned())?
+    if chief { cmd.chief.gate.saying(repo, cid, text) }
+    if cmd.coordinators.calling_coordinator(repo) is .Some(me) && bp.json.s(me, "id") == cid {
+        fail bp.said("this is $cid's own pane: type it here")
+    }
+    let (there, c) = running(move repo, cid)?
+    let at = bp.timeutil.iso_now_micro()
+    let code = say_to(there, c, text, st)?
+    if chief { cmd.chief.waits.note(there, cid, text, at)? }
+    code
+}
+
+/// Coordinator cid's entry, its pane running: after a Rex restart its pane is found
+/// again first (its ID changed, and maybe its session's), so the repo comes back read
+/// anew. Fails when its pane is gone.
+pub fn running(
+    move repo: bp.repo.Repo,
+    cid: str,
+) -> (bp.repo.Repo, Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    if !cmd.coordinators.alive(cmd.coordinators.coordinator(repo, cid))? {
+        let was = cmd.coordinators.coordinator(repo, cid)
+        let session = if was is .Some(c) { bp.json.s(c, "session").to_owned() } else { "" }
+        cmd.go.relink.relink(mut repo, session)?
+        repo = bp.repo.Repo.new(repo.root)?
+    }
+    let found: Vec<bp.json.Field> = []
+    if cmd.coordinators.coordinator(repo, cid) is .Some(c) {
+        if cmd.coordinators.alive(.Some(c))? { found = c.to_vec() }
+    }
+    if found.is_empty() {
+        fail bp.said("$cid's pane in ${repo.name()} is gone: `bullpen up` there starts a coordinator again")
+    }
+    (repo, found)
+}
+
+/// The coordinator named, else the repo's only one.
+pub fn which(repo: bp.repo.Repo, named: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let ids = cmd.news.ids(repo)
+    let name = repo.name()
+    if ids.is_empty() { fail bp.said("$name has no coordinator: `bullpen up` there starts one") }
+    if !named.is_empty() {
+        if ids.contains(named) { return "$named" }
+        fail bp.said("$name has no coordinator $named; it has ${std.text.join(ids, ", ")}")
+    }
+    if ids.len() > 1 {
+        let all = std.text.join(ids, ", ")
+        fail bp.said("$name has ${ids.len()} coordinators ($all): say which with --coordinator")
+    }
+    ids[0].clone()
+}
+
+priv fn options() -> Vec<cmd.args.Arg> {
+    [
+        cmd.args.pos("text", .Many, "what to say"),
+        cmd.steer.now_flag(),
+        cmd.steer.queued_flag(),
+        cmd.steer.others_flag(),
+        cmd.args.flag(
+            "--chief",
+            "from a coordinator's own pane: send the chief a result of its own work (it hears it as news), say when a "
+                .concat("job ends long after its message"),
+        ),
+        cmd.args.value("--coordinator", "ID", "the coordinator (default: the repository's only one)"),
+        cmd.args.value(
+            "--repo",
+            "REPO",
+            "the repository (default: the pane's, else this folder's; this folder's too when "
+                .concat("the pane coordinates several)"),
+        ),
+    ]
+}
+
+priv fn given(argv: [str], flag: str) -> bool {
+    for a in argv {
+        if a == "--" { return false }
+        if a == flag || a.starts_with("$flag=") { return true }
+    }
+    false
+}
+
+priv fn to_the_chief(repo: bp.repo.Repo, text: str) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    if cmd.persons.chief_here() {
+        fail bp.said("this is the chief's own pane: `say --chief` is a coordinator's, to send the chief a result")
+    }
+    let c = cmd.coordinators.calling_coordinator(repo) ?? {
+        fail bp.said(
+            "only a coordinator of ${repo.name()} sends the chief a result, from its own pane: say it in your chat",
+        )
+    }
+    if !cmd.chief.started_here() {
+        fail bp.said("no chief has started on this machine: there's nobody to send it to")
+    }
+    let cid = bp.json.s(c, "id").to_owned()
+    if cmd.chief.work.refused(repo, cid, text) is .Some(why) { fail bp.said(why) }
+    let asked = cmd.chief.waits.take_answered(repo, c)?
+    let id = cmd.chief.replies.sent(repo, cid, asked, text)?
+    bp.println("sent to the chief as $id: it hears it as news")
+    0
+}
+
+priv fn from_chief(words: str) -> str {
+    if words.starts_with(cmd.chief.FROM_CHIEF) { words.clone() } else { "${cmd.chief.FROM_CHIEF}$words" }
+}
+
+/// What `say` says of a message held back from to's pane.
+priv fn held(hold: cmd.host.Hold, to: str) -> str {
+    match hold {
+        .Draft => "something is half-typed in $to's input: this is typed once it's empty",
+        .Menu => "$to is at a menu, where Enter would choose: this is typed once it's answered",
+    }
+}
+
+/// How long say_to waits for a delivery under way.
+priv const WAIT_FOR_A_DELIVERY: i64 = 2
+
+/// Type text into c's pane now, or, while something is half-typed there, once it's
+/// empty, and at a menu of Antigravity's, once that's answered (the watcher types it, as
+/// it does news; then nothing is sent now). With --queued it's typed already.
+pub fn say_to(
+    repo: bp.repo.Repo,
+    c: [bp.json.Field],
+    text: str,
+    st: cmd.steer.Steer,
+) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    let to = "$cid in ${repo.name()}"
+    let limit = std.time.seconds(WAIT_FOR_A_DELIVERY)
+    let got = try { bp.lock.take_within(cmd.news.delivery_lock(repo), limit)? } catch { e => fail bp.io(e) }
+    let hold: Option<cmd.host.Hold> = .None
+    match move got {
+        .Some(alone) => {
+            defer bp.lock.release(move alone)
+            let agent = cmd.host.Agent.of(c)
+            if st.queued {
+                bp.println(cmd.steer.send_queued(agent, text, to, st)?)
+                return 0
+            }
+            hold = agent.holds()?
+            if hold is .None {
+                let done = try type_now(agent, text, to, st)
+                return cmd.typing.typing(done)?
+            }
+        },
+        .None => {
+            let busy = "something is being typed to ${repo.name()}'s coordinators"
+            if st.queued {
+                fail bp.said("$busy, so nothing was pressed in $cid's pane: try again in a moment")
+            }
+            return leave_to_watcher(repo, cid, text, "$busy: this is typed into $cid's pane once that's done")?
+        },
+    }
+    if hold is .Some(h) { leave_to_watcher(repo, cid, text, held(h, to))? } else { 0 }
+}
+
+priv fn type_now(
+    agent: cmd.host.Agent,
+    text: str,
+    to: str,
+    st: cmd.steer.Steer,
+) needs { bp.Sys } fails { bp.Fail } {
+    if agent.tell(text)? is .Some(why) { fail bp.said("couldn't type into $to's pane: $why") }
+    bp.println(cmd.steer.typed(agent, text, "typed", to, st))
+}
+
+priv fn leave_to_watcher(
+    repo: bp.repo.Repo,
+    cid: str,
+    text: str,
+    said: str,
+) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let line = std.text.replace(std.text.replace(text, "\r\n", "\n"), "\n", cmd.news.LINE_BREAK)
+    let done = try cmd.news.type_news(repo, line, [cid.clone()])
+    if done is .Ok(_) { bp.println(said) }
+    cmd.typing.typing(done)?
+}

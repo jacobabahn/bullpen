@@ -1,0 +1,92 @@
+/// `_sharpness_sample`: the sample `bin/kitty-sharpness-check` places several ways, to
+/// see where drawn text loses its sharpness on screen. A PNG on standard output, black
+/// with white on it: a line of code drawn as the tour draws it (`Ink::cells`, at the
+/// cell's size, on its grid), then a row of one-pixel lines (upright at the left, across
+/// at the right), then a row of checkerboards (squares one pixel across at the left, two
+/// at the right). The image can be bigger than the cells it's drawn on (the check's
+/// image a pixel over its cells): the patterns fill it, the text stays on the grid.
+namespace cmd.stepper.look.sample
+
+const ARGS: [cmd.args.Arg; 5] = [
+    cmd.args.pos("cell_w", .One, "a cell's width, in pixels"),
+    cmd.args.pos("cell_h", .One, "a cell's height, in pixels"),
+    cmd.args.pos("w", .One, "the image's width, in pixels"),
+    cmd.args.pos("h", .One, "the image's height, in pixels"),
+    cmd.args.pos("text", .Many, "the line of code, drawn on the first row"),
+]
+
+pub fn cmd_sharpness_sample(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_sharpness_sample", argv, ARGS)?
+    let cw = num(a, "cell_w")?
+    let ch = num(a, "cell_h")?
+    let w = num(a, "w")?
+    let h = num(a, "h")?
+    let cell = draw.cut.Cell { w: cw, h: ch }
+    let text = std.text.join(a.args("text"), " ")
+    let .Some(pm) = sample(cell, w, h, text) else {
+        fail bp.said("can't make an image that size")
+    }
+    let png = draw.png.encode(pm)
+    try { std.sys.Stdio.write_out(png)? } catch { e => fail bp.io(e) }
+    0
+}
+
+priv fn num(a: cmd.args.Args, name: str) -> u32 fails { bp.Fail } {
+    let v = a.arg(name) ?? ""
+    let parsed: Option<u32> = try {
+        .Some(std.num.parse_u32(v)?)
+    } catch {
+        std.Malformed { .. } => .None,
+        std.Overflow { .. } => .None,
+    }
+    let .Some(n) = parsed else { fail bp.said("$name isn't a number of pixels: $v") }
+    if n == 0 { fail bp.said("$name isn't a number of pixels: $v") }
+    n
+}
+
+/// The sample, w by h pixels, on cells `cell` pixels across and high.
+pub fn sample(cell: draw.cut.Cell, w: u32, h: u32, text: str) -> Option<draw.skia.Pixmap> needs { bp.Sys } {
+    let fonts = draw.font.Fonts.builtin()
+    let ty = cmd.stepper.look.ink.Type.new(move fonts)
+    let sz = cmd.stepper.look.ink.Sizes.of(cell, ty)
+    let base = draw.theme.Theme.dark()
+    let th = draw.theme.Theme {
+        fg: draw.theme.rgb(255, 255, 255),
+        bg: draw.theme.rgb(0, 0, 0),
+        ..base
+    }
+    let ink = cmd.stepper.look.ink.Ink.new(move ty, th, sz)
+    if !ink.start(w, h, 0.0) { return .None }
+    ink.rect(0.0, 0.0, w.to_f32(), h.to_f32(), [0, 0, 0, 255])
+    let cols = (w / cell.w).to_u64()
+    ink.cells(text, .Mono, 0.0, 0.0, cols, [255, 255, 255, 255])
+    let pm = ink.finish()
+    let top = std.num.min(cell.h, h)
+    let y = top
+    while y < h {
+        let x: u32 = 0
+        while x < w {
+            if pattern(x, y - cell.h, w / 2, cell.h) {
+                let at = (y.to_u64() * w.to_u64() + x.to_u64()) * 4
+                pm.data[at] = 255
+                pm.data[at + 1] = 255
+                pm.data[at + 2] = 255
+                pm.data[at + 3] = 255
+            }
+            x += 1
+        }
+        y += 1
+    }
+    .Some(pm)
+}
+
+/// Whether pixel (x, y) of the patterns (y from their top) is white: in their first row
+/// a line upright every third pixel left of `mid`, across right of it; under that, a
+/// checkerboard of one-pixel squares left of `mid`, of two-pixel squares right of it.
+priv fn pattern(x: u32, y: u32, mid: u32, row: u32) -> bool {
+    if y < row {
+        if x < mid { x % 3 == 0 } else { y % 3 == 0 }
+    } else {
+        if x < mid { (x + y) % 2 == 0 } else { (x / 2 + y / 2) % 2 == 0 }
+    }
+}

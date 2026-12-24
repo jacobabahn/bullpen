@@ -1,0 +1,142 @@
+/// The line you type a tell or an answer on: the text, the cursor in it, and the
+/// editing keys. The picker and the tour stepper (`LineEdit` in cli/src/line_edit.rs) take
+/// the same keys.
+namespace board.edit
+
+@derive(Eq, Show)
+pub struct LineEdit {
+    pub chars: Vec<u32> = []
+    /// The cursor: how many characters are before it.
+    pub at: u64 = 0
+    /// The first character shown when the line is longer than its room: `shown`'s, kept by who draws.
+    pub from: u64 = 0
+}
+
+/// What's shown of a line: its text, the cursor's column in it, and its first character.
+@derive(Eq, Show)
+pub struct Shown {
+    pub text: str
+    pub cursor: u64
+    pub from: u64
+}
+
+pub fn LineEdit.of(text: str) -> LineEdit {
+    let e = LineEdit {}
+    e.paste(text)
+    e
+}
+
+pub fn LineEdit.text(e: LineEdit) -> str {
+    let out = ""
+    for c in e.chars { out.push(std.text.from_scalar(c)) }
+    out
+}
+
+/// Apply an editing key. False when it isn't one (enter, esc), which the caller handles.
+pub fn LineEdit.key(mut e: LineEdit, k: board.keys.Key) -> bool {
+    let ctrl = k.mods & board.keys.CONTROL != 0
+    let alt = k.mods & board.keys.ALT != 0
+    let word = ctrl || alt
+    match k.code {
+        .Left if word => { e.at = word_start(e); true },
+        .Right if word => { e.at = word_end(e); true },
+        .Left => { e.at = down(e.at); true },
+        .Right => { e.at = std.num.min(e.at + 1, e.chars.len()); true },
+        .Home => { e.at = 0; true },
+        .End => { e.at = e.chars.len(); true },
+        .Backspace if word => { e.cut(word_start(e), e.at); true },
+        .Backspace => { e.cut(down(e.at), e.at); true },
+        .Delete => { e.cut(e.at, std.num.min(e.at + 1, e.chars.len())); true },
+        .Char { c } if ctrl => match c {
+            'a' => { e.at = 0; true },
+            'e' => { e.at = e.chars.len(); true },
+            'b' => { e.at = down(e.at); true },
+            'f' => { e.at = std.num.min(e.at + 1, e.chars.len()); true },
+            'h' => { e.cut(down(e.at), e.at); true },
+            'w' => { e.cut(word_start(e), e.at); true },
+            'u' => { e.cut(0, e.at); true },
+            'k' => { e.cut(e.at, e.chars.len()); true },
+            _ => false,
+        },
+        .Char { c } if alt => match c {
+            'b' => { e.at = word_start(e); true },
+            'f' => { e.at = word_end(e); true },
+            'd' => { e.cut(e.at, word_end(e)); true },
+            _ => false,
+        },
+        .Char { c } => { e.insert([c]); true },
+        _ => false,
+    }
+}
+
+/// Pasted text, at the cursor: on one line, so a newline or a tab is a space
+/// (a pasted newline doesn't send it), and other control characters go.
+pub fn LineEdit.paste(mut e: LineEdit, text: str) {
+    let one = text.replace("\r\n", "\n")
+    let cs: Vec<u32> = []
+    for c: u32 in one.chars() {
+        if c == '\n' || c == '\r' || c == '\t' {
+            cs.push(32)
+        } else if !is_control(c) {
+            cs.push(c)
+        }
+    }
+    e.insert(cs)
+}
+
+priv fn is_control(c: u32) -> bool { c < 32 || (c >= 127 && c <= 159) }
+
+priv fn down(n: u64) -> u64 { if n > 0 { n - 1 } else { 0 } }
+
+priv fn LineEdit.insert(mut e: LineEdit, cs: [u32]) {
+    let tail = e.chars.slice(e.at, e.chars.len())
+    e.chars.truncate(e.at)
+    for c in cs { e.chars.push(c) }
+    for c in tail { e.chars.push(c) }
+    e.at += cs.len()
+}
+
+priv fn LineEdit.cut(mut e: LineEdit, from: u64, to: u64) {
+    let tail = e.chars.slice(to, e.chars.len())
+    e.chars.truncate(from)
+    for c in tail { e.chars.push(c) }
+    e.at = from
+}
+
+priv fn is_space(c: u32) -> bool { std.text.is_whitespace(std.text.Char(c)) }
+
+/// Where the word before the cursor starts (the spaces after it go with it).
+priv fn word_start(e: LineEdit) -> u64 {
+    let i = e.at
+    while i > 0 && is_space(e.chars[i - 1]) { i -= 1 }
+    while i > 0 && !is_space(e.chars[i - 1]) { i -= 1 }
+    i
+}
+
+priv fn word_end(e: LineEdit) -> u64 {
+    let n = e.chars.len()
+    let i = e.at
+    while i < n && is_space(e.chars[i]) { i += 1 }
+    while i < n && !is_space(e.chars[i]) { i += 1 }
+    i
+}
+
+/// What's shown in `room` columns. The shown part moves only when the cursor would leave it, as a
+/// shell's line does: whoever draws it keeps `from` in the line for the next time.
+pub fn LineEdit.shown(e: LineEdit, room: u64) -> Shown {
+    // the cursor takes a column of its own at the end
+    let room = std.num.max(room, 1)
+    let from = std.num.min(e.from, e.at)
+    while from < e.at && columns(e.chars, from, e.at) >= room { from += 1 }
+    let to = from
+    while to < e.chars.len() && columns(e.chars, from, to + 1) <= room { to += 1 }
+    let text = ""
+    for i in from..to { text.push(std.text.from_scalar(e.chars[i])) }
+    Shown { text, cursor: columns(e.chars, from, e.at), from }
+}
+
+priv fn columns(cs: [u32], from: u64, to: u64) -> u64 {
+    let w: u64 = 0
+    for i in from..to { w += bp.text.char_width(cs[i]) }
+    w
+}

@@ -1,0 +1,28 @@
+namespace cmd.events
+
+test "a prompt that only names its kind says nothing more" {
+    assert prompt_msg("permission", " Permission prompt ") == ""
+    assert prompt_msg("input", "INPUT") == ""
+    assert prompt_msg("permission", " Allow rm? ") == "Allow rm?"
+}
+
+test "prompt news says who is at what" {
+    assert prompt_news("BP-3", "permission", "Allow rm?") == "BP-3 is at a permission prompt: Allow rm?"
+    assert prompt_news("BP-3's reviewer", "question", "") == "BP-3's reviewer is at a prompt (question)"
+}
+
+test "only the quiet agent is unstuck" {
+    let stuck: Vec<bp.json.Field> = [bp.json.of("who", .Str("worker")), bp.json.of("since", .Str("x"))]
+    let t: Vec<bp.json.Field> = [bp.json.of("id", .Str("BP-1")), bp.json.of("stuck", .Dict(stuck))]
+    assert !unstick(mut t, "reviewer")
+    assert bp.json.has(t, "stuck")
+    assert unstick(mut t, "worker")
+    assert !bp.json.has(t, "stuck")
+    assert !unstick(mut t, "worker")
+}
+
+test "a role names its task first" {
+    assert role_task("BP-3 review") == "BP-3"
+    assert role_task("BP-3") == "BP-3"
+    assert role_task("") == ""
+}

@@ -1,0 +1,205 @@
+/// A line cut to a rectangle (tiny-skia's line_clipper.rs).
+namespace draw.skia.line_clipper
+
+const SCALAR_NEARLY_ZERO: f32 = 1.0 / 4096.0
+
+@inline
+priv fn is_nearly_zero(x: f32) -> bool {
+    x.abs() <= SCALAR_NEARLY_ZERO
+}
+
+/// Clip the line `src` to `clip`, ignoring segments wholly above or below it. Portions to the
+/// left or right become vertical segments on the clip's edge. Writes the `count` endpoints into
+/// `points` and returns how many there are (0, 2, 3 or 4); `can_cull_to_the_right` drops wholly
+/// right lines instead of keeping them on the right edge.
+pub fn clip(
+    src: [draw.skia.Point; 2],
+    clip: draw.skia.Rect,
+    can_cull_to_the_right: bool,
+    mut points: [draw.skia.Point; 4],
+) -> u64 {
+    let y0i: u64 = if src[0].y < src[1].y { 0 } else { 1 }
+    let y1i: u64 = 1 - y0i
+    if src[y1i].y <= clip.top {
+        return 0
+    }
+    if src[y0i].y >= clip.bottom {
+        return 0
+    }
+    let tmp = src
+    if src[y0i].y < clip.top {
+        tmp[y0i] = draw.skia.Point { x: sect_with_horizontal(src, clip.top), y: clip.top }
+    }
+    if tmp[y1i].y > clip.bottom {
+        tmp[y1i] = draw.skia.Point { x: sect_with_horizontal(src, clip.bottom), y: clip.bottom }
+    }
+    let x0i: u64 = if src[0].x < src[1].x { 0 } else { 1 }
+    let x1i: u64 = 1 - x0i
+    let reverse: bool = !(src[0].x < src[1].x)
+    let result: [draw.skia.Point; 4] = [draw.skia.ZERO; 4]
+    let line_count: u64 = 0
+    if tmp[x1i].x <= clip.left {
+        tmp[0].x = clip.left
+        tmp[1].x = clip.left
+        reverse = false
+        result[0] = tmp[0]
+        result[1] = tmp[1]
+        line_count = 1
+    } else if tmp[x0i].x >= clip.right {
+        if can_cull_to_the_right {
+            return 0
+        }
+        tmp[0].x = clip.right
+        tmp[1].x = clip.right
+        reverse = false
+        result[0] = tmp[0]
+        result[1] = tmp[1]
+        line_count = 1
+    } else {
+        let offset: u64 = 0
+        if tmp[x0i].x < clip.left {
+            result[offset] = draw.skia.Point { x: clip.left, y: tmp[x0i].y }
+            offset += 1
+            result[offset] = draw.skia.Point { x: clip.left, y: sect_clamp_with_vertical(tmp, clip.left) }
+        } else {
+            result[offset] = tmp[x0i]
+        }
+        offset += 1
+        if tmp[x1i].x > clip.right {
+            result[offset] = draw.skia.Point { x: clip.right, y: sect_clamp_with_vertical(tmp, clip.right) }
+            offset += 1
+            result[offset] = draw.skia.Point { x: clip.right, y: tmp[x1i].y }
+        } else {
+            result[offset] = tmp[x1i]
+        }
+        line_count = offset
+    }
+    if reverse {
+        for i in 0..=line_count {
+            points[line_count - i] = result[i]
+        }
+    } else {
+        for i in 0..=line_count {
+            points[i] = result[i]
+        }
+    }
+    line_count + 1
+}
+
+/// X where the horizontal line at `y` meets `src`.
+priv fn sect_with_horizontal(src: [draw.skia.Point; 2], y: f32) -> f32 {
+    let dy = src[1].y - src[0].y
+    if is_nearly_zero(dy) {
+        (src[0].x + src[1].x) * 0.5
+    } else {
+        let x0 = src[0].x.to_f64()
+        let y0 = src[0].y.to_f64()
+        let x1 = src[1].x.to_f64()
+        let y1 = src[1].y.to_f64()
+        let result = x0 + (y.to_f64() - y0) * (x1 - x0) / (y1 - y0)
+        pin_unsorted_f64(result, x0, x1).to_f32()
+    }
+}
+
+priv fn sect_clamp_with_vertical(src: [draw.skia.Point; 2], x: f32) -> f32 {
+    let y = sect_with_vertical(src, x)
+    pin_unsorted_f32(y, src[0].y, src[1].y)
+}
+
+/// Y where the vertical line at `x` meets `src`.
+priv fn sect_with_vertical(src: [draw.skia.Point; 2], x: f32) -> f32 {
+    let dx = src[1].x - src[0].x
+    if is_nearly_zero(dx) {
+        (src[0].y + src[1].y) * 0.5
+    } else {
+        let x0 = src[0].x.to_f64()
+        let y0 = src[0].y.to_f64()
+        let x1 = src[1].x.to_f64()
+        let y1 = src[1].y.to_f64()
+        let result = y0 + (x.to_f64() - x0) * (y1 - y0) / (x1 - x0)
+        result.to_f32()
+    }
+}
+
+priv fn pin_unsorted_f32(value: f32, limit0: f32, limit1: f32) -> f32 {
+    let lo = limit0
+    let hi = limit1
+    if hi < lo {
+        let t = lo
+        lo = hi
+        hi = t
+    }
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+priv fn pin_unsorted_f64(value: f64, limit0: f64, limit1: f64) -> f64 {
+    let lo = limit0
+    let hi = limit1
+    if hi < lo {
+        let t = lo
+        lo = hi
+        hi = t
+    }
+    if value < lo { lo } else if value > hi { hi } else { value }
+}
+
+/// Intersect the line segment against the rect. If there is a non-empty resulting segment,
+/// return true and set `into` to that segment; otherwise return false.
+pub fn intersect(src: [draw.skia.Point; 2], clip: draw.skia.Rect, mut into: [draw.skia.Point; 2]) -> bool {
+    let bounds = draw.skia.Rect.from_ltrb(
+        src[0].x.min(src[1].x),
+        src[0].y.min(src[1].y),
+        src[0].x.max(src[1].x),
+        src[0].y.max(src[1].y),
+    )
+    if bounds is .Some(b) {
+        if contains_no_empty_check(clip, b) {
+            into[0] = src[0]
+            into[1] = src[1]
+            return true
+        }
+        if nested_lt(b.right, clip.left, b.right - b.left)
+            || nested_lt(clip.right, b.left, b.right - b.left)
+            || nested_lt(b.bottom, clip.top, b.bottom - b.top)
+            || nested_lt(clip.bottom, b.top, b.bottom - b.top)
+        {
+            return false
+        }
+    }
+    let y0i: u64 = if src[0].y < src[1].y { 0 } else { 1 }
+    let y1i: u64 = 1 - y0i
+    let tmp = src
+    if tmp[y0i].y < clip.top {
+        tmp[y0i] = draw.skia.Point { x: sect_with_horizontal(src, clip.top), y: clip.top }
+    }
+    if tmp[y1i].y > clip.bottom {
+        tmp[y1i] = draw.skia.Point { x: sect_with_horizontal(src, clip.bottom), y: clip.bottom }
+    }
+    let x0i: u64 = if tmp[0].x < tmp[1].x { 0 } else { 1 }
+    let x1i: u64 = 1 - x0i
+    if tmp[x1i].x <= clip.left || tmp[x0i].x >= clip.right {
+        if tmp[0].x != tmp[1].x || tmp[0].x < clip.left || tmp[0].x > clip.right {
+            return false
+        }
+    }
+    if tmp[x0i].x < clip.left {
+        tmp[x0i] = draw.skia.Point { x: clip.left, y: sect_with_vertical(src, clip.left) }
+    }
+    if tmp[x1i].x > clip.right {
+        tmp[x1i] = draw.skia.Point { x: clip.right, y: sect_with_vertical(src, clip.right) }
+    }
+    into[0] = tmp[0]
+    into[1] = tmp[1]
+    true
+}
+
+priv fn nested_lt(a: f32, b: f32, dim: f32) -> bool {
+    a <= b && (a < b || dim > 0.0)
+}
+
+priv fn contains_no_empty_check(outer: draw.skia.Rect, inner: draw.skia.Rect) -> bool {
+    outer.left <= inner.left
+        && outer.top <= inner.top
+        && outer.right >= inner.right
+        && outer.bottom >= inner.bottom
+}

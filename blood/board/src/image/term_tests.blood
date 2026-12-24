@@ -1,0 +1,329 @@
+namespace board.image.term
+
+priv const DA: str = "\x1b[?62;22c"
+
+priv fn bytes_of(s: str) -> Vec<u8> {
+    let out: Vec<u8> = []
+    for i in 0..s.len() { out.push_byte(s.byte(i)) }
+    out
+}
+
+/// A script piece that gives these bytes.
+priv fn bs(s: str) -> Option<Vec<u8>> { .Some(bytes_of(s)) }
+
+priv fn script(pieces: [Option<Vec<u8>>]) -> Input {
+    let out: Vec<Option<Vec<u8>>> = []
+    for p in pieces { out.push(p.clone()) }
+    Input.Script(out)
+}
+
+priv fn keys_of(s: str) -> Vec<board.keys.Typed> {
+    let b = bytes_of(s)
+    keys(b.view_of())
+}
+
+/// A typed key from a code and modifiers.
+priv fn tk(code: board.keys.Code, mods: u8) -> board.keys.Typed {
+    .Key(board.keys.with(code, mods))
+}
+
+priv fn typed_ch(c: str) -> board.keys.Typed { .Key(board.keys.ch(c)) }
+
+priv fn esc() -> board.keys.Typed { tk(.Esc, 0) }
+
+/// Drain `late` to its end, pushing its keys and counting the quiet turns.
+priv fn run_drain(mut d: Drain, mut late: Input) -> (Vec<board.keys.Typed>, u64) needs { bp.Sys } {
+    let typed: Vec<board.keys.Typed> = []
+    let ticks: u64 = 0
+    while !d.done {
+        let got = d.step(mut late)
+        for t in move got { typed.push(t) }
+        if !d.done { ticks += 1 }
+    }
+    (typed, ticks)
+}
+
+test "the questions end with the device attributes" {
+    let q = draw.answers.questions(.Some(5))
+    assert q.starts_with("\x1b_Gi=5,")
+    assert q.contains("\x1b]10;?\x1b\\") && q.contains("\x1b]11;?\x1b\\")
+    assert q.contains("\x1b]4;1;?;2;?;3;?;4;?\x1b\\")
+    assert q.ends_with("\x1b[16t\x1b[c")
+    assert !draw.answers.questions(.None).contains("\x1b_G")
+}
+
+test "a terminal that draws images says ok to the query before its attributes" {
+    let said: Vec<u8> = b"\x1b_Gi=5;OK\x1b\\\x1b]10;rgb:ffff/ffff/ffff\x1b\\\x1b]11;rgb:0000/0000/0000\x07"
+    said.push_bytes(b"\x1b]4;1;rgb:cc/00/00\x1b\\\x1b]4;4;rgb:00/00/ee\x1b\\\x1b[6;34;16t")
+    said.push_bytes(b"\x1b[?62;22c")
+    let a = draw.answers.parse(said.view_of(), .Some(5))
+    assert a.graphics && a.done
+    assert a.said.fg == .Some(draw.theme.rgb(255, 255, 255))
+    assert a.said.bg == .Some(draw.theme.rgb(0, 0, 0))
+    assert a.said.palette.len() == 2
+    assert a.said.palette[0].index == 1 && a.said.palette[0].color == draw.theme.rgb(0xcc, 0, 0)
+    assert a.said.palette[1].index == 4 && a.said.palette[1].color == draw.theme.rgb(0, 0, 0xee)
+    assert a.cell == .Some(draw.cut.Cell { w: 16, h: 34 })
+    assert a.rest.is_empty()
+}
+
+test "a terminal that doesnt answers only its attributes" {
+    let a = draw.answers.parse(bytes_of(DA).view_of(), .Some(5))
+    assert !a.graphics && a.done
+    assert a.said == draw.theme.Said {}
+    let a = draw.answers.parse(b"\x1b_Gi=5;ENOTSUPPORTED:no\x1b\\\x1b[?1c", .Some(5))
+    assert !a.graphics && a.done
+    let a = draw.answers.parse(b"\x1b_Gi=6;OK\x1b\\\x1b[?1c", .Some(5))
+    assert !a.graphics
+}
+
+test "answers cut off wait for the rest and are never keys" {
+    let a = draw.answers.parse(b"\x1b_Gi=5;OK\x1b\\\x1b]10;rgb:ff", .Some(5))
+    assert a.graphics && !a.done
+    assert a.rest.is_empty() && a.whole == 11
+    let osc: Vec<u8> = b"\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\"
+    for cut in 1..osc.len() {
+        let a = draw.answers.parse(osc.view_of()[0..cut], .Some(5))
+        assert keys(a.rest.view_of()).is_empty()
+    }
+}
+
+test "an answer in pieces is read whole" {
+    provide { bp.Testing } {
+        let input = script([
+            bs("\x1b_Gi=5;O"), bs("K\x1b\\j\x1b]10;rgb:ff"), bs("ff/0000/0000\x1b\\"), bs(DA), bs("k"),
+        ])
+        let heard = read_answers(mut input, .Some(5))
+        assert heard.answers.graphics && heard.answers.done && heard.left.is_empty()
+        assert heard.answers.said.fg == .Some(draw.theme.rgb(255, 0, 0))
+        assert keys(heard.answers.rest.view_of()) == keys_of("j")
+    }
+}
+
+test "answers that come late are read to their end and only the keys passed on" {
+    provide { bp.Testing } {
+        let input = script([bs("r\x1b]11;rgb:1e1e/")])
+        let heard = read_answers(mut input, .Some(5))
+        assert !heard.answers.done
+        assert keys(heard.answers.rest.view_of()) == keys_of("r")
+        assert std.bytes.eq(heard.left.view_of(), b"\x1b]11;rgb:1e1e/")
+        let late = script([bs("1e1e/2e2e\x1b"), bs("\\g\x1b[?62c\x1b")])
+        let d = Drain { buf: heard.left, graphics: .Some(5) }
+        let (typed, _) = run_drain(mut d, mut late)
+        let want: Vec<board.keys.Typed> = []
+        want.push(typed_ch("g"))
+        want.push(esc())
+        assert typed == want
+    }
+}
+
+test "answers however late are read to their end" {
+    provide { bp.Testing } {
+        let pieces: Vec<Option<Vec<u8>>> = []
+        pieces.push(bs("j"))
+        for _ in 0..500 { pieces.push(.None) }
+        pieces.push(bs("\x1b]11;rgb:1e1e/1e1e/2e2e\x1b\\k"))
+        pieces.push(bs(DA))
+        let late = Input.Script(pieces)
+        let d = Drain { buf: [], graphics: .Some(5) }
+        let (typed, ticks) = run_drain(mut d, mut late)
+        assert typed == keys_of("jk")
+        assert ticks >= 500
+    }
+}
+
+test "an esc typed while the answers are late is passed on once nothing follows it" {
+    provide { bp.Testing } {
+        // typed alone: passed on after a quiet while, not held until the answers come
+        let late = script([bs("\x1b"), .None, .None, bs("\x1b]10;rgb:ff/ff/ff\x1b\\"), bs(DA)])
+        let typed: Vec<board.keys.Typed> = []
+        let d = Drain { buf: [], graphics: .Some(5) }
+        while !d.done {
+            let got = d.step(mut late)
+            for t in move got { typed.push(t) }
+            if !d.done { typed.push(.Paste("tick")) }
+        }
+        assert typed.len() >= 3
+        assert typed[0] == .Paste("tick") && typed[1] == esc() && typed[2] == .Paste("tick")
+        let escs: u64 = 0
+        for t in typed { if t == esc() { escs += 1 } }
+        assert escs == 1
+        // left over from the wait, the same
+        let late = script([.None, bs(DA)])
+        let d = Drain { buf: bytes_of("\x1b"), graphics: .Some(5) }
+        let (typed, _) = run_drain(mut d, mut late)
+        assert typed == [esc()]
+        // an answer's esc with its rest close behind is no key
+        let late = script([bs("\x1b"), bs("]11;rgb:00/00/00\x07"), bs(DA)])
+        let d = Drain { buf: [], graphics: .Some(5) }
+        let (typed, _) = run_drain(mut d, mut late)
+        assert typed.is_empty()
+    }
+}
+
+test "keys typed while the board asked are passed on" {
+    let a = draw.answers.parse(b"j\x1b_Gi=5;OK\x1b\\k\x1b[A\x1b[?1c", .Some(5))
+    assert a.done
+    let got = keys(a.rest.view_of())
+    assert got == [typed_ch("j"), typed_ch("k"), tk(.Up, 0)]
+}
+
+test "the keys read are letters enter esc ctrl arrows and paste" {
+    let got = keys_of("é\r\x7f\x04\x1b\x1b[6~\x1b[200~a\nb\x1b[201~L\x1b[99X")
+    assert got == [
+        typed_ch("é"),
+        tk(.Enter, 0),
+        tk(.Backspace, 0),
+        tk(.Char { c: 'd' }, board.keys.CONTROL),
+        esc(),
+        tk(.PageDown, 0),
+        .Paste("a\nb"),
+        tk(.Char { c: 'L' }, board.keys.SHIFT),
+    ]
+    assert keys_of("É") == [tk(.Char { c: 201 }, board.keys.SHIFT)]
+}
+
+test "alt with a key delete and modified arrows are passed on" {
+    let got = keys_of("\x1bb\x1bf\x1b\x7f\x1b[3~\x1b[1;3D\x1b[1;5C\x1b[Z\x1b\x1b")
+    let alt = board.keys.ALT
+    assert got == [
+        tk(.Char { c: 'b' }, alt),
+        tk(.Char { c: 'f' }, alt),
+        tk(.Backspace, alt),
+        tk(.Delete, 0),
+        tk(.Left, alt),
+        tk(.Right, board.keys.CONTROL),
+        tk(.BackTab, 0),
+        esc(),
+        esc(),
+    ]
+}
+
+test "the gate hands input to the answers and back" {
+    provide { bp.Testing } {
+        let gate = Gate.new()
+        assert !gate.wanted()
+        assert gate.want()
+        assert !gate.want() // asking already
+        assert gate.wanted()
+        scope {
+            let reader = fork {
+                gate.park()
+                gate.written()
+                assert !gate.open()
+                assert !gate.wanted()
+                gate.done()
+            }
+            while gate.wanted() { std.time.sleep(std.time.millis(1)) }
+            gate.asked()
+            reader.join_ok()
+        }
+        assert gate.open()
+    }
+}
+
+test "the board writing the questions before the reader waits doesnt strand it" {
+    provide { bp.Testing } {
+        let gate = Gate.new()
+        assert gate.want()
+        scope {
+            let reader = fork {
+                gate.park()
+                gate.written()
+                gate.done()
+            }
+            while gate.wanted() { std.time.sleep(std.time.millis(1)) }
+            gate.asked()
+            reader.join_ok()
+        }
+        assert gate.open()
+    }
+}
+
+test "the gate opens to keys again however the reader leaves the answers" {
+    provide { bp.Testing } {
+        let gate = Gate.new()
+        // the answers read
+        assert gate.want()
+        gate.park()
+        gate.asked()
+        assert !gate.open()
+        gate.done()
+        assert gate.open()
+        // the board gone before it heard
+        assert gate.want()
+        gate.park()
+        gate.done()
+        assert gate.open()
+        // reading the answers failed: the reader leaves by opening the gate again
+        assert gate.want()
+        scope {
+            let reader = fork {
+                gate.park()
+                gate.written()
+                assert gate.open()
+            }
+            while gate.wanted() { std.time.sleep(std.time.millis(1)) }
+            gate.done()
+            reader.join_ok()
+        }
+        assert gate.open()
+        assert gate.want() // the board can ask again
+    }
+}
+
+test "the board saying asked when the reader isnt parked changes nothing" {
+    provide { bp.Testing } {
+        let gate = Gate.new()
+        gate.asked()
+        assert gate.open()
+        assert gate.want()
+        gate.asked() // wanted, not yet parked
+        assert gate.wanted()
+    }
+}
+
+test "a late answer whose rest comes long after its esc gives no keys but that esc" {
+    provide { bp.Testing } {
+        let rests = [
+            "]11;rgb:1e1e/1e1e/2e2e\x1b\\", "_Gi=5;OK\x1b\\", "[6;34;16t", "[?62;22c",
+        ]
+        for rest in rests {
+            let pieces: Vec<Option<Vec<u8>>> = []
+            pieces.push(bs("\x1b"))
+            pieces.push(.None)
+            pieces.push(.None)
+            pieces.push(bs(rest))
+            pieces.push(bs("j"))
+            pieces.push(bs(DA))
+            let late = Input.Script(pieces)
+            let d = Drain { buf: [], graphics: .Some(5) }
+            let (typed, _) = run_drain(mut d, mut late)
+            assert typed == [esc(), typed_ch("j")]
+        }
+        // cut again: the rest of the rest comes later still
+        let late = script([bs("\x1b"), .None, .None, bs("]1"), bs("1;rgb:00/00/00\x07"), bs(DA)])
+        let d = Drain { buf: [], graphics: .Some(5) }
+        let (typed, _) = run_drain(mut d, mut late)
+        assert typed == [esc()]
+        // keys typed after the esc are keys
+        let late = script([bs("\x1b"), .None, .None, bs("g"), bs(DA)])
+        let d = Drain { buf: [], graphics: .Some(5) }
+        let (typed, _) = run_drain(mut d, mut late)
+        assert typed == [esc(), typed_ch("g")]
+    }
+}
+
+priv fn goes(s: str) -> bool {
+    let b = bytes_of(s)
+    goes_on(b.view_of())
+}
+
+test "what goes on like an answer" {
+    for s in ["]", "]1", "]11;rgb", "_", "_G", "[", "[?", "[6", "[6;34;16t", "[?62c"] {
+        assert goes(s)
+    }
+    for s in ["g", "]a", "_a", "[A", "[1;3D", "[3~", "[60", "\x1b"] {
+        assert !goes(s)
+    }
+}

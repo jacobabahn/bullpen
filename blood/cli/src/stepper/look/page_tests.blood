@@ -1,0 +1,96 @@
+namespace cmd.stepper.look.page
+
+const PATCH: str = "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,2 +1,2 @@\n-fn a() {}\n+fn b() {}\n x\n"
+
+priv fn make_step(move comments: Vec<str>) -> Page {
+    Page.Step(Step {
+        title: "The score gets a `fourth` word",
+        refs: [Ref { file: "cli/src/a.rs", lines: ["1–2"] }],
+        note: "`Score` gains `worth`.",
+        comments,
+        files: cmd.stepper.look.code.parse(PATCH),
+    })
+}
+
+/// A 1× cell's pixels.
+const CELL: draw.cut.Cell = draw.cut.Cell { w: 8, h: 17 }
+
+priv fn drawn(page: Page, th: draw.theme.Theme) -> (f32, draw.skia.Pixmap) needs { bp.Sys } {
+    let fonts = draw.font.Fonts.builtin()
+    let ty = cmd.stepper.look.ink.Type.new(move fonts)
+    let sz = cmd.stepper.look.ink.Sizes.of(CELL, ty)
+    let ink = cmd.stepper.look.ink.Ink.new(move ty, th, sz)
+    assert ink.start(1280, 1, 0.0)
+    let h = draw(mut ink, page)
+    let fonts2 = draw.font.Fonts.builtin()
+    let ty2 = cmd.stepper.look.ink.Type.new(move fonts2)
+    let sz2 = cmd.stepper.look.ink.Sizes.of(CELL, ty2)
+    let ink2 = cmd.stepper.look.ink.Ink.new(move ty2, th, sz2)
+    assert ink2.start(1280, h.ceil().to_u32(), 0.0)
+    assert draw(mut ink2, page) == h
+    let pm = ink2.finish()
+    (h, pm)
+}
+
+priv fn px(pm: draw.skia.Pixmap, x: u32, y: u32) -> [u8; 4] {
+    draw.skia.Pixmap.straight(pm, x, y)
+}
+
+test "a comment is an amber card and makes the page taller" {
+    provide { bp.Sys } {
+        let th = draw.theme.Theme.dark()
+        let (bare, _) = drawn(make_step([]), th)
+        let (with, pm) = drawn(make_step(["Say which word failed."]), th)
+        assert (with > bare + 20.0)
+        // the card's bar, at the margin (five cells), in the terminal's yellow, somewhere down the page
+        let x = 5 * CELL.w + 1
+        let y: Option<u32> = .None
+        for row in 0..pm.h {
+            let p = px(pm, x, row)
+            if p[0] == th.yellow.r && p[1] == th.yellow.g && p[2] == th.yellow.b {
+                y = .Some(row)
+                break
+            }
+        }
+        assert y.is_some()
+    }
+}
+
+test "the page is clear where nothing is drawn" {
+    provide { bp.Sys } {
+        let (_, pm) = drawn(make_step([]), draw.theme.Theme.light())
+        assert px(pm, 2, 2)[3] == 0
+    }
+}
+
+test "the end page lists the comments or says there are none" {
+    provide { bp.Sys } {
+        let th = draw.theme.Theme.dark()
+        let none = Page.End(End { tid: "BP-3", steps: 4, comments: [] })
+        let some = Page.End(End {
+            tid: "BP-3",
+            steps: 4,
+            comments: [
+                Said { step: "1", title: "One", text: "Fix this." },
+                Said { step: "3", title: "`Three`", text: "And that." },
+            ],
+        })
+        let (h0, _) = drawn(none, th)
+        let (h2, _) = drawn(some, th)
+        assert (h2 > h0 + 50.0)
+    }
+}
+
+test "a step with no code says so" {
+    provide { bp.Sys } {
+        let page = Page.Step(Step {
+            title: "Docs",
+            refs: [],
+            note: "",
+            comments: [],
+            files: [],
+        })
+        let (h, _) = drawn(page, draw.theme.Theme.dark())
+        assert (h > 50.0 && h < 200.0)
+    }
+}

@@ -2,8 +2,8 @@
 file can reach (docs/tests.md). `tests/run.py --changed` runs those; the table here is the
 only place that says it.
 
-A unit is a Python test module ("test_web"), a crate ("bullpen-web"), or PAGE, the checks
-of bullpen web's page in Chromium (tests/page/). A path the table doesn't know affects
+A unit is a Python test module ("test_web"), a crate ("bullpen-web"), BLOOD, the tests of
+blood/, or PAGE, the checks of bullpen web's page in Chromium (tests/page/). A path the table doesn't know affects
 every unit, so a file nobody thought of is never left out; tests/test_affected.py says when
 a file has no row.
 """
@@ -19,12 +19,13 @@ ROOT = Path(__file__).resolve().parent.parent
 PYTHON = ["test_*"]  # every Python module
 EVERYTHING = None
 PAGE = "page"
+BLOOD = "blood"
 # with every change, as any file can break them: a page of the docs links to files all over
 # and the rules name them; a new file needs a row here, and a test module may read another; any has comments
 ALWAYS = {"test_docs", "test_affected", "test_comments", "test_repo"}
 SINCE_BASE = {"test_comments", "test_repo"}
 
-# (a path, or a folder with its slash; the Python modules; the crates, and PAGE). The longest one
+# (a path, or a folder with its slash; the Python modules; the crates, BLOOD and PAGE). The longest one
 # that matches a path counts. What follows by itself is added by Units.of: the crates that
 # depend on a crate, the modules that import a module or have a file's name in quotes, and ALWAYS.
 ROWS = [
@@ -39,14 +40,19 @@ ROWS = [
     ("tests/changed.py", EVERYTHING),
     ("tests/model.py", [], []),
     ("tests/fakes/", EVERYTHING),
-    # the Python tests run the command line, which is built from these three
-    ("core/", PYTHON, ["bullpen-core"]),
-    ("draw/", PYTHON, ["bullpen-draw"]),
-    ("cli/", PYTHON, ["bullpen-cli"]),
+    ("bin/bullpen-blood", EVERYTHING),
+    # the Python tests run the command line and bullpen web, which are built from these
+    ("blood/", PYTHON, [BLOOD]),
+    ("blood/board/", ["test_cli"], [BLOOD]),
+    ("blood/web/", ["test_web*"], [BLOOD]),
+    # the Rust: Python and Blood tests read its fixtures
+    ("core/", PYTHON, ["bullpen-core", BLOOD]),
+    ("draw/", PYTHON, ["bullpen-draw", BLOOD]),
+    ("cli/", PYTHON, ["bullpen-cli", BLOOD]),
     # test_become_ready in cli reads the board's source, test_cli every module's header
     ("board/", ["test_cli"], ["bullpen-board", "bullpen-cli"]),
     ("web/", ["test_web*", "test_cli", "test_format"], ["bullpen-web"]),
-    ("web/src/page/", ["test_web*"], ["bullpen-web", PAGE]),  # built into bullpen-web
+    ("web/src/page/", ["test_web*"], ["bullpen-web", BLOOD, PAGE]),  # built into bullpen-web
     ("tests/page/", [], [PAGE]),
     # read by the command line as it runs; no Rust test reads them
     ("bin/bullpen", PYTHON, []),
@@ -56,7 +62,7 @@ ROWS = [
     ("bin/kitty-limit-check", [], []),
     ("bin/kitty-quota-check", [], []),
     ("bin/kitty-sharpness-check", [], []),
-    ("install.sh", ["test_cargo", "test_self_update", "test_board_build"], []),
+    ("install.sh", ["test_blood", "test_cargo", "test_self_update", "test_board_build"], []),
     ("tests/fixtures/askuser/", ["test_web_act"], []),
     ("tests/comments.py", [], []),
     ("tests/lexers.py", [], []),
@@ -70,6 +76,7 @@ ROWS = [
     ("GLOSSARY.md", [], []),
     ("README.md", [], []),
     ("rustfmt.toml", ["test_format"], []),
+    ("bench/", [], []),
     ("desktop/", [], []),
     ("opencode-desktop/", [], []),
     ("ios/", [], []),
@@ -77,10 +84,12 @@ ROWS = [
 OWN_WORKSPACES = ("desktop/",)
 
 FEATURES = ".claude/skills/verify-bullpen/features/"
-MAPS = [("cli/", "task-lifecycle.md"), ("cli/src/acp/", "t3-acp.md"), ("board/", "board.md"), ("web/", "web.md"),
-        ("cli/src/agy_", "agy.md"), ("cli/src/screen/agy", "agy.md"), ("cli/src/chief/agy", "agy.md"),
-        ("core/src/chat/agy", "agy.md"), ("cli/src/opencode", "opencode.md"), ("cli/src/screen/opencode", "opencode.md"),
-        ("cli/src/limit_opencode", "opencode.md"), ("core/src/chat/opencode", "opencode.md")]
+MAPS = [("blood/cli/", "task-lifecycle.md"), ("blood/cli/src/acp/", "t3-acp.md"), ("blood/board/", "board.md"),
+        ("blood/web/", "web.md"), ("web/", "web.md"),
+        ("blood/cli/src/agy_", "agy.md"), ("blood/cli/src/screen/agy", "agy.md"), ("blood/cli/src/chief/agy", "agy.md"),
+        ("blood/core/src/chat/agy", "agy.md"), ("blood/cli/src/opencode", "opencode.md"),
+        ("blood/cli/src/screen/opencode", "opencode.md"), ("blood/cli/src/limit_opencode", "opencode.md"),
+        ("blood/core/src/chat/opencode", "opencode.md")]
 
 
 def maps(paths):
@@ -124,7 +133,7 @@ class Units:
             self.needs[module] = set(re.findall(r"(?m)^\s*(?:from|import) (test_\w+)", text)) & set(texts)
             for word in re.findall(r"""["']([^"'\s]+)["']""", text):
                 self.named.setdefault(word.rsplit("/", 1)[-1], set()).add(module)
-        self.every = frozenset([*self.modules, *self.crates, PAGE])
+        self.every = frozenset([*self.modules, *self.crates, BLOOD, PAGE])
 
     def of(self, path):
         """The units a change to this file can affect."""

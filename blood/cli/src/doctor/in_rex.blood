@@ -1,0 +1,105 @@
+/// doctor's checks of bullpen's parts in Rex: its keys, and the watcher.
+namespace cmd.doctor.in_rex
+
+const KEY_ACTIONS: [str; 6] = [
+    "bullpen_next",
+    "bullpen_board",
+    "bullpen_coordinator",
+    "bullpen_jump",
+    "bullpen_mission",
+    "bullpen_chief",
+]
+
+/// Rex lists the actions its config defines.
+pub fn check_keys() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let r = bp.paths.rex()
+    if bp.proc.which(r) is .None {
+        return ("skip", "can't tell without rex")
+    }
+    let p = cmd.rex.actions()?
+    let parsed = bp.json.parse(p.stdout) ?? .Null
+    let actions: Option<Vec<bp.json.Value>> = if p.ok() && parsed is .Dict(o) {
+        if bp.json.list(o, "actions") is .Some(items) { .Some(items.to_vec()) } else { .None }
+    } else {
+        .None
+    }
+    let .Some(actions) = actions else {
+        return ("skip", "can't tell: `rex actions --json` didn't list the actions")
+    }
+    let missing: Vec<str> = []
+    for a in KEY_ACTIONS {
+        if named_index(actions, a) is .None { missing.push(a.clone()) }
+    }
+    if !missing.is_empty() && missing.len() < KEY_ACTIONS.len() {
+        // the line is in the config, but Rex loaded keys.lua before it had these
+        return (
+            "fail",
+            "${std.text.join(missing, ", ")} missing: Rex loaded an older keys.lua. Run `rex config reload`",
+        )
+    }
+    if !missing.is_empty() {
+        return ("fail", "not in your Rex config: run `bullpen keys --install`")
+    }
+    let at: u64 = named_index(actions, KEY_ACTIONS[0]) ?? {
+        let first: u64 = 0
+        for i in 0..actions.len() {
+            if actions[i] is .Dict(_) {
+                first = i
+                break
+            }
+        }
+        first
+    }
+    let source: str = if actions[at] is .Dict(o) && bp.json.get(o, "source") is .Some(v) && bp.json.truthy(v) {
+        bp.json.py_str(v)
+    } else {
+        ""
+    }
+    let colon = source.rfind(":") ?? source.len()
+    let src: view str = if colon < source.len() { source[..colon] } else { source[..] }
+    ("ok", if src.is_empty() { "set up" } else { "set up, from $src" })
+}
+
+priv fn named_index(actions: [bp.json.Value], name: str) -> Option<u64> {
+    let found: Option<u64> = .None
+    for i in 0..actions.len() {
+        if actions[i] is .Dict(o) {
+            if bp.json.get(o, "name") is .Some(.Str(n)) && n == name { found = .Some(i) }
+        }
+    }
+    found
+}
+
+priv fn same_value(a: bp.json.Value, b: bp.json.Value) -> bool { a == b }
+
+pub fn check_watcher() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let w = cmd.watcher.watcher_record()?
+    if !bp.json.yes(w, "block") {
+        return ("fail", "never started: run `bullpen up`")
+    }
+    let block = if bp.json.get(w, "block") is .Some(v) { bp.json.py_str(v) } else { "" }
+    let session = if bp.json.get(w, "session") is .Some(v) { bp.json.py_str(v) } else { "" }
+    if !cmd.rex.alive(session, block)? {
+        return ("fail", "not running (its pane $block is gone): run `bullpen up`")
+    }
+    // against the copy of bullpen it runs: this one, unless its record names another
+    let copy: str = cmd.watcher.watcher_copy(w) ?? bp.paths.home()
+    let other = !cmd.copies.same(copy, bp.paths.home())
+    if !cmd.copies.there(copy) {
+        return (
+            "fail",
+            "running ($block), but from a copy of bullpen that is gone ($copy): run `bullpen up`",
+        )
+    }
+    let stamp = cmd.watcher.watcher_stamp_of(copy)?
+    let stale: bool = if bp.json.at(w, "stamp") is .Some(have) { !same_value(have, stamp) } else { true }
+    if stale {
+        let whose = if other { " (it runs another copy of bullpen: $copy)" } else { "" }
+        return (
+            "fail",
+            "running ($block), but from an older watch.lua or bullpen: run `bullpen up` to restart it$whose",
+        )
+    }
+    let whose = if other { ", from another copy of bullpen ($copy)" } else { "" }
+    ("ok", "running and current, $block$whose")
+}

@@ -1,0 +1,372 @@
+/// Where a worker's, reviewer's or diff's pane lives: one placement
+/// each, with the same steps (place, show, hide, find), so the code that makes, shows,
+/// hides or finds a pane again never asks which one it is (docs/code.md, "Where a pane
+/// lives"). Here: `place`, `show`, `hide`, `find`, `gather` (keeping each pane home),
+/// where a pane is now (`placement_at`) and where a new one goes (`for_new`). A
+/// placement that does more than focus has a file of its own: float.rs, tab.rs,
+/// background.rs.
+///
+/// A view is the session's, as `rex_view` gives it (None when Rex can't say). Finding a
+/// background pane notes the session's detached blocks in it ("detached"), and making a
+/// workers tab notes the tab ("tabs"), so a view is passed on to be added to.
+namespace cmd.panes
+
+/// A session's view and what's noted beside it: what Rex says (rex_view: None when it can't), the
+/// detached blocks once they're asked for, and the workers tabs made since, window IDs by label.
+pub struct View {
+    pub rex: Option<Vec<bp.json.Field>> = .None
+    pub detached: Option<Vec<bp.json.Value>> = .None
+    pub tabs: Vec<bp.json.Field> = []
+}
+
+/// One way a pane can live. A pane bullpen placed is found again in the session's view,
+/// by its ID, else its label (an older Rex's restart gave it a new ID).
+@derive(Copy, Eq)
+pub enum Placement {
+    /// A minimized floating pane (a capsule) in the window of its task's coordinator:
+    /// `go` brings it up, the hide key minimizes it again.
+    Float
+    /// A capsule in its coordinator's workers tab (tab.rs).
+    Tab
+    /// A tab of its own. Shown by focusing it; the hide key has nothing to do there.
+    Tabs
+    /// A detached block: running, but in no tab (background.rs).
+    Background
+}
+
+pub fn Placement.name(p: Placement) -> str {
+    match p {
+        .Float => "float",
+        .Tab => "tab",
+        .Tabs => "tabs",
+        .Background => "background",
+    }
+}
+
+/// The placement by its name (a setting's or a task's), or None.
+pub fn Placement.named(name: str) -> Option<Placement> {
+    match name {
+        "float" => .Some(.Float),
+        "tab" => .Some(.Tab),
+        "tabs" => .Some(.Tabs),
+        "background" => .Some(.Background),
+        _ => .None,
+    }
+}
+
+/// Is it a capsule? `gather` keeps those in their coordinator's tab.
+pub fn Placement.floats(p: Placement) -> bool { p == .Float || p == .Tab }
+
+priv fn Placement.gathers(p: Placement) -> bool { p.floats() }
+
+/// Start argv in task t's worktree, in a new pane labelled label, and return its
+/// block. hint: it's an agent's pane, which the hide key puts away; focus: show it now.
+pub fn Placement.place(
+    p: Placement,
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    label: str,
+    argv: [str],
+    hint: bool,
+    focus: bool,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    match p {
+        .Float => cmd.panes.float.place(repo, t, session, spec(t, label, argv, hint))?,
+        .Tab => cmd.panes.tab.place(repo, t, session, spec(t, label, argv, hint))?,
+        .Tabs => cmd.rex.rex_run(session, bp.json.py_str(bp.json.cloned(t, "worktree")), label, argv, focus)?,
+        .Background => cmd.panes.background.place(repo, session, spec(t, label, argv, hint), focus)?,
+    }
+}
+
+/// Bring up the pane at where (find's). False if the caller should focus it.
+pub fn Placement.show(
+    p: Placement,
+    repo: bp.repo.Repo,
+    session: str,
+    at: cmd.rex.Where,
+    mut seen: cmd.panes.View,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    match p {
+        .Float | .Tab => cmd.panes.float.show(session, at)?,
+        .Tabs => {
+            cmd.rex.rex_focus(session, at.block)?
+            true
+        }
+        .Background => cmd.panes.background.show(repo, session, at, mut seen)?,
+    }
+}
+
+/// Put the pane at where away. False if this placement has no away to put it.
+pub fn Placement.hide(p: Placement, session: str, at: cmd.rex.Where) -> bool needs { bp.Sys } fails { bp.Fail } {
+    match p {
+        .Float | .Tab => cmd.panes.float.hide(session, at)?,
+        .Tabs => false,
+        .Background => cmd.panes.background.hide(session, at)?,
+    }
+}
+
+/// gather: the pane is in another tab than its coordinator's (c, at home): move it
+/// there. The window it left, else None.
+priv fn Placement.keep_home(
+    p: Placement,
+    repo: bp.repo.Repo,
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    c: [bp.json.Field],
+    home: cmd.rex.Where,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    match p {
+        .Float => cmd.panes.float.keep_home(session, mut seen, block, c, home)?,
+        .Tab => cmd.panes.tab.keep_home(repo, session, mut seen, block, c)?,
+        _ => .None,
+    }
+}
+
+/// Where a detached block is, as find gives it: in no window, on no layer.
+pub fn detached(block: str) -> cmd.rex.Where {
+    cmd.rex.Where { window: .None, layer: [bp.json.of("kind", .Str("detached"))], block: block.clone() }
+}
+
+/// A list of numbers, as Rex takes a pane's bounds.
+pub fn bounds(of: [f64; 4]) -> bp.json.Value { .List([.Float(of[0]), .Float(of[1]), .Float(of[2]), .Float(of[3])]) }
+
+pub fn float_bounds() -> bp.json.Value { bounds(bp.settings.FLOAT_BOUNDS) }
+
+/// The terminal block a placement makes for task t (the hint: the hide key's, in its label).
+priv fn spec(t: [bp.json.Field], label: str, argv: [str], hint: bool) -> bp.json.Value needs { bp.Sys } {
+    let cwd = bp.json.py_str(bp.json.cloned(t, "worktree"))
+    .Dict([
+        bp.json.of("flavor", .Str(bp.settings.TERMINAL)),
+        bp.json.of("label", .Str("$label${if hint { cmd.rex.labels.HIDE_HINT } else { "" }}")),
+        bp.json.of("options", cmd.rex.terminal(argv, cwd)),
+    ])
+}
+
+/// A block in the tab a background pane comes up over: its task's coordinator's, else
+/// the primary coordinator's, else whatever has focus in the active window.
+pub fn anchor_for(
+    repo: bp.repo.Repo,
+    seen: [bp.json.Field],
+    block: str,
+) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if owner_task(repo, block)? is .Some(t) {
+        let c = cmd.coordinators.home_of(repo, t)?
+        if cmd.rex.find_pane(.Some(seen), bp.json.s(c, "block"), "").is_some() { return .Some(text(c, "block")) }
+    }
+    let first: Vec<bp.json.Field> = if cmd.coordinators.primary(repo) is .Some(c) { c.to_vec() } else { [] }
+    if cmd.rex.find_pane(.Some(seen), bp.json.s(first, "block"), "").is_some() { return .Some(text(first, "block")) }
+    focused_block(seen)
+}
+
+/// The block that has focus in the view's active window, if it says.
+priv fn focused_block(seen: [bp.json.Field]) -> Option<str> {
+    let active = bp.json.cloned(seen, "active_window_id")
+    for w in cmd.rex.dicts(seen, "windows") {
+        if bp.json.at(w, "window_id") is .Some(id) && id == active {
+            return if bp.json.get(w, "focused_block_id") is .Some(b) { .Some(bp.json.py_str(b)) } else { .None }
+        }
+    }
+    .None
+}
+
+/// The block of the task's worker or reviewer pane ("" for none).
+pub fn block_of(t: [bp.json.Field], who: str) -> str {
+    let (_, block) = cmd.agents.pane(t, who)
+    block
+}
+
+priv fn reviewer_block(t: [bp.json.Field]) -> str { text(bp.json.obj(t, "review"), "block") }
+
+priv fn owner_task(
+    repo: bp.repo.Repo,
+    block: str,
+) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    for t in repo.tasks()? {
+        if block == block_of(t, "worker") || block == reviewer_block(t) { return .Some(t.clone()) }
+    }
+    .None
+}
+
+/// The value at key as the str a block is ("" for none).
+priv fn text(o: [bp.json.Field], key: str) -> str {
+    if bp.json.get(o, key) is .Some(v) { bp.json.py_str(v) } else { "" }
+}
+
+priv fn setting(repo: bp.repo.Repo, key: str) -> Option<Placement> { Placement.named(bp.json.s(repo.cfg, key)) }
+
+/// The placement for a new pane of task t's: role is "worker", "reviewer" or "diff".
+/// Workers go where the task's own choice (`start --pane`) says, else the `workers`
+/// setting; reviewers follow the `reviewers` setting, or with "same" the workers'. A
+/// diff floats, or gets a tab when workers get one each: never in the background, since
+/// it's made to be looked at.
+pub fn for_new(repo: bp.repo.Repo, t: [bp.json.Field], role: str) -> Placement {
+    let own = Placement.named(bp.json.s(t, "placement"))
+    let workers = own ?? (setting(repo, "workers") ?? .Float)
+    if role == "diff" { return if workers == .Tabs { .Tabs } else { .Float } }
+    if role == "reviewer" && bp.json.s(repo.cfg, "reviewers") != "same" {
+        return setting(repo, "reviewers") ?? .Background
+    }
+    workers
+}
+
+/// The placement task t's worker or reviewer pane was made with: recorded since
+/// background panes came; before that, workers and reviewers followed `workers`.
+pub fn made_with(repo: bp.repo.Repo, t: [bp.json.Field], role: str) -> Placement {
+    if Placement.named(cmd.agents.placed(t, role)) is .Some(p) { return p }
+    if repo.cfg_str("workers") == "tabs" { .Tabs } else { .Float }
+}
+
+/// The placement that shows and hides a pane, by where it is now (find's), not by the
+/// setting: a pane started before the setting changed keeps the way it was placed. A
+/// background pane that's up floats like a capsule: made says which it is.
+pub fn placement_at(at: Option<cmd.rex.Where>, made: Option<Placement>) -> Option<Placement> {
+    let .Some(there) = at else { return .None }
+    if made == .Some(.Background) || there.kind() == "detached" { return .Some(.Background) }
+    if there.kind() != "floating" { return .Some(.Tabs) }
+    .Some(if made is .Some(m) && m.floats() { m } else { .Float })
+}
+
+/// The placement block (a worker's or reviewer's pane) was made with, or None.
+priv fn made(repo: bp.repo.Repo, block: str) -> Option<Placement> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(t) = owner_task(repo, block)? else { return .None }
+    .Some(made_with(repo, t, if block_of(t, "worker") == block { "worker" } else { "reviewer" }))
+}
+
+/// Start a pane for task t where its role's placement puts it: (block, the placement's
+/// name), which the caller records with the pane.
+pub fn place(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    session: str,
+    label: str,
+    argv: [str],
+    role: str,
+    hint: bool,
+    focus: bool,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let p = for_new(repo, t, role)
+    (p.place(repo, t, session, label, argv, hint, focus)?, p.name())
+}
+
+/// Where a worker's or reviewer's pane is, by ID, else by label, wherever it lives, or
+/// None. A detached one has no window, and its layer's kind is "detached".
+pub fn find(
+    session: str,
+    mut seen: cmd.panes.View,
+    block: str,
+    label: str,
+) -> Option<cmd.rex.Where> needs { bp.Sys } fails { bp.Fail } {
+    // the view, as a tab's would be looked through; then the detached blocks
+    if cmd.rex.find_pane(cmd.rex.lent(seen.rex), block, label) is .Some(hit) { return .Some(hit) }
+    cmd.panes.background.find(session, mut seen, block, label)?
+}
+
+priv fn mine(repo: bp.repo.Repo) -> Set<str> needs { bp.Sys } fails { bp.Fail } {
+    let out: Set<str> = Set.new()
+    for t in repo.tasks()? {
+        let worker = block_of(t, "worker")
+        if !worker.is_empty() { let _ = out.insert(worker) }
+        let reviewer = reviewer_block(t)
+        if !reviewer.is_empty() { let _ = out.insert(reviewer) }
+    }
+    out
+}
+
+/// Put away every worker's or reviewer's pane that floats over a tab, but not the pane
+/// keep (a block): a capsule is minimized, a background pane detached.
+priv fn put_away_others(
+    repo: bp.repo.Repo,
+    session: str,
+    seen: [bp.json.Field],
+    keep: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    let ours = mine(repo)?
+    for w in cmd.rex.dicts(seen, "windows") {
+        for layer in cmd.rex.dicts(w, "layers") {
+            if bp.json.s(layer, "kind") != "floating" || bp.json.s(layer, "state") == "minimized" { continue }
+            let kept = false
+            let found: Option<str> = .None
+            for b in cmd.rex.dicts(layer, "blocks") {
+                let id = bp.json.s(b, "block_id")
+                if id == keep { kept = true }
+                if found is .None && ours.contains(id) { found = .Some(id.to_owned()) }
+            }
+            if kept { continue }
+            if found is .Some(block) {
+                let window = bp.json.py_str(bp.json.cloned(w, "window_id"))
+                let at = cmd.rex.Where { window: .Some(window), layer: layer.to_vec(), block: block.clone() }
+                let p = placement_at(.Some(at.clone()), made(repo, block)?)
+                if p is .Some(how) { let _ = how.hide(session, at)? }
+            }
+        }
+    }
+}
+
+/// Focus a pane. A worker's or reviewer's comes up from where it's put away, and any
+/// other of theirs that's up is put away.
+pub fn show(repo: bp.repo.Repo, session: str, block: str) needs { bp.Sys } fails { bp.Fail } {
+    gather(repo, session)?
+    let seen = View { rex: cmd.rex.rex_view(session)? }
+    if seen.rex is .None { return cmd.rex.rex_focus(session, block)? }
+    let target = find(session, mut seen, block, "")?
+    let p = placement_at(target, made(repo, block)?)
+    let shown = false
+    if target is .Some(at) && p is .Some(how) { shown = how.show(repo, session, at, mut seen)? }
+    if !shown { cmd.rex.rex_focus(session, block)? }
+    if seen.rex is .Some(v) { put_away_others(repo, session, v, block)? }
+}
+
+/// Put a pane away. False if it isn't somewhere bullpen can put it away from.
+pub fn hide(repo: bp.repo.Repo, session: str, block: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let seen = View { rex: cmd.rex.rex_view(session)? }
+    let target = find(session, mut seen, block, "")?
+    let p = placement_at(target, made(repo, block)?)
+    if target is .Some(at) && p is .Some(how) { how.hide(session, at)? } else { false }
+}
+
+/// Keep every open task's worker and reviewer pane where its placement says, in its
+/// coordinator's tab (the primary coordinator's, when its own is gone). A coordinator
+/// that was restarted opens in a new tab: the panes move there, and a tab that moving
+/// them left empty closes. A workers tab's panes are kept in their coordinator's
+/// workers tab instead. Tabs and background panes are left where they are. Moving a
+/// pane focuses it in Rex: focus goes back to where it was.
+pub fn gather(repo: bp.repo.Repo, session: str) needs { bp.Sys } fails { bp.Fail } {
+    let panes: Vec<(Vec<bp.json.Field>, str, Placement)> = []
+    for t in repo.tasks()? {
+        if bp.task.is_closed(bp.json.s(t, "status")) { continue }
+        let worker = made_with(repo, t, "worker")
+        let b = block_of(t, "worker")
+        if !b.is_empty() && worker.gathers() { panes.push((t.clone(), b, worker)) }
+        let reviewer = made_with(repo, t, "reviewer")
+        let r = reviewer_block(t)
+        if !r.is_empty() && reviewer.gathers() { panes.push((t.clone(), r, reviewer)) }
+    }
+    if panes.is_empty() { return }
+    let seen = View { rex: cmd.rex.rex_view(session)? }
+    let fallback: Vec<bp.json.Field> = if cmd.coordinators.primary(repo) is .Some(c) { c.to_vec() } else { [] }
+    let emptied: Vec<str> = []
+    for (t, b, p) in panes {
+        let c = cmd.coordinators.home_of(repo, t)?
+        let home = cmd.rex.find_pane(cmd.rex.lent(seen.rex), bp.json.s(c, "block"), "")
+        if home is .None {
+            c = fallback.clone()
+            home = cmd.rex.find_pane(cmd.rex.lent(seen.rex), bp.json.s(c, "block"), "")
+        }
+        if home is .Some(at) {
+            if p.keep_home(repo, session, mut seen, b, c, at)? is .Some(left) { emptied.push(left) }
+        }
+    }
+    if emptied.is_empty() { return }
+    if seen.rex is .Some(v) { if focused_block(v) is .Some(was) { cmd.rex.rex_focus(session, was)? } }
+    let now = cmd.rex.rex_view(session)? ?? []
+    for w in cmd.rex.dicts(now, "windows") {
+        let full = false
+        for l in cmd.rex.dicts(w, "layers") { if bp.json.yes(l, "blocks") { full = true } }
+        if emptied.contains(text(w, "window_id")) && !full {
+            let args: bp.json.Value = .Dict([bp.json.of("window_id", bp.json.cloned(w, "window_id"))])
+            let _ = cmd.rex.rex_api(session, "session.close_window", args, false)?
+        }
+    }
+}

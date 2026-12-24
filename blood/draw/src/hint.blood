@@ -1,0 +1,438 @@
+/// Putting a glyph's strokes on whole pixels, a light auto-hinting as FreeType's autofit
+/// does it: the outline's upright stems and its bars, found from its edges, each get a
+/// whole number of pixels and edges on pixel boundaries; the baseline, the x-height and
+/// the capitals' height land on rows, with the bars that sit on them; the rest of the
+/// outline moves with the nearest of these, straight between them. A glyph keeps its
+/// shape and its advance (nothing is laid out differently), and its strokes are solid:
+/// unhinted, a stem 2.5 pixels wide is drawn wherever it falls, as grey-edged columns
+/// (the code font's "m" at a 19×37 cell was 192/255/192 across its middle stem).
+namespace draw.hint
+
+/// A stem this much of a pixel short of a whole number is rounded up (2.4 pixels is
+/// 3): plain rounding left the type a little light at most sizes (about 0.93 of its
+/// ink unhinted), this about as heavy as it was.
+const ROUND_UP: f32 = 0.1
+
+/// The most a stem's control polygon leans and still runs along an axis (a run across
+/// it to eight along).
+const LEAN: f32 = 8.0
+
+/// The furthest an edge is from a blue and on it, of the em: an overshoot (a round
+/// letter's top over the x-height), and no more (a pixel).
+const OVERSHOOT: f32 = 0.025
+
+/// The least two edges run beside each other to be a stem, of the longer: the m's left
+/// edge pairs with the far side of its stem, not with a notch at its top.
+const BESIDE: f32 = 0.3
+
+/// A point of an outline, in font units (y up).
+@derive(Copy, Eq)
+pub struct P {
+    pub x: f32
+    pub y: f32
+}
+
+@inline pub fn p(x: f32, y: f32) -> P { P { x, y } }
+
+@derive(Copy, Eq)
+pub enum Cmd {
+    Move(P)
+    Line(P)
+    Quad(P, P)
+    Cubic(P, P, P)
+    Close
+}
+
+/// A glyph's outline as the font has it, to be fitted to a size's pixels.
+pub struct Outline { pub cmds: Vec<Cmd> }
+
+/// The heights a face's letters stand on and reach (font units): the baseline, the
+/// x-height and the capitals'.
+pub fn blues(face: draw.ttf.Face) -> [f32; 3] {
+    let cap = (face.capital_height() ?? face.ascender()).to_f32()
+    let x = match face.x_height() {
+        .Some(h) => h.to_f32(),
+        .None => 0.7 * cap,
+    }
+    [0.0, x, cap]
+}
+
+pub fn Outline.of(face: draw.ttf.Face, glyph: u16) -> Option<Outline> {
+    let cmds: Vec<Cmd> = []
+    if face.outline_glyph(glyph, mut cmds) { .Some(Outline { cmds }) } else { .None }
+}
+
+/// Its contours' points in order, on the curve and off it (the control polygon),
+/// every contour's, however few.
+fn Outline.points(o: Outline) -> Vec<Vec<P>> {
+    let out: Vec<Vec<P>> = []
+    for c in o.cmds {
+        if c is .Move(_) { out.push([]) }
+        let n = out.len()
+        if n == 0 { continue }
+        match c {
+            .Move(a) | .Line(a) => out[n - 1].push(a),
+            .Quad(a, b) => {
+                out[n - 1].push(a)
+                out[n - 1].push(b)
+            },
+            .Cubic(a, b, d) => {
+                out[n - 1].push(a)
+                out[n - 1].push(b)
+                out[n - 1].push(d)
+            },
+            .Close => {},
+        }
+    }
+    out
+}
+
+/// The contours with an edge, as points.
+fn Outline.contours(o: Outline) -> Vec<Vec<P>> {
+    let out = o.points()
+    out.retain { c => c.len() > 1 }
+    out
+}
+
+/// The outline made heavier, `by` font units across each stroke, as FreeType's
+/// `FT_Outline_Embolden` does it: each point moves out along the bisector of its two
+/// edges' normals, so each edge is `by / 2` further out (less at a corner that would
+/// fold over). It's fitted after, so a bold stem is whole pixels too.
+pub fn Outline.heavier(o: Outline, by: f32) -> Outline {
+    let points = o.points()
+    let cw = clockwise(points)
+    let moved: Vec<P> = []
+    for c in points {
+        for i in 0..c.len() { moved.push(outward(c, i, by / 2.0, cw)) }
+    }
+    let at: u64 = 0
+    let cmds: Vec<Cmd> = Vec.with_capacity(o.cmds.len())
+    for c in o.cmds {
+        match c {
+            .Move(_) => {
+                cmds.push(.Move(nth(moved, at)))
+                at += 1
+            },
+            .Line(_) => {
+                cmds.push(.Line(nth(moved, at)))
+                at += 1
+            },
+            .Quad(_, _) => {
+                cmds.push(.Quad(nth(moved, at), nth(moved, at + 1)))
+                at += 2
+            },
+            .Cubic(_, _, _) => {
+                cmds.push(.Cubic(nth(moved, at), nth(moved, at + 1), nth(moved, at + 2)))
+                at += 3
+            },
+            .Close => cmds.push(.Close),
+        }
+    }
+    Outline { cmds }
+}
+
+priv fn nth(ps: [P], i: u64) -> P { if i < ps.len() { ps[i] } else { p(0.0, 0.0) } }
+
+/// Where the outline goes at `scale` pixels to the unit, `dx` of a pixel right of
+/// the pen, its stems and bars on whole pixels and its letters on the face's blues.
+pub fn Outline.fitted(o: Outline, scale: f32, upem: f32, dx: f32, blues: [f32; 3]) -> Grid {
+    let contours = o.contours()
+    let cw = clockwise(contours)
+    let near = (OVERSHOOT * upem).min(1.0 / scale)
+    let x = Map.fit(stems(contours, .X, cw, scale, upem), scale, dx, blues[0..0], near)
+    let y = Map.fit(stems(contours, .Y, cw, scale, upem), scale, 0.0, blues, near)
+    Grid { x, y }
+}
+
+/// The outline through the grid, as a path in pixels from the pen's baseline (y down).
+pub fn Outline.path(o: Outline, g: Grid) -> Option<draw.skia.Path> {
+    let pb = draw.skia.PathBuilder.with_capacity(o.cmds.len(), o.cmds.len() * 2)
+    for c in o.cmds {
+        match c {
+            .Move(a) => {
+                let a = g.at(a)
+                pb.move_to(a.x, a.y)
+            },
+            .Line(a) => {
+                let a = g.at(a)
+                pb.line_to(a.x, a.y)
+            },
+            .Quad(a, b) => {
+                let (a, b) = (g.at(a), g.at(b))
+                pb.quad_to(a.x, a.y, b.x, b.y)
+            },
+            .Cubic(a, b, d) => {
+                let (a, b, d) = (g.at(a), g.at(b), g.at(d))
+                pb.cubic_to(a.x, a.y, b.x, b.y, d.x, d.y)
+            },
+            .Close => pb.close(),
+        }
+    }
+    pb.finish()
+}
+
+/// Whether the contours run clockwise, as TrueType's outer ones do, by their area.
+priv fn clockwise(contours: [Vec<P>]) -> bool {
+    let area: f32 = 0.0
+    for c in contours {
+        for i in 0..c.len() {
+            let a = c[i]
+            let b = c[(i + 1) % c.len()]
+            area += a.x * b.y - b.x * a.y
+        }
+    }
+    area < 0.0
+}
+
+priv fn hypot(x: f32, y: f32) -> f32 {
+    let (x, y) = (x.to_f64(), y.to_f64())
+    (x * x + y * y).sqrt().to_f32()
+}
+
+/// Point i of a contour moved `by` out from its ink (FreeType's `FT_Outline_Embolden`):
+/// along the sum of its edges' outward normals, as far as moves each edge `by`, and no
+/// further than its shorter edge is long for its turn; a spike (turning back on itself)
+/// stays where it is.
+priv fn outward(c: [P], i: u64, by: f32, cw: bool) -> P {
+    let n = c.len()
+    let q = c[i]
+    let back: u64 = 1
+    while back < n && c[(i + n - back) % n] == q { back += 1 }
+    if back >= n { return q }
+    let ahead: u64 = 1
+    while c[(i + ahead) % n] == q { ahead += 1 }
+    let a = c[(i + n - back) % n]
+    let b = c[(i + ahead) % n]
+    let li = hypot(q.x - a.x, q.y - a.y)
+    let lo = hypot(b.x - q.x, b.y - q.y)
+    let (ix, iy, ox, oy) = ((q.x - a.x) / li, (q.y - a.y) / li, (b.x - q.x) / lo, (b.y - q.y) / lo)
+    let cos = ix * ox + iy * oy
+    if cos <= -0.9375 { return q }
+    // out is left of the way a clockwise contour goes (its ink is on its right)
+    let side: f32 = if cw { 1.0 } else { -1.0 }
+    let sx = -(iy + oy) * side
+    let sy = (ix + ox) * side
+    let d = 1.0 + cos
+    // the turn's sine, positive where the contour turns away from its ink
+    let turn = (ox * iy - oy * ix) * side
+    let k = if by * turn <= li.min(lo) * d { by / d } else { li.min(lo) / turn }
+    p(q.x + sx * k, q.y + sy * k)
+}
+
+@derive(Copy, Eq)
+priv enum Axis {
+    /// upright stems, fitted across x
+    X
+    /// bars, fitted across y
+    Y
+}
+
+/// An edge of the outline along an axis: where it is across it, its extent along it,
+/// and which side of the ink it's on (low: a stem's left, a bar's underside).
+@derive(Copy, Eq)
+priv struct Edge {
+    at: f32
+    from: f32
+    to: f32
+    low: bool
+}
+
+/// A stem or a bar: its low and high edges across the axis, and how long the two run
+/// beside each other (font units).
+@derive(Copy, Eq)
+priv struct Stem {
+    lo: f32
+    hi: f32
+    len: f32
+}
+
+/// A run of an edge's pieces: the sum of across × length, its length, where it starts and ends,
+/// its way.
+@derive(Copy)
+priv struct Run {
+    sum: f32
+    len: f32
+    from: f32
+    to: f32
+    way: bool
+}
+
+/// The outline's edges along an axis: runs of its control polygon that go (nearly)
+/// straight along it, a pixel and a half long at least. A curve's extreme is one too:
+/// its control points beside it are in line with it.
+priv fn edges(contours: [Vec<P>], axis: Axis, cw: bool, scale: f32) -> Vec<Edge> {
+    // a clockwise outline has its ink on its right: going up, it's a stem's left edge
+    let low_forward = cw == (axis == .X)
+    let out: Vec<Edge> = []
+    for c in contours {
+        let run: Option<Run> = .None
+        for i in 0..c.len() + 1 {
+            let a = c[i % c.len()]
+            let b = c[(i + 1) % c.len()]
+            // across the axis, and along it
+            let (a0, b0, a1, b1) = if axis == .X { (a.x, a.y, b.x, b.y) } else { (a.y, a.x, b.y, b.x) }
+            let along = i < c.len() && b1 != b0 && (a1 - a0).abs() * LEAN <= (b1 - b0).abs()
+            let forward = b1 > b0
+            if run is .Some(r) && (!along || forward != r.way) {
+                if r.len * scale >= 1.5 {
+                    let low = r.way == low_forward
+                    out.push(Edge { at: r.sum / r.len, from: r.from.min(r.to), to: r.from.max(r.to), low })
+                }
+                run = .None
+            }
+            if along {
+                let r = run ?? Run { sum: 0.0, len: 0.0, from: b0, to: b0, way: forward }
+                let len = (b1 - b0).abs()
+                r.sum += (a0 + a1) / 2.0 * len
+                r.len += len
+                r.to = b1
+                run = .Some(r)
+            }
+        }
+    }
+    out
+}
+
+@derive(Copy)
+priv struct Pair {
+    w: f32
+    i: u64
+    j: u64
+}
+
+/// The outline's stems along an axis: each low edge paired with the nearest high edge
+/// past it that runs beside it, a quarter of the em away at most; the narrowest pairs
+/// first, an edge in one stem at most.
+priv fn stems(contours: [Vec<P>], axis: Axis, cw: bool, scale: f32, upem: f32) -> Vec<Stem> {
+    let es = edges(contours, axis, cw, scale)
+    let pairs: Vec<Pair> = []
+    for i in 0..es.len() {
+        let l = es[i]
+        if !l.low { continue }
+        for j in 0..es.len() {
+            let h = es[j]
+            if h.low { continue }
+            let w = h.at - l.at
+            let beside = l.to.min(h.to) - l.from.max(h.from)
+            let longer = (l.to - l.from).max(h.to - h.from)
+            if w > 0.0 && w <= 0.25 * upem && beside >= BESIDE * longer { pairs.push(Pair { w, i, j }) }
+        }
+    }
+    pairs.sort_by { a, b => order(a.w, b.w) }
+    let used: Vec<bool> = Vec.filled(es.len(), false)
+    let out: Vec<Stem> = []
+    for q in pairs {
+        if used[q.i] || used[q.j] { continue }
+        used[q.i] = true
+        used[q.j] = true
+        let (l, h) = (es[q.i], es[q.j])
+        out.push(Stem { lo: l.at, hi: h.at, len: l.to.min(h.to) - l.from.max(h.from) })
+    }
+    out
+}
+
+/// Neither is NaN here, nor a zero of either sign beside the other.
+@inline
+priv fn order(a: f32, b: f32) -> Ordering { if a < b { .Less } else if a > b { .Greater } else { .Equal } }
+
+/// A point fitted to the grid: font units, and the pixel they go to.
+@derive(Copy, Eq)
+priv struct Fix {
+    u: f32
+    px: f32
+}
+
+/// Where a coordinate of the outline goes, in pixels: the points fitted to the grid go
+/// where they were put, a coordinate between two goes straight between them, and one
+/// beyond them moves as the nearest did; with none, it's only scaled.
+pub struct Map {
+    scale: f32
+    off: f32
+    /// rising in both
+    fixed: Vec<Fix>
+}
+
+/// Where an outline's x and y go.
+pub struct Grid {
+    pub x: Map
+    pub y: Map
+}
+
+@inline pub fn Grid.at(g: Grid, q: P) -> P { p(g.x.at(q.x), -g.y.at(q.y)) }
+
+@inline priv fn Map.scaled(m: Map, u: f32) -> f32 { u * m.scale + m.off }
+
+/// How many of the points fitted are under u.
+@inline
+priv fn Map.under(m: Map, u: f32) -> u64 {
+    let k: u64 = 0
+    while k < m.fixed.len() && m.fixed[k].u < u { k += 1 }
+    k
+}
+
+pub fn Map.at(m: Map, u: f32) -> f32 {
+    let n = m.fixed.len()
+    if n == 0 { return m.scaled(u) }
+    let k = m.under(u)
+    if k == 0 || k == n {
+        let end = m.fixed[if k == 0 { 0 } else { n - 1 }]
+        return m.scaled(u) + end.px - m.scaled(end.u)
+    }
+    let (a, b) = (m.fixed[k - 1], m.fixed[k])
+    a.px + (b.px - a.px) * (u - a.u) / (b.u - a.u)
+}
+
+/// The map that puts each stem on whole pixels, the longest first (one that would
+/// cross those before it is left as it falls), a stem as wide as it rounds to and
+/// where its middle rounds it, unless an edge is on a blue: then that edge is on the
+/// blue's row (a bar on the baseline stays on it, a bar at the x-height under it).
+/// Then each blue no stem is on goes on the row nearest it. An edge `near` a blue
+/// (font units) is on it.
+fn Map.fit(move stems: Vec<Stem>, scale: f32, off: f32, blues: [f32], near: f32) -> Map {
+    let m = Map { scale, off, fixed: [] }
+    let stems = stems
+    stems.sort_by { a, b => order(b.len, a.len) }
+    for s in stems {
+        let w = ((s.hi - s.lo) * scale + ROUND_UP).round().max(1.0)
+        let lo = match (on(m, blues, near, s.lo), on(m, blues, near, s.hi)) {
+            (.Some(row), _) => row,
+            (.None, .Some(row)) => row - w,
+            _ => ((s.lo + s.hi) / 2.0 * scale + off - w / 2.0).round(),
+        }
+        m.add(Fix { u: s.lo, px: lo }, Fix { u: s.hi, px: lo + w }, 2)
+    }
+    for b in blues {
+        let there = false
+        for f in m.fixed {
+            if (f.u - b).abs() < near { there = true }
+        }
+        let f = Fix { u: b, px: (b * scale + off).round() }
+        if !there { m.add(f, f, 1) }
+    }
+    m
+}
+
+/// The row of the blue u is on.
+priv fn on(m: Map, blues: [f32], near: f32, u: f32) -> Option<f32> {
+    for b in blues {
+        if (u - b).abs() < near { return .Some((b * m.scale + m.off).round()) }
+    }
+    .None
+}
+
+/// Adds points fitted (one or two, rising), unless they'd cross those there.
+fn Map.add(mut m: Map, first: Fix, last: Fix, count: u64) {
+    let n = m.fixed.len()
+    let k = m.under(first.u)
+    let below = k == 0 || (m.fixed[k - 1].u < first.u && m.fixed[k - 1].px <= first.px)
+    let above = k == n || (m.fixed[k].u > last.u && m.fixed[k].px >= last.px)
+    if !below || !above { return }
+    for _ in 0..count { m.fixed.push(first) }
+    let i = n
+    while i > k {
+        i -= 1
+        m.fixed[i + count] = m.fixed[i]
+    }
+    m.fixed[k] = first
+    if count == 2 { m.fixed[k + 1] = last }
+}

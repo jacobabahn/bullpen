@@ -1,0 +1,33 @@
+namespace cmd.acp.tidy
+
+priv fn with_status(status: str) -> Vec<bp.json.Field> {
+    [bp.json.of("status", bp.json.text(status))]
+}
+
+test "an entry marked to settle or settled is done with" {
+    assert !done_with(cmd.acp.fake.o("{\"thread\": \"t1\"}"))
+    assert done_with(cmd.acp.fake.o("{\"thread\": \"t1\", \"settle\": \"2026-12-08T10:00:00Z\"}"))
+    assert done_with(cmd.acp.fake.o("{\"thread\": \"t1\", \"settled\": \"2026-12-08T10:00:00Z\"}"))
+}
+
+test "a thread with a run going or one t3 still holds is busy" {
+    let busy_ones = [
+        "preparing", "starting", "running", "in_progress", "pending", "queued", "waiting", "blocked",
+    ]
+    for status in busy_ones {
+        assert busy(with_status(status))
+    }
+    let quiet_ones = ["completed", "failed", "error", "cancelled", "interrupted", "idle", ""]
+    for status in quiet_ones {
+        assert !busy(with_status(status))
+    }
+    let running = with_status("running")
+    running.push(bp.json.of("activeRunId", bp.json.text("run-1")))
+    assert busy(running)
+    let gone = with_status("completed")
+    gone.push(bp.json.of("activeRunId", .Null))
+    assert !busy(gone)
+    let idle = with_status("completed")
+    idle.push(bp.json.of("activeRunId", bp.json.text("")))
+    assert !busy(idle)
+}

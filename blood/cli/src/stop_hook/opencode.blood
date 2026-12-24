@@ -1,0 +1,32 @@
+/// An OpenCode agent's turn as its plugin gives it at the turn's end (opencode_plugin.blood):
+/// `{"agent": "opencode", "sessionID", "background", "said", "finish", "continued"}`, each
+/// of `background` `{"kind": "shell", "command", ...}` or `{"kind": "subagent", ...}`. The
+/// worker's Stop hook reads it as Claude Code's input (turn.blood): its session, the shells it
+/// left running and its last reply. It has no transcript file.
+namespace cmd.stop_hook.opencode
+
+pub fn is_input(input: [bp.json.Field]) -> bool {
+    bp.json.s(input, "agent") == "opencode"
+}
+
+pub fn as_claudes(input: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let jobs: Vec<bp.json.Value> = []
+    if bp.json.list(input, "background") is .Some(items) {
+        for b in items {
+            if b is .Dict(o) {
+                jobs.push(.Dict([
+                    bp.json.of("type", .Str(bp.json.s(o, "kind").to_owned())),
+                    bp.json.of("status", .Str("running")),
+                    bp.json.of("command", .Str(bp.json.s(o, "command").to_owned())),
+                    bp.json.of("description", .Str(bp.json.s(o, "description").to_owned())),
+                ]))
+            }
+        }
+    }
+    [
+        bp.json.of("session_id", .Str(bp.json.s(input, "sessionID").to_owned())),
+        bp.json.of("transcript_path", .Str("")),
+        bp.json.of("last_assistant_message", .Str(bp.json.s(input, "said").to_owned())),
+        bp.json.of("background_tasks", .List(jobs)),
+    ]
+}

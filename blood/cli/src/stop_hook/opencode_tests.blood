@@ -1,0 +1,44 @@
+namespace cmd.stop_hook.opencode
+
+priv fn obj(move v: bp.json.Value) -> Vec<bp.json.Field> {
+    match move v {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+test "its_turn_is_read_as_claude_codes_with_its_shells_as_jobs" {
+    provide { bp.Testing } {
+        let input = obj(.Dict([
+            bp.json.of("agent", .Str("opencode")),
+            bp.json.of("sessionID", .Str("ses_da2a11d00000Ab12Cd34Ef56Gh")),
+            bp.json.of("background", .List([
+                .Dict([
+                    bp.json.of("kind", .Str("shell")),
+                    bp.json.of("command", .Str("cargo test")),
+                    bp.json.of("sessionID", .Str("ses_da2a11d00000Ab12Cd34Ef56Gh")),
+                ]),
+                .Dict([
+                    bp.json.of("kind", .Str("subagent")),
+                    bp.json.of("childSessionID", .Str("ses_child")),
+                    bp.json.of("agent", .Str("general")),
+                    bp.json.of("description", .Str("Run sleep 15")),
+                ]),
+            ])),
+            bp.json.of("said", .Str("Started the tests.")),
+            bp.json.of("finish", .Str("stop")),
+            bp.json.of("continued", .Bool(false)),
+        ]))
+        assert is_input(input)
+        let claudes = as_claudes(input)
+        assert bp.json.s(claudes, "session_id") == "ses_da2a11d00000Ab12Cd34Ef56Gh"
+        assert bp.json.s(claudes, "last_assistant_message") == "Started the tests."
+        let rec = cmd.stop_hook.turn.record(claudes)
+        assert bp.json.cloned(rec, "jobs") == .List([
+            .Dict([bp.json.of("command", .Str("cargo test")), bp.json.of("description", .Str(""))]),
+        ])
+        assert bp.json.s(rec, "said") == "Started the tests."
+        assert bp.json.s(rec, "transcript") == ""
+        assert !is_input(obj(.Dict([bp.json.of("session_id", .Str("x"))])))
+    }
+}

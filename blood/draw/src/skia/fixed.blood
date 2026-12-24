@@ -1,0 +1,75 @@
+/// Fixed-point arithmetic as tiny-skia writes it (fixed_point.rs and math.rs): 26.6 lines, 24.8
+/// coverage and 16.16 edges, with Rust's wrapping shifts and bounds.
+namespace draw.skia.fixed
+
+/// `value << shift` with Rust's wrapping shift on the bit pattern.
+@inline
+@overflow(wrap)
+pub fn left_shift(value: i32, shift: i32) -> i32 {
+    (value.to_u32() << shift.to_u32()).to_i32()
+}
+
+/// `value << shift` on the 64-bit bit pattern.
+@inline
+@overflow(wrap)
+pub fn left_shift64(value: i64, shift: i32) -> i64 {
+    (value.to_u64() << shift.to_u32()).to_i64()
+}
+
+/// `min <= value <= max`, in that nesting.
+@inline
+pub fn bound<T: std.Ord + std.Copy>(min: T, value: T, max: T) -> T {
+    std.num.max(std.num.min(move max, move value), move min)
+}
+
+@inline
+@overflow(wrap)
+priv fn abs32(x: i32) -> i32 {
+    if x < 0 { -x } else { x }
+}
+
+@inline
+@overflow(wrap)
+pub fn fdot6_round(n: i32) -> i32 { (n + 32) >> 6 }
+
+@inline
+@overflow(wrap)
+pub fn fdot6_to_fdot16(n: i32) -> i32 { left_shift(n, 10) }
+
+/// 26.6 `a / b` as 16.16, the short way when `a` fits in an `i16`.
+@overflow(wrap)
+pub fn fdot6_div(a: i32, b: i32) -> i32 {
+    if a >= -32768 && a <= 32767 {
+        left_shift(a, 16) / b
+    } else {
+        fdot16_div(a, b)
+    }
+}
+
+priv fn saturate_i32_from_f32(x0: f32) -> i32 {
+    let x = x0
+    x = if x < 2147483520.0 { x } else { 2147483520.0 }
+    x = if x > -2147483520.0 { x } else { -2147483520.0 }
+    x.to_i32()
+}
+
+/// 16.16 times 16.16, wrapping to 32 bits.
+@inline
+@overflow(wrap)
+pub fn fdot16_mul(a: i32, b: i32) -> i32 {
+    ((a.to_i64() * b.to_i64()) >> 16).to_i32()
+}
+
+/// 26.6 `numer / denom` as 16.16, clamped to an `i32`.
+@overflow(wrap)
+pub fn fdot16_div(numer: i32, denom: i32) -> i32 {
+    let v = left_shift64(numer.to_i64(), 16) / denom.to_i64()
+    let n = bound(std.i32.MIN.to_i64(), v, std.i32.MAX.to_i64())
+    n.to_i32()
+}
+
+/// 26.6 `a / b` as 16.16 when `a` fits in 16.16.
+@overflow(wrap)
+pub fn fdot16_fast_div(a: i32, b: i32) -> i32 {
+    left_shift(a, 16) / b
+}

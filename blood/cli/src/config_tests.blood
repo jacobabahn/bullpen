@@ -1,0 +1,46 @@
+namespace cmd.config
+
+test "a value is listed as a shell takes a command, and JSON otherwise" {
+    assert config_value(bp.json.of_strs(["claude", "--permission-mode", "auto"])) == "claude --permission-mode auto"
+    assert config_value(bp.json.of_strs(["my agent", "it's"])) == r#"'my agent' 'it'"'"'s'"#
+    assert config_value(.Str("rebase")) == "rebase"
+    assert config_value(.Null) == "null"
+    assert config_value(.Bool(true)) == "true"
+    assert config_value(.List([.Int(1), .Str("a")])) == "[1, \"a\"]"
+}
+
+test "settings are grouped in the table's order, and the rest under Other" {
+    let groups = config_groups(["stuck_after", "merge", "extra", "review", "prefix"])
+    let titles: Vec<str> = []
+    for g in groups { titles.push(g.title.clone()) }
+    let want: Vec<str> = ["Tasks", "Review", "News", "Other"]
+    assert titles == want
+    let tasks: Vec<str> = ["prefix", "merge"]
+    assert groups[0].keys == tasks
+    let other: Vec<str> = ["extra"]
+    assert groups[3].keys == other
+}
+
+test "a setting the table gives no group is not listed" {
+    let keys: Vec<str> = []
+    for s in bp.settings.SETTINGS {
+        if s.group is .None { keys.push(s.name.clone()) }
+    }
+    assert !keys.is_empty()
+    keys.push("prefix")
+    let groups = config_groups(keys)
+    assert groups.len() == 1 && groups[0].keys.len() == 1 && groups[0].keys[0] == "prefix"
+}
+
+test "every setting with a flag is in the spec once, with its default" {
+    let sp = spec()
+    for s in bp.settings.SETTINGS {
+        let n: u64 = 0
+        for a in sp { if a.name == s.flag() { n += 1 } }
+        assert n == (if s.kind is .File { 0u64 } else { 1u64 })
+    }
+    let help = cmd.args.help("config", "", sp, 200)
+    assert help.contains("(default 1 while workers or reviewers float, else 0)")
+    assert help.contains("--prefix PREFIX") && help.contains("--worker-model MODEL")
+    assert help.contains("--merge {rebase,squash,merge}")
+}

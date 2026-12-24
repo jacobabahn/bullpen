@@ -1,0 +1,269 @@
+/// The settings the board reads, as bullpen-core layers them: the repo's config.json
+/// over the global one, over the defaults (core's `load_config`), with the board's typed
+/// view (`Config`). A setting of the wrong shape counts as its default.
+namespace board.model
+
+/// The repo's settings, and the board's typed view of the ones it reads itself.
+pub struct Config {
+    /// Every setting, for bullpen-core's sentences.
+    pub obj: Vec<bp.json.Field>
+    pub layout: Layout
+    /// How the board is drawn: text, or images (`bullpen config --board-look`).
+    pub look: Look
+    /// The font file the image look draws with, over the built-in one (`bullpen config --board-font`).
+    pub font: Option<str>
+    /// The image look's type size (`bullpen config --board-text-size`).
+    pub text_size: TextSize
+    /// The image look's marks turn and settle (`bullpen config --board-motion`); off, they're still.
+    pub motion: bool
+    pub merge: str
+    /// Approved tasks accept themselves (`bullpen config --auto-accept on`).
+    pub auto_accept: bool
+    /// The IDs of the repo's coordinators.
+    pub coordinators: Vec<str>
+    /// The coordinators whose boards show the other coordinators' tasks too
+    /// (their entry's `board_others`, set by the board's `o`).
+    pub board_others: Vec<str>
+    /// Rows the board leaves empty at its bottom, for Rex's minimized-pane capsules
+    /// (`bullpen config --board-bottom-gap`; 0: none; unset: default_gap).
+    pub bottom_gap: u64
+    /// The top line counts what needs you or is ready in other repositories
+    /// (`bullpen config --board-repos`).
+    pub other_repos: bool
+    /// A reviewer checks each task before it's ready (`bullpen config --review`).
+    pub review: bool
+    /// Minutes a task waits on its coordinator before it needs you
+    /// (`bullpen config --triage-minutes`).
+    pub triage_minutes: u64
+}
+
+/// Is the task another coordinator's: its owner, not me, sees to it (core's
+/// `sees_to`)? Only when there are several: a task with no owner, or one whose owner
+/// is gone, is everyone's. bullpen drops a coordinator once its pane closes, so a
+/// listed one is taken as running, without asking Rex about panes.
+pub fn Config.theirs(c: Config, t: Task, me: Option<str>) -> bool {
+    let me = match me {
+        .Some(m) => m,
+        .None => return false,
+    }
+    let owner = match t.coordinator {
+        .Some(o) => o,
+        .None => return false,
+    }
+    if c.coordinators.len() < 2 || owner == me { return false }
+    let back: Vec<Vec<bp.json.Field>> = []
+    for i in 0..c.coordinators.len() {
+        back.push([bp.json.of("id", bp.json.text(c.coordinators[i]))])
+    }
+    let cs: Vec<[bp.json.Field]> = []
+    for i in 0..back.len() { cs.push(back[i].view_of()) }
+    let sees: Vec<[bp.json.Field]> = try {
+        bp.coordinators.sees_to(move cs, t.obj, cfg_alive)?
+    } catch {
+        _ => [],
+    }
+    if sees.len() == 1 && bp.json.s(sees[0], "id") == owner { return true }
+    false
+}
+
+/// Does the board beside coordinator me show the other coordinators' tasks?
+pub fn Config.shows_others(c: Config, me: Option<str>) -> bool {
+    if me is .Some(m) {
+        for i in 0..c.board_others.len() {
+            if c.board_others[i] == m { return true }
+        }
+    }
+    false
+}
+
+/// Is there a task this board could hide?
+pub fn Config.can_hide(c: Config, me: Option<str>) -> bool {
+    me is .Some(_) && c.coordinators.len() > 1 && !c.shows_others(me)
+}
+
+/// Is the task left off this board? Another coordinator's, while the board shows
+/// only its own.
+pub fn Config.hides(c: Config, t: Task, me: Option<str>) -> bool {
+    !c.shows_others(me) && c.theirs(t, me)
+}
+
+@derive(Copy, Eq, Show)
+pub enum Layout { Grouped, Compact }
+
+pub fn Layout.name(l: Layout) -> str {
+    match l {
+        .Grouped => "grouped",
+        .Compact => "compact",
+    }
+}
+
+pub fn Layout.other(l: Layout) -> Layout {
+    match l {
+        .Grouped => Layout.Compact,
+        .Compact => Layout.Grouped,
+    }
+}
+
+/// How the board is drawn: as text, or as images (image/): the list, the top line and
+/// the bottom rows, and small ones for the marks and the selected block.
+@derive(Copy, Eq, Show)
+pub enum Look { Text, Image }
+
+pub fn Look.name(l: Look) -> str {
+    match l {
+        .Text => "text",
+        .Image => "image",
+    }
+}
+
+pub fn Look.other(l: Look) -> Look {
+    match l {
+        .Text => Look.Image,
+        .Image => Look.Text,
+    }
+}
+
+/// The image look's type size (the board_text_size setting): small is a terminal row a
+/// line, as the text list; medium and large are larger, their rows taller than a cell.
+@derive(Copy, Eq, Hash, Show)
+pub enum TextSize { Small, Medium, Large }
+
+/// The size a setting names; one it doesn't know is medium, the default.
+pub fn TextSize.named(name: str) -> TextSize {
+    match name {
+        "small" => TextSize.Small,
+        "large" => TextSize.Large,
+        _ => TextSize.Medium,
+    }
+}
+
+/// The repo's settings. A config.json that doesn't parse counts as empty: the board
+/// shows what it can (bullpen's commands say what's wrong).
+pub fn Config.load(dir: str) -> Config needs { bp.Sys } {
+    let cfg: Vec<bp.json.Field> = try { bp.config.load_config(dir)? } catch {
+        _ => {
+            let d = bp.settings.defaults()
+            let own: Vec<bp.json.Field> = try { bp.config.read_own(dir)? } catch { _ => [] }
+            bp.json.extend(mut d, own)
+            d
+        },
+    }
+    Config.from_obj(cfg)
+}
+
+/// The board's view of these settings. A value of the wrong shape counts as the
+/// default (bullpen-core's settings table has them).
+pub fn Config.from_obj(move obj: Vec<bp.json.Field>) -> Config {
+    let d = bp.settings.defaults()
+    let layout = if cfg_text(obj, d, "board_layout") == "compact" { Layout.Compact } else { Layout.Grouped }
+    let look = if cfg_text(obj, d, "board_look") == "image" { Look.Image } else { Look.Text }
+    let text_size = TextSize.named(cfg_text(obj, d, "board_text_size"))
+    let motion = cfg_flag(obj, d, "board_motion")
+    let font_text = cfg_text(obj, d, "board_font")
+    let font: Option<str> = if font_text.is_empty() { .None } else { .Some(font_text) }
+    let merge = cfg_text(obj, d, "merge")
+    let auto_accept = cfg_flag(obj, d, "auto_accept")
+    let coordinators: Vec<str> = match bp.json.list(obj, "coordinators") {
+        .Some(items) => cfg_ids(items, false),
+        .None => [],
+    }
+    let board_others: Vec<str> = match bp.json.list(obj, "coordinators") {
+        .Some(items) => cfg_ids(items, true),
+        .None => [],
+    }
+    let bottom_gap = match bp.json.at(obj, "board_bottom_gap") {
+        .Some(v) => match bp.json.as_u64(v) {
+            .Some(n) => n,
+            .None => default_gap(obj, d),
+        },
+        .None => default_gap(obj, d),
+    }
+    let other_repos = cfg_flag(obj, d, "board_repos")
+    let review = cfg_flag(obj, d, "review")
+    let triage_minutes = cfg_num(obj, d, "triage_minutes")
+    Config {
+        obj: obj,
+        layout: layout,
+        look: look,
+        font: font,
+        text_size: text_size,
+        motion: motion,
+        merge: merge,
+        auto_accept: auto_accept,
+        coordinators: coordinators,
+        board_others: board_others,
+        bottom_gap: bottom_gap,
+        other_repos: other_repos,
+        review: review,
+        triage_minutes: triage_minutes,
+    }
+}
+
+/// The settings with these over them (the tests').
+pub fn Config.with(c: Config, more: bp.json.Value) -> Config {
+    let obj = c.obj.clone()
+    if bp.json.as_obj(more) is .Some(m) {
+        let fields: Vec<bp.json.Field> = m.to_vec()
+        bp.json.extend(mut obj, fields)
+    }
+    Config.from_obj(obj)
+}
+
+/// The bottom gap when the config sets none: a row while workers or reviewers float as
+/// capsules over the board's tab, else none.
+priv fn default_gap(obj: [bp.json.Field], d: [bp.json.Field]) -> u64 {
+    if cfg_text(obj, d, "workers") == "float" || cfg_text(obj, d, "reviewers") == "float" { 1 } else { 0 }
+}
+
+priv fn cfg_flag(obj: [bp.json.Field], d: [bp.json.Field], key: str) -> bool {
+    if bp.json.at(obj, key) is .Some(v) {
+        if bp.json.as_bool(v) is .Some(b) { return b }
+    }
+    if bp.json.at(d, key) is .Some(v) {
+        if bp.json.as_bool(v) is .Some(b) { return b }
+    }
+    false
+}
+
+priv fn cfg_num(obj: [bp.json.Field], d: [bp.json.Field], key: str) -> u64 {
+    if bp.json.at(obj, key) is .Some(v) {
+        if bp.json.as_u64(v) is .Some(n) { return n }
+    }
+    if bp.json.at(d, key) is .Some(v) {
+        if bp.json.as_u64(v) is .Some(n) { return n }
+    }
+    0
+}
+
+priv fn cfg_text(obj: [bp.json.Field], d: [bp.json.Field], key: str) -> str {
+    if bp.json.at(obj, key) is .Some(v) {
+        if bp.json.as_str(v) is .Some(t) { return "$t" }
+    }
+    if bp.json.at(d, key) is .Some(v) {
+        if bp.json.as_str(v) is .Some(t) { return "$t" }
+    }
+    ""
+}
+
+priv fn cfg_ids(items: [bp.json.Value], only_others: bool) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..items.len() {
+        if only_others {
+            let ok = match bp.json.in_(items[i], "board_others") {
+                .Some(v) => bp.json.as_bool(v) == .Some(true),
+                .None => false,
+            }
+            if !ok { continue }
+        }
+        match bp.json.in_(items[i], "id") {
+            .Some(v) => {
+                if bp.json.as_str(v) is .Some(t) { out.push("$t") }
+            },
+            .None => {}
+        }
+    }
+    out
+}
+
+
+priv fn cfg_alive(_c: [bp.json.Field]) -> bool fails { bp.Fail } { true }

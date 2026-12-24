@@ -1,0 +1,160 @@
+namespace cmd.screen.prompt
+
+/// Claude Code's AskUserQuestion menu, as `rex capture` shows it (a real one).
+const CHOICE: str = """
+────────────────────────────────────────
+ ☐ Drink
+
+Do you prefer tea or coffee?
+
+❯ 1. Tea
+     You prefer tea.
+  2. Coffee
+     You prefer coffee.
+  3. Type something.
+────────────────────────────────────────
+  4. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel
+
+"""
+
+/// The boxed layout of older Claude Code versions.
+const BOXED: str = """
+╭──────────────────────────────────────╮
+│ Bash command                         │
+│                                      │
+│   npm test                           │
+│                                      │
+│ Do you want to proceed?              │
+│ ❯ 1. Yes                             │
+│   2. No, and tell Claude what to do  │
+│      differently (esc)               │
+╰──────────────────────────────────────╯
+
+"""
+
+priv fn prompt_ok(text: str) -> Prompt fails { NotFound } {
+    read_prompt(text) ?? { fail NotFound {} }
+}
+
+priv fn after_of(text: str, sep: str) -> str fails { NotFound } {
+    let pair = std.text.split_once(text, sep) ?? { fail NotFound {} }
+    pair.after
+}
+
+test "a choice menu is read without type something" {
+    let p = prompt_ok(CHOICE)?
+    assert p.question == "Do you prefer tea or coffee?"
+    assert p.options == [("1", "Tea"), ("2", "Coffee"), ("4", "Chat about this")]
+}
+
+test "the boxed layout is read too" {
+    let p = prompt_ok(BOXED)?
+    assert p.question == "Do you want to proceed?"
+    assert p.options == [("1", "Yes"), ("2", "No, and tell Claude what to do")]
+}
+
+test "an input box in shell mode is no prompt" {
+    let cases: Vec<str> = ["Go on? (y/n)", "Which?\n❯ 1. Yes\n  2. No"]
+    for said in cases {
+        assert read_prompt(said).is_some()
+        let shell = "$said\n\n────\n! \n────\n  ! for shell mode\n"
+        assert read_prompt(shell) is .None
+    }
+}
+
+test "a yes no question is answered by y or n" {
+    let p = prompt_ok("Some output\nOverwrite it? [y/N]\n\n")?
+    assert p.question == "Overwrite it? [y/N]"
+    assert p.options == [("y", "Yes"), ("n", "No")]
+}
+
+test "what the agent wrote is no prompt" {
+    let listed = "● Two ways:\n  1. Patch it\n  2. Rewrite it\n\n────\n❯ \n────\n  ⏸ manual mode on\n"
+    assert read_prompt(listed) is .None // its input box is under it
+    assert read_prompt("● Two ways:\n  1. Patch it\n  2. Rewrite it\n") is .None // no ❯ on one
+    let more = "Do you want to proceed?\n❯ 1. Yes\n  2. No\n${std.text.repeat("more\n", 4)}"
+    assert read_prompt(more) is .None
+    assert read_prompt("❯ 2. Yes\n  3. No\n") is .None // not counted from 1
+    assert read_prompt("") is .None
+}
+
+test "a prompt id tells one command from another" {
+    let a = prompt_ok(BOXED)?
+    let again = prompt_ok("${std.text.repeat("old output\n", 20)}$BOXED")?
+    assert a.id == again.id
+    let b = prompt_ok(BOXED.replace("npm test", "rm -rf /"))?
+    assert a.id != b.id
+}
+
+test "the ids are the pythons" {
+    // hashlib.sha1 of the Python's joined lines, cut to 12
+    let boxed = prompt_ok(BOXED)?
+    assert boxed.id == "b9a2aaa4da41"
+    let choice = prompt_ok(CHOICE)?
+    assert choice.id == "cfdaf6973775"
+    let yesno = prompt_ok("Some output\nOverwrite it? [y/N]\n\n")?
+    assert yesno.id == "d9da7b4b598c"
+}
+
+test "the matchers are the regexes" {
+    assert unboxed("  │ x │  ") == " x"
+    assert unboxed("│ a │ b │") == " a │ b"
+    assert unboxed("a │") == "a"
+    assert is_rule(" ╰───╯ ") && is_rule("---") && !is_rule("--") && !is_rule("─── x")
+    assert is_top_rule("╭───╮") && !is_top_rule("╌╌╌") && !is_top_rule("╰───╯")
+    assert is_yes_no("go on? ( Y / n ]") && !is_yes_no("y/n") && !is_yes_no("(yes/no)")
+    assert option("  ❯ 12. Yes ") == .Some((2, true, "12", "Yes "))
+    assert option("> 1.  x") == .Some((0, true, "1", "x"))
+    assert option("123. x") is .None
+    assert option("1.x") is .None
+    assert option("1.   ") is .None
+}
+
+test "a live screen says whether a prompt is up only when all of it is there" {
+    let whole = read_prompt_on_screen(CHOICE) ?? { fail NotFound {} }
+    let direct = prompt_ok(CHOICE)?
+    if whole is .Some(p) { assert p.id == direct.id } else { assert false }
+    assert read_prompt_on_screen("all done\n\n❯ \n") is .Some(.None)
+    let top_cut = after_of(CHOICE, "\n")?
+    assert read_prompt(top_cut).is_some()
+    assert read_prompt_on_screen(top_cut).is_none() // what's above may be off the screen
+    let marker_cut = after_of(CHOICE, "     You prefer tea.\n")?
+    assert read_prompt(marker_cut).is_none()
+    assert read_prompt_on_screen(marker_cut).is_none() // its chosen option may be above
+}
+
+const COUNTING: str = """
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ │ Dangerous rm operation on possibly-empty variable path:
+ │ $$S/*.log in `rm -rf $$S/target $$S/state $$S/tmp $$S/*.log`
+ ⚠ Claude Code will automatically block this request in 1:45,
+ to avoid holding up an unattended session
+ Do you want to proceed?
+ ❯ 1. Yes
+   2. No
+ Esc to cancel · Tab to amend
+
+"""
+
+test "a prompt id holds while its countdown ticks" {
+    let now = prompt_ok(COUNTING)?
+    let a_second_on = prompt_ok(COUNTING.replace("1:45", "1:44"))?
+    assert now.id == a_second_on.id
+    let wrapped = COUNTING.replace("in 1:45,\n to avoid holding", "in 0:09, to avoid holding\n")
+    let wrapped_p = prompt_ok(wrapped)?
+    assert wrapped_p.id == now.id
+    let other = prompt_ok(COUNTING.replace("$$S/tmp", "$$S/src"))?
+    assert other.id != now.id
+}
+
+test "only the countdown is left out of an id" {
+    let said = "⚠ Claude Code will automatically block this request in 1:45,\nto avoid holding up an unattended session"
+    assert without_countdown(
+        "Claude Code will automatically block this request in 1:45, later",
+    ) == " later"
+    let soon = "Claude Code will automatically block this request in a minute, to avoid it"
+    assert without_countdown(soon) == soon
+    assert without_countdown("Claude Code will block it in 1:45,") == "Claude Code will block it in 1:45,"
+}

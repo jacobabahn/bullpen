@@ -1,0 +1,372 @@
+/// GitHub issues, read into the backlog (docs/issues.md). `bullpen issues --now` asks gh
+/// for the repository's open issues once and compares them with `issues.json` (`sync`): one not
+/// seen before becomes a backlog item that asks for a yes, an undecided one that was
+/// edited is read again, a closed one's item is done. `bullpen issues` lists what's
+/// recorded, and `bullpen issue N` (view.blood) prints one for reading. The coordinator
+/// judges each (`issue N --score`, judge.blood): a trusted (trust.blood), clear, small,
+/// low-risk one goes on the list by itself, and the rest ask the person. A keep or drop
+/// of an issue's item is remembered (`decided`), so it is never asked again. What bullpen
+/// writes back to the issue (labels, comments, the close on accept) is write.blood.
+///
+/// The watcher reads them too, on a timer, and tells the coordinators of new ones in
+/// one news line (timer.blood).
+///
+/// An issue's text is whoever filed it's: only its title, clipped and without control
+/// characters (text.blood), its number and its author reach the backlog and the news.
+namespace cmd.issues
+
+priv const FIELDS: str = "number,title,author,labels,updatedAt,url"
+/// The most issues one read takes. With this many back, there may be more: an issue
+/// that isn't among them can't be taken for closed.
+priv const LIMIT: u64 = 100
+
+priv const ISSUES: [cmd.args.Arg; 1] = [cmd.args.flag(
+    "--now",
+    std.text.join([
+        "read the repository's open issues from GitHub now: new ones go on the backlog, ",
+        "asking for a yes",
+    ], ""),
+)]
+
+/// Are issues on for the repo? Says so when not: every issues command does nothing then.
+pub fn on(repo: bp.repo.Repo) -> bool needs { bp.Sys } {
+    let on = bp.json.yes(repo.cfg, "issues")
+    if !on {
+        bp.println("issues are off: `bullpen config --issues on` turns them on")
+    }
+    on
+}
+
+/// `issues`: what's recorded of the repo's GitHub issues; --now reads them first.
+pub fn cmd_issues(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("issues", argv, ISSUES)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    if !a.flag("--now") {
+        return listed(repo)?
+    }
+    if !on(repo) {
+        return 0
+    }
+    let r = read(repo)?
+    for c in r.changes {
+        bp.println(c.line)
+    }
+    let plural: str = if r.open == 1 { "" } else { "s" }
+    let count = "${r.open} open issue$plural in ${r.slug}"
+    let asks: Option<str> = .None
+    for c in r.changes {
+        if asks.is_none() && c.asks is .Some(id) {
+            asks = .Some(id.clone())
+        }
+    }
+    if r.changes.is_empty() {
+        bp.println("nothing new: $count")
+    } else if asks is .Some(id) {
+        let line = "$count. `bullpen issue N` shows one; `bullpen later $id --keep` says yes to its item, "
+        line.push("`--drop \"why\"` no")
+        bp.println(line)
+    } else {
+        bp.println("$count. `bullpen issue N` shows one")
+    }
+    0
+}
+
+/// One thing a read changed: the line `issues --now` prints for it, and, for an issue
+/// not seen before, its number and what the news calls it (`#12 Title (author)`).
+pub struct Change {
+    pub line: str
+    pub new: Option<cmd.issues.text.New>
+    /// the item, when it asks for a yes now (new, edited or open again)
+    pub asks: Option<str>
+}
+
+pub struct Read {
+    pub slug: str
+    pub open: u64
+    pub changes: Vec<Change>
+}
+
+priv fn changed(move line: str, move asks: Option<str>) -> Option<Change> {
+    .Some(Change { line: line, new: .None, asks: asks })
+}
+
+/// One read (`issues --now`, and the watcher's timer): ask gh for the repository's open
+/// issues and bring the records and the backlog up to date with them.
+pub fn read(repo: bp.repo.Repo) -> Read needs { bp.Sys } fails { bp.Fail } {
+    let slug = cmd.issues.repo.issues_repo(repo)?
+    let limit = "$LIMIT"
+    let args: Vec<str> = ["issue", "list", "--state", "open", "--json", FIELDS, "--limit", limit]
+    let what = "list $slug's issues"
+    let got = cmd.issues.repo.gh_json(repo, slug, args, what)?
+    let open: Vec<Vec<bp.json.Field>> = []
+    match move got {
+        .List(items) => {
+            for v in move items {
+                match move v {
+                    .Dict(o) => open.push(o),
+                    _ => (),
+                }
+            }
+        },
+        _ => fail bp.said("gh couldn't list $slug's issues: what it printed isn't a list"),
+    }
+    let changes = sync(repo, open)?
+    Read { slug: slug, open: open.len(), changes: changes }
+}
+
+priv fn sync(repo: bp.repo.Repo, open: [Vec<bp.json.Field>]) -> Vec<Change> needs { bp.Sys } fails { bp.Fail } {
+    cmd.issues.store.change(repo, { mut seen =>
+        bp.backlog.change(repo, { mut b =>
+            let said: Vec<Change> = []
+            for i in 0..open.len() {
+                if read_one(mut seen, mut b, open[i]) is .Some(c) { said.push(c) }
+            }
+            if open.len() < LIMIT {
+                for c in close_gone(mut seen, mut b, open) { said.push(c.clone()) }
+            }
+            said
+        })?
+    })?
+}
+
+priv fn number(issue: [bp.json.Field]) -> Option<i64> {
+    if bp.json.at(issue, "number") is .Some(.Int(n)) { .Some(n) } else { .None }
+}
+
+/// One open issue: new (an item that asks, at the bottom), decided (left alone), or
+/// undecided and edited or reopened (read again; its item stays where it is).
+priv fn read_one(
+    mut seen: Vec<bp.json.Field>,
+    mut b: bp.backlog.Backlog,
+    issue: [bp.json.Field],
+) -> Option<Change> needs { bp.Sys } {
+    let n = number(issue) ?? { return .None }
+    let key = "$n"
+    let title = cmd.issues.text.item_title(issue)
+    let updated = bp.json.s(issue, "updatedAt").to_owned()
+    let at = bp.json.index(seen, key)
+    if !(at < seen.len() && seen[at].value is .Dict(_)) {
+        let id = b.add(title, "issue", "asks", false)
+        let about: Vec<bp.json.Field> = [
+            bp.json.of("number", .Int(n)),
+            bp.json.of("url", .Str(cmd.issues.text.line(bp.json.s(issue, "url"), 200))),
+            bp.json.of("author", .Str(cmd.issues.text.author(issue))),
+            bp.json.of("updated", bp.json.text(updated)),
+        ]
+        let bi = try { b.index(id)? } catch { _ => return .None }
+        bp.json.set(mut b.items[bi], "issue", .Dict(about))
+        bp.json.set(mut seen, key, cmd.issues.store.record(id, updated))
+        return .Some(Change {
+            line: "new: $id  $title",
+            new: .Some(cmd.issues.text.New { number: n, told: cmd.issues.text.told(issue) }),
+            asks: .Some(id),
+        })
+    }
+    let rec = bp.json.take_obj(mut seen, key) ?? { return .None }
+    let id = bp.json.s(rec, "item").to_owned()
+    let bi = try { b.index(id)? } catch {
+        _ => {
+            bp.json.set(mut seen, key, .Dict(rec))
+            return .None
+        },
+    }
+    let reopened = bp.json.remove(mut rec, "closed") is .Some(_)
+    if cmd.issues.store.settle(mut rec, b.items[bi]) {
+        bp.json.set(mut seen, key, .Dict(rec))
+        return .None
+    }
+    if reopened && bp.json.s(b.items[bi], "state") == "done" {
+        bp.json.set(mut b.items[bi], "state", .Str("asks"))
+    }
+    let edited = bp.json.s(rec, "updated") != updated
+    if edited {
+        bp.json.set(mut rec, "updated", bp.json.text(updated))
+        bp.json.set(mut b.items[bi], "title", bp.json.text(title))
+        match bp.json.take_obj(mut b.items[bi], "issue") {
+            .Some(about) => {
+                bp.json.set(mut about, "updated", bp.json.text(updated))
+                bp.json.set(mut b.items[bi], "issue", .Dict(about))
+            },
+            .None => (),
+        }
+    }
+    let asks: Option<str> = if bp.json.s(b.items[bi], "state") == "asks" {
+        .Some(id.clone())
+    } else {
+        .None
+    }
+    bp.json.set(mut seen, key, .Dict(rec))
+    if reopened {
+        return changed("open again: $id  $title", asks)
+    }
+    if edited {
+        return changed("edited: $id  $title", asks)
+    }
+    .None
+}
+
+/// The recorded issues that aren't open any more: each is marked closed, and its item,
+/// if still on the list, is done.
+priv fn close_gone(
+    mut seen: Vec<bp.json.Field>,
+    mut b: bp.backlog.Backlog,
+    open: [Vec<bp.json.Field>],
+) -> Vec<Change> needs { bp.Sys } {
+    let still: Vec<str> = []
+    for i in 0..open.len() {
+        if number(open[i]) is .Some(n) { still.push("$n") }
+    }
+    let said: Vec<Change> = []
+    for i in 0..seen.len() {
+        let key = seen[i].key.clone()
+        if still.contains(key) { continue }
+        if !(seen[i].value is .Dict(_)) { continue }
+        let rec = bp.json.take_obj(mut seen, key) ?? { continue }
+        if bp.json.has(rec, "closed") {
+            bp.json.set(mut seen, key, .Dict(rec))
+            continue
+        }
+        bp.json.set(mut rec, "closed", .Str(bp.timeutil.iso_now()))
+        let item_id = bp.json.s(rec, "item").to_owned()
+        let bi = try { b.index(item_id)? } catch {
+            _ => {
+                bp.json.set(mut seen, key, .Dict(rec))
+                continue
+            },
+        }
+        let _ = cmd.issues.store.settle(mut rec, b.items[bi])
+        if bp.backlog.is_open(b.items[bi]) {
+            bp.json.set(mut b.items[bi], "state", .Str("done"))
+            let line = "closed: ${bp.json.s(b.items[bi], "id")}  ${bp.json.s(b.items[bi], "title")} "
+            line.push("(#$key is closed on GitHub)")
+            match changed(line, .None) {
+                .Some(c) => said.push(c),
+                .None => (),
+            }
+        }
+        bp.json.set(mut seen, key, .Dict(rec))
+    }
+    said
+}
+
+/// What was said to an issue's item: a yes (`later --keep`, a start, a judgement's
+/// keep), or the person's no (`later --drop`), with their reason if they gave one.
+pub enum Decision {
+    Yes
+    No { why: Option<str> }
+}
+
+/// `later` kept, dropped or started item id: if it is an issue's, its record says so
+/// from now on, and the issue is never asked about again. A no is written back to the
+/// issue too (write.blood's `declined`).
+pub fn decided(repo: bp.repo.Repo, id: str, said: Decision) needs { bp.Sys } fails { bp.Fail } {
+    let b = bp.backlog.load(repo)?
+    let got_item: Option<Vec<bp.json.Field>> = try { .Some(b.item(id)?) } catch { _ => .None }
+    let item = match got_item {
+        .Some(i) => {
+            if bp.json.s(i, "by") != "issue" { return }
+            i
+        },
+        .None => return,
+    }
+    cmd.issues.store.change(repo, { mut seen =>
+        for i in 0..seen.len() {
+            if cmd.issues.store.item_of(seen[i].value) != id { continue }
+            if seen[i].value is .Dict(_) {
+                let key = seen[i].key.clone()
+                match bp.json.take_obj(mut seen, key) {
+                    .Some(rec) => {
+                        let _ = cmd.issues.store.settle(mut rec, item)
+                        bp.json.set(mut seen, key, .Dict(rec))
+                    },
+                    .None => (),
+                }
+            }
+            break
+        }
+    })?
+    match said {
+        .No { why } => cmd.issues.write.declined(repo, item, why)?,
+        .Yes => (),
+    }
+}
+
+/// An issue's item that a judgement took back off the list: its record is undecided
+/// again, so the issue asks the person.
+pub fn undecided(repo: bp.repo.Repo, id: str) needs { bp.Sys } fails { bp.Fail } {
+    cmd.issues.store.change(repo, { mut seen =>
+        for i in 0..seen.len() {
+            if cmd.issues.store.item_of(seen[i].value) != id { continue }
+            if seen[i].value is .Dict(_) {
+                let key = seen[i].key.clone()
+                match bp.json.take_obj(mut seen, key) {
+                    .Some(rec) => {
+                        bp.json.set(mut rec, "decided", .Null)
+                        bp.json.set(mut rec, "at", .Str(bp.timeutil.iso_now()))
+                        bp.json.set(mut seen, key, .Dict(rec))
+                    },
+                    .None => (),
+                }
+            }
+            break
+        }
+    })?
+}
+
+/// `issues` alone: every issue recorded, by number, with its item and what was decided.
+priv fn listed(repo: bp.repo.Repo) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let seen = cmd.issues.store.load(repo)?
+    let b = bp.backlog.load(repo)?
+    let rows: Vec<(i64, str, str, str)> = []
+    for f in seen {
+        if f.value is .Dict(rec) {
+            let key = f.key
+            let id = bp.json.s(rec, "item")
+            let got_item: Option<Vec<bp.json.Field>> = try { .Some(b.item(id)?) } catch { _ => .None }
+            let title: str = match got_item {
+                .Some(i) => bp.json.s(i, "title").to_owned(),
+                .None => "",
+            }
+            let n: i64 = std.num.parse_i64(key) ?? 0
+            rows.push((n, id.to_owned(), said(rec), title))
+        }
+    }
+    rows.sort()
+    let nw: u64 = 1
+    let iw: u64 = 0
+    let sw: u64 = 0
+    for r in rows {
+        let nt = "${r.0}"
+        nw = std.num.max(nw, nt.len() + 1)
+        iw = std.num.max(iw, r.1.len())
+        sw = std.num.max(sw, r.2.len())
+    }
+    for r in rows {
+        let line = ""
+        line.push_pad_end("#${r.0}", nw, std.text.Char(32))
+        line.push("  ")
+        line.push_pad_end(r.1, iw, std.text.Char(32))
+        line.push("  ")
+        line.push_pad_end(r.2, sw, std.text.Char(32))
+        line.push("  ")
+        line.push(r.3)
+        bp.println(line)
+    }
+    if !bp.json.yes(repo.cfg, "issues") {
+        let _ = on(repo)
+    } else if rows.is_empty() {
+        bp.println("no issues read yet: `bullpen issues --now` reads the open ones")
+    }
+    0
+}
+
+/// What a record says of its issue: "asks", "yes", "no", and "closed".
+priv fn said(rec: [bp.json.Field]) -> str {
+    let raw = bp.json.s(rec, "decided")
+    let decided: view str = if raw.is_empty() { "asks" } else { raw }
+    if bp.json.has(rec, "closed") {
+        if decided == "asks" { "closed" } else { "$decided, closed" }
+    } else {
+        decided.to_owned()
+    }
+}

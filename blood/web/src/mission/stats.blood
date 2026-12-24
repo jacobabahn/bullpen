@@ -1,0 +1,304 @@
+/// The Throughput panel (docs/prd/mission-web.md, decision 12), from `bullpen stats --json
+/// --since <six days ago>` in each repository (docs/stats.md): the tasks closed in the
+/// last 7 days, a bar a day across the fleet by how they closed; the median time from
+/// added to closed; where the time went, as shares; review rounds and trips back per
+/// task; and each repository's own count and median. A repository's stats are run again
+/// only when a task there closes (the snapshot's closed tasks change) or the day does.
+namespace web.mission.stats
+
+/// What `bullpen stats` said in each repository, by its state folder.
+pub struct Stats {
+    repos: Map<str, Ran> = Map.new()
+    /// how long after it failed it's run again, in nanoseconds
+    retry: u64 = 10_000_000_000
+}
+
+priv struct Ran {
+    key: str
+    stats: bp.json.Value
+    /// when it failed (std.sys.Clock.now), if it did
+    failed: Option<u64>
+}
+
+priv const DAYS: u64 = 7
+
+priv const SHARES: [(str, [str; 2]); 6] = [
+    ("working", ["working", "rebasing"]),
+    ("review", ["review", "review_wait"]),
+    ("person", ["person", ""]),
+    ("coordinator", ["coordinator", ""]),
+    ("stalled", ["stalled", ""]),
+    ("queued", ["queued", ""]),
+]
+
+/// The panel: `bullpen stats` is run in each repository whose stats may have changed.
+pub fn Stats.panel(mut s: Stats, snapshot: [bp.json.Field], at: bp.timeutil.Stamp) -> bp.json.Value needs { web.Web } {
+    panel_with(mut s, snapshot, at, { root, since =>
+        match (try run(root, since)) {
+            .Ok(v) => .Ok(v),
+            .Err(e) => .Err(std.text.show(e)),
+        }
+    })
+}
+
+priv fn panel_with(
+    mut s: Stats,
+    snapshot: [bp.json.Field],
+    at: bp.timeutil.Stamp,
+    run_one: (view str, view str) -> Result<bp.json.Value, str>,
+) -> bp.json.Value needs { web.Web } {
+    let days = bp.timeutil.days_ending(at, DAYS)
+    let since = days[0].clone()
+    let seen: Map<str, Ran> = Map.new()
+    let each: Vec<(str, bp.json.Value)> = []
+    if bp.json.list(snapshot, "repos") is .Some(repos) {
+        for r in repos {
+            let dir = bp.json.str_at(r, "dir").to_owned()
+            let closed_ids = closed(r)
+            let key = "$since ${std.text.join(closed_ids, " ")} ${broken_text(r)}"
+            let prior = s.repos.remove(dir)
+            let reused: Option<Ran> = match move prior {
+                .Some(old) => {
+                    if old.holds(key, s.retry) { .Some(old) } else { .None }
+                },
+                .None => .None,
+            }
+            let ran: Ran = match reused {
+                .Some(old) => old,
+                .None => {
+                    let root = bp.json.str_at(r, "root")
+                    match run_one(root, since) {
+                        .Ok(stats) => Ran { key, stats, failed: .None },
+                        .Err(e) => Ran {
+                            key,
+                            stats: .Dict([bp.json.of("error", .Str(e))]),
+                            failed: .Some(std.sys.Clock.now()),
+                        },
+                    }
+                },
+            }
+            let name = bp.json.str_at(r, "name").to_owned()
+            each.push((name, ran.stats.clone()))
+            seen.insert(dir, ran)
+        }
+    }
+    s.repos = seen
+    fleet(each, days)
+}
+
+priv fn Ran.holds(r: Ran, key: str, retry: u64) -> bool needs { bp.Sys } {
+    if r.key != key { return false }
+    match r.failed {
+        .Some(at) => std.sys.Clock.now() - at < retry,
+        .None => true,
+    }
+}
+
+priv fn broken_text(r: bp.json.Value) -> str {
+    match r {
+        .Dict(o) => match bp.json.at(o, "broken") {
+            .Some(v) => bp.json.compact(v.to_owned()),
+            .None => "null",
+        },
+        _ => "null",
+    }
+}
+
+/// `bullpen stats --json --since SINCE` in root.
+pub fn run(root: str, since: str) -> bp.json.Value needs { web.Web } fails { bp.Fail } {
+    let ran = try { web.ran(root, ["stats", "--json", "--since", "$since"])? } catch {
+        e => fail bp.said("couldn't run bullpen stats: ${bp.io_text(e)}"),
+    }
+    if ran.code != .Some(0) {
+        let said = bp.rs.trim(ran.err)
+        let from: u64 = 0
+        while said[from..].starts_with("bullpen: ") { from += "bullpen: ".len() }
+        fail bp.said(said[from..])
+    }
+    match (try bp.json.parse(ran.out)) {
+        .Ok(v) => v,
+        .Err(e) => fail bp.said("bullpen stats said what isn't JSON: ${std.text.show(e)}"),
+    }
+}
+
+pub fn fleet(each: [(str, bp.json.Value)], days: [str]) -> bp.json.Value needs { bp.Sys } {
+    let elapsed: Vec<i64> = []
+    let rounds: Vec<i64> = []
+    let count: u64 = 0
+    let timed: i64 = 0
+    let trips: i64 = 0
+    let repos: Vec<bp.json.Value> = []
+    for (name, st) in each {
+        if bp.json.in_(st, "tasks") is .Some(.List(tasks)) {
+            for t in tasks {
+                count += 1
+                if t is .Dict(o) {
+                    if bp.json.at(o, "elapsed") is .Some(.Int(n)) { elapsed.push(n) }
+                    if bp.json.at(o, "review_rounds") is .Some(.Int(n)) { rounds.push(n) }
+                }
+            }
+        }
+        match bp.json.in_(st, "with_timeline") {
+            .Some(.Int(n)) => timed += n,
+            _ => (),
+        }
+        if bp.json.in_(st, "trips_back") is .Some(.Dict(tb)) {
+            for i in 0..tb.len() {
+                if tb[i].value is .Int(n) { trips += n }
+            }
+        }
+        repos.push(repo_row(name, st))
+    }
+    let elapsed_med: bp.json.Value = match median(mut elapsed) {
+        .Some(n) => .Int(n),
+        .None => .Null,
+    }
+    let round_sum: i64 = 0
+    for n in rounds { round_sum += n }
+    let rounds_per_task = per(round_sum, rounds.len().to_i64())
+    let trips_per_task = per(trips, timed)
+    .Dict([
+        bp.json.of("days", .List(by_day(each, days))),
+        bp.json.of("count", .Int(count.to_i64())),
+        bp.json.of("median", elapsed_med),
+        bp.json.of("shares", shares(each)),
+        bp.json.of("rounds_per_task", rounds_per_task),
+        bp.json.of("trips_per_task", trips_per_task),
+        bp.json.of("repos", .List(repos)),
+    ])
+}
+
+priv fn repo_row(name: str, st: bp.json.Value) -> bp.json.Value {
+    match bp.json.in_(st, "error") {
+        .Some(e) => .Dict([
+            bp.json.of("repo", bp.json.text(name)),
+            bp.json.of("error", e.to_owned()),
+        ]),
+        .None => {
+            let count: i64 = match bp.json.in_(st, "count") {
+                .Some(.Int(n)) => n,
+                _ => 0,
+            }
+            let median_value: bp.json.Value = if bp.json.in_(st, "elapsed") is .Some(.Dict(el)) {
+                match bp.json.at(el, "median") {
+                    .Some(v) => v.to_owned(),
+                    .None => .Null,
+                }
+            } else {
+                .Null
+            }
+            .Dict([
+                bp.json.of("repo", bp.json.text(name)),
+                bp.json.of("count", .Int(count)),
+                bp.json.of("median", median_value),
+            ])
+        },
+    }
+}
+
+priv fn closed(r: bp.json.Value) -> Vec<str> {
+    let ids: Vec<str> = []
+    if bp.json.in_(r, "tasks") is .Some(.List(tasks)) {
+        for t in tasks {
+            if t is .Dict(wrapper) && bp.json.s(wrapper, "group") == "done" {
+                if bp.json.at(wrapper, "task") is .Some(.Dict(task)) {
+                    ids.push("${bp.json.s(task, "id")}:${bp.json.s(task, "status")}")
+                }
+            }
+        }
+    }
+    ids.sort()
+    ids
+}
+
+priv fn by_day(each: [(str, bp.json.Value)], days: [str]) -> Vec<bp.json.Value> needs { bp.Sys } {
+    let out: Vec<bp.json.Value> = []
+    for day in days {
+        let accepted: i64 = 0
+        let closed_n: i64 = 0
+        let dropped: i64 = 0
+        for (_, st) in each {
+            if bp.json.in_(st, "tasks") is .Some(.List(tasks)) {
+                for t in tasks {
+                    if closed_on(t) is .Some(d) && d == day {
+                        if t is .Dict(o) {
+                            let outcome = bp.json.s(o, "outcome")
+                            if outcome == "accepted" {
+                                accepted += 1
+                            } else if outcome == "dropped" {
+                                dropped += 1
+                            } else {
+                                closed_n += 1
+                            }
+                        } else {
+                            closed_n += 1
+                        }
+                    }
+                }
+            }
+        }
+        out.push(.Dict([
+            bp.json.of("day", bp.json.text(day)),
+            bp.json.of("accepted", .Int(accepted)),
+            bp.json.of("closed", .Int(closed_n)),
+            bp.json.of("dropped", .Int(dropped)),
+        ]))
+    }
+    out
+}
+
+priv fn closed_on(t: bp.json.Value) -> Option<str> needs { bp.Sys } {
+    match t {
+        .Dict(o) => match bp.json.at(o, "closed") {
+            .Some(.Str(s)) => match bp.timeutil.parse(s) {
+                .Some(stamp) => .Some(bp.timeutil.day(stamp)),
+                .None => .None,
+            },
+            _ => .None,
+        },
+        _ => .None,
+    }
+}
+
+priv fn shares(each: [(str, bp.json.Value)]) -> bp.json.Value {
+    let totals: Vec<(str, i64)> = []
+    let all: i64 = 0
+    for i in 0..SHARES.len() {
+        let n = phase_total(each, SHARES[i].1)
+        all += n
+        totals.push((SHARES[i].0.clone(), n))
+    }
+    let out: Vec<bp.json.Field> = []
+    for (k, n) in move totals {
+        let share: i64 = if all > 0 { n * 100 / all } else { 0 }
+        out.push(bp.json.of(k, .Int(share)))
+    }
+    .Dict(out)
+}
+
+priv fn phase_total(each: [(str, bp.json.Value)], phases: [str]) -> i64 {
+    let n: i64 = 0
+    for (_, st) in each {
+        if bp.json.in_(st, "phases") is .Some(.Dict(ph)) {
+            for p in phases {
+                if p.is_empty() { continue }
+                if bp.json.at(ph, p) is .Some(.Dict(one)) {
+                    if bp.json.at(one, "total") is .Some(.Int(v)) { n += v }
+                }
+            }
+        }
+    }
+    n
+}
+
+priv fn median(mut v: Vec<i64>) -> Option<i64> {
+    if v.is_empty() { return .None }
+    v.sort_unstable()
+    let n = v.len()
+    .Some(if n % 2 == 1 { v[n / 2] } else { (v[n / 2 - 1] + v[n / 2]) / 2 })
+}
+
+priv fn per(n: i64, of: i64) -> bp.json.Value {
+    if of == 0 { return .Null }
+    .Float((n.to_f64() / of.to_f64() * 10.0).round() / 10.0)
+}

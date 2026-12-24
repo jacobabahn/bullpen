@@ -1,0 +1,190 @@
+/// Tests of write.blood: the agent's answer, read and checked, and its command.
+namespace cmd.tours.write
+
+priv fn j(text: str) -> bp.json.Value fails { bp.json.Bad } { bp.json.parse(text)? }
+
+priv fn obj(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    if j(text)? is .Dict(o) { o.clone() } else { [] }
+}
+
+/// A failure's words, or "" when there was none.
+priv fn lines_err(text: str) -> str {
+    let v = (try j(text)).ok() ?? { return "not JSON" }
+    try {
+        let _ = ref_lines(v)?
+        ""
+    } catch { e => e.why.clone() }
+}
+
+test "the schema is the pythons" {
+    let v = j(tour_schema())?
+    let steps = bp.json.obj(bp.json.obj(obj(tour_schema())?, "properties"), "steps")
+    let required = bp.json.cloned(bp.json.obj(steps, "items"), "required")
+    assert bp.json.dumps_line(required) == r#"["title", "note", "check", "hunks"]"#
+    assert bp.json.compact(v) == tour_schema()
+}
+
+test "ref_lines reads each way of naming lines" {
+    assert ref_lines(.Null)? == .None
+    assert ref_lines(j("[3, 1]")?)? == .Some((1, 3))
+    assert ref_lines(j("[5]")?)? == .Some((5, 5))
+    assert ref_lines(j("7")?)? == .Some((7, 7))
+    assert ref_lines(j("\"2-9\"")?)? == .Some((2, 9))
+    assert ref_lines(j("\"4\"")?)? == .Some((4, 4))
+}
+
+test "ref_lines says what it cant read as python does" {
+    assert lines_err("\"x-2\"") == "invalid literal for int() with base 10: 'x'"
+    assert lines_err("\"-3\"") == "invalid literal for int() with base 10: ''"
+    assert lines_err("[1, 2, 3]") == "lines must be [start, end], not [1, 2, 3]"
+    assert lines_err("1.5") == "lines must be [start, end], not 1.5"
+    assert lines_err("true") == "lines must be [start, end], not true"
+    assert lines_err("[1.0, 2]") == "lines must be [start, end], not [1.0, 2]"
+    assert lines_err(r#"{"a": 1}"#) == r#"lines must be [start, end], not {"a": 1}"#
+}
+
+test "json_objects finds the outermost ones" {
+    let found = json_objects(r#"Here: {"a": 1} and {"b": {"c": 2}} then {bad and {"d": [1]}"#)
+    assert bp.json.dumps_line(.List(found)) == r#"[{"a": 1}, {"b": {"c": 2}}, {"d": [1]}]"#
+    assert json_objects("none").is_empty()
+}
+
+test "tour_steps keeps what matches and adds other changes" {
+    let files = cmd.tours.diff_of(cmd.tours.DIFF)
+    let one = r#"{"title": "  First   one ", "note": " n ", "check": " Is  the\n end kept? ", "hunks": "#
+    one.push(r#"[{"file": "a.txt", "lines": [2, 2]}, {"file": "nope.txt"}, {"file": "old.txt", "lines": "1-2"}]}"#)
+    let tour = j("{\"steps\": [$one, {\"title\": \"Pic\", \"hunks\": [{\"file\": \"img.png\"}]}]}")?
+    let done = tour_steps(tour, files)?
+    assert done.steps.len() == 3
+    let first = r#"{"title": "First one", "note": "n", "check": "Is the end kept?", "#
+    first.push(r#""hunks": [{"file": "a.txt", "lines": [2, 2]}, {"file": "old.txt", "lines": [1, 2]}]}"#)
+    assert bp.json.dumps_line(done.steps[0]) == first
+    assert bp.json.dumps_line(done.steps[1]) ==
+        r#"{"title": "Pic", "note": "", "check": "", "hunks": [{"file": "img.png"}]}"#
+    let other = r#"{"title": "Other changes", "note": "The changes no step above covers.", "check": "", "#
+    other.push(r#""hunks": [{"file": "a.txt", "lines": [20, 21]}, {"file": "x y.txt", "lines": [6, 6]}]}"#)
+    assert bp.json.dumps_line(done.steps[2]) == other
+    assert done.dropped == ["step 1: nope.txt"]
+}
+
+priv fn steps_err(text: str) -> str {
+    let v = (try j(text)).ok() ?? { return "not JSON" }
+    try {
+        let _ = tour_steps(v, cmd.tours.diff_of(cmd.tours.DIFF))?
+        ""
+    } catch { e => e.why.clone() }
+}
+
+test "tour_steps says why a tour isnt the format" {
+    assert steps_err("{}") == "it has no list of steps"
+    assert steps_err(r#"{"steps": []}"#) == "it has no list of steps"
+    assert steps_err(r#"{"steps": [{"title": " "}]}"#) == "step 1 has no title"
+    assert steps_err(r#"{"steps": [{"title": "a", "note": null}]}"#) ==
+        "step 1's note must be text and its hunks a list"
+    assert steps_err(r#"{"steps": [{"title": "a", "check": ["x"]}]}"#) == "step 1's check must be text"
+    assert steps_err(r#"{"steps": [{"title": "a", "hunks": [{"lines": [1, 2]}]}]}"#) == "step 1 has a hunk with no file"
+    assert steps_err(r#"{"steps": [{"title": "a", "hunks": [{"file": "a.txt", "lines": "q"}]}]}"#) ==
+        "step 1: invalid literal for int() with base 10: 'q'"
+}
+
+priv fn parse_err(text: str) -> str {
+    try {
+        let _ = parse_tour(.Text(text.clone()), cmd.tours.diff_of(cmd.tours.DIFF))?
+        ""
+    } catch { e => e.why.clone() }
+}
+
+test "parse_tour takes the last tour in text" {
+    let files = cmd.tours.diff_of(cmd.tours.DIFF)
+    let text = "Sure!\n{\"steps\": [{\"title\": \"x\"}]}\nOops, fixed:\n"
+    text.push(r#"{"steps": [{"title": "y", "hunks": [{"file": "a.txt"}]}]}"#)
+    let done = parse_tour(.Text(text), files)?
+    assert bp.json.in_(done.steps[0], "title") is .Some(.Str(title)) && title == "y"
+    assert done.note ==
+        .Some("its answer had text around the tour (2 JSON objects): the last one that is a tour was used")
+    assert parse_err("no tour") == "its tour doesn't parse (no JSON object in its output)"
+    assert parse_err(r#"{"x": 1} then {"steps": 3}"#) == "its tour isn't in the format: it has no list of steps"
+    assert parse_err(r#"{"steps": 3}"#) == "its tour isn't in the format: it has no list of steps"
+}
+
+priv fn answer_err(text: str) -> str {
+    try {
+        let _ = tour_answer(text)?
+        ""
+    } catch { e => e.why.clone() }
+}
+
+test "tour_answer reads claudes result" {
+    let structured = r#"{"type":"result","result":"hi","structured_output":{"steps":[]}}"#
+    assert tour_answer(structured)? == .Data(j(r#"{"steps": []}"#)?)
+    assert tour_answer(r#"{"type":"result","result":"text"}"#)? == .Text("text")
+    assert tour_answer("plain")? == .Text("plain")
+    assert answer_err(r#"{"type":"result","is_error":true,"subtype":"error_max_turns"}"#) ==
+        "the agent failed: error_max_turns"
+}
+
+test "tour_answer reads antigravitys json result" {
+    let structured = r#"{"conversation_id":"c1","status":"SUCCESS","response":"{}","structured_output":{"steps":[]}}"#
+    assert tour_answer(structured)? == .Data(j(r#"{"steps": []}"#)?)
+    let plain = r#"{"conversation_id":"c1","status":"SUCCESS","response":"{\"steps\":[]}"}"#
+    assert tour_answer(plain)? == .Text(r#"{"steps":[]}"#)
+    assert answer_err(r#"{"conversation_id":"","status":"ERROR","response":"","error":"bad model"}"#) ==
+        "the agent failed: bad model"
+    let denied = r#"{"conversation_id":"c1","status":"SUCCESS","response":"","denied_actions":[{"action":"command"}]}"#
+    assert answer_err(denied) == "the agent failed: a tool permission was denied in headless mode"
+}
+
+test "antigravitys tour is headless and read only" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let cfg = obj(r#"{"tour": ["agy"], "tour_model": "sonnet"}"#)?
+        let repo = bp.repo.Repo { root: "", dir: "", cfg, own: Set.new() }
+        let argv = tour_command(repo)
+        assert !argv.contains("--model") // Claude's default alias is ignored for agy
+        let at: u64 = 0
+        while argv[at] != "--output-format" { at += 1 }
+        assert argv[at..] == [
+            "--output-format", "json", "--mode", "plan", "--settings", agy_tour_settings(), "--json-schema", tour_schema(),
+        ]
+        bp.json.set(mut repo.cfg, "tour_model", bp.json.text("gemini-3.8-flash-medium"))
+        let with = tour_command(repo)
+        let m: u64 = 0
+        while with[m] != "--model" { m += 1 }
+        assert with[m + 1] == "gemini-3.8-flash-medium"
+    }
+}
+
+test "review_number reads a findings files round" {
+    assert review_number("BP-3.review-12.findings.md") == .Some(12)
+    assert review_number("BP-3.review-x.findings.md") == .None
+}
+
+test "an antigravity tour may look around with commands that only read" {
+    let settings = obj(agy_tour_settings())?
+    let allow = bp.json.strs(bp.json.obj(settings, "permissions"), "allow")
+    for read in ["command(ls)", "command(cat)", "command(grep)", "command(git diff)", "command(cd)"] {
+        assert allow.contains(read)
+    }
+    for write in ["command(rm)", "command(git commit)", "command(sed)", "command(find)"] {
+        assert !allow.contains(write)
+    }
+}
+
+test "a run that takes too long is killed and one that doesnt read its input is fine" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let big = std.text.repeat("x", 300000)
+        let ran = run_timed(["sh", "-c", "printf 'a\\r\\nb'; echo no >&2; exit 3"], big, "/tmp", 20)?
+        assert ran.code == 3 && ran.stdout == "a\nb" && ran.stderr == "no\n"
+        let echoed = run_timed(["cat"], big, "/tmp", 20)?
+        assert echoed.stdout == big
+        let before = std.sys.Clock.now()
+        let slow = try run_timed(["sleep", "30"], "", "/tmp", 1)
+        assert slow is .Err(e) && e.kind is .TimedOut
+        assert std.sys.Clock.now() - before < 10000000000
+        let none = try run_timed(["bullpen-no-such-agent"], "", "/tmp", 1)
+        assert none is .Err(e) && e.kind is .NotFound
+    }
+}

@@ -1,0 +1,214 @@
+/// Drawing the board. It sits in a narrow pane, so every line is cut to fit.
+///
+/// `draw` picks what the mode shows, sizes the board once (`Sizes`), then draws the
+/// list (`list`, its Later group `later`, the rows of both `rows`), the bottom rows (`bottom`), a
+/// full-screen view (`overlay`, a prompt's `answer`) or the
+/// `?` list (`help`). With the image look the top line, the list's rows and the bottom
+/// rows (unless something's typed or asked there) are left blank and handed to image/
+/// as values, which draws them over that space.
+namespace board.ui
+
+pub fn dim() -> board.screen.Style { board.screen.Style.new().plus(board.screen.DIM) }
+
+pub fn bold() -> board.screen.Style { board.screen.Style.new().plus(board.screen.BOLD) }
+
+pub fn rev() -> board.screen.Style { board.screen.Style.new().plus(board.screen.REVERSED) }
+
+pub const AMBER: board.screen.Color = .Yellow
+
+pub fn risk_style(level: str) -> board.screen.Style {
+    match level {
+        "high" => bold().ink(.Red),
+        "medium" => board.screen.Style.new().ink(AMBER),
+        _ => board.screen.Style.new().ink(.Green),
+    }
+}
+
+/// Under the selected task's rows: a tint from the terminal's own palette, so status
+/// colours still show on it. Some themes make it the background colour, so the ID
+/// in reverse video is what says which task is selected in every theme.
+pub const TINT: board.screen.Color = .DarkGray
+
+pub fn mark_style(status: str) -> board.screen.Style {
+    match status {
+        "needs" => bold().ink(AMBER),
+        "stopped" => bold().ink(.Red),
+        "ready" | "finished" => bold().ink(.Green),
+        "review" => bold().ink(.Blue),
+        _ => dim(),
+    }
+}
+
+/// The frame of an animation that began at `started` (board.clock), each frame held `ms`.
+pub fn frame_at(started: u64, frames: [str], ms: u64) -> str {
+    frames[frame_index(board.clock.ms() - started, frames.len(), ms)].clone()
+}
+
+/// Which of `n` frames, each held `ms`, an animation shows `elapsed` ms after it began
+/// (the image look's marks turn with the text's).
+pub fn frame_index(elapsed: u64, n: u64, ms: u64) -> u64 { elapsed / ms % n }
+
+/// How long the command spinner holds each frame (ms).
+pub const SPINNER_MS: u64 = 100
+
+/// How long the working and review marks hold each frame (ms).
+pub const MARK_MS: u64 = 200
+
+/// A task with a command running (accept, drop, start, resume): a ring with a gap going round.
+pub const SPINNER: [str; 8] = ["⣾", "⣽", "⣻", "⢿", "⡿", "⣟", "⣯", "⣷"]
+
+/// A working task: the six-dot snake, at five frames a second. It says "nothing for you
+/// here", so it moves slower than the command spinner, which is feedback.
+pub const WORKING: [str; 10] = ["⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"]
+
+/// A task in review: a quarter arc turning, as slowly as the working mark.
+pub const REVIEW: [str; 4] = ["◜", "◝", "◞", "◟"]
+
+/// The command spinner's frame now.
+pub fn spinner(a: board.app.App) -> str { frame_at(a.started, SPINNER, SPINNER_MS) }
+
+/// Write a line at (x, y), never into the last column.
+pub fn put(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, x: u64, l: board.screen.Line) {
+    let w = area.width.to_u64()
+    if y < area.height.to_u64() && x + 1 < w {
+        let _ = buf.set_line(area.x + x.to_u16(), area.y + y.to_u16(), l, (w - 1 - x).to_u16())
+    }
+}
+
+/// `put` of one span.
+pub fn put_span(mut buf: board.screen.Buffer, area: board.screen.Rect, y: u64, x: u64, s: board.screen.Span) {
+    let w = area.width.to_u64()
+    if y < area.height.to_u64() && x + 1 < w {
+        let _ = buf.set_string(area.x + x.to_u16(), area.y + y.to_u16(), s.text, w - 1 - x, s.style)
+    }
+}
+
+/// The empty rows to leave at the bottom (the config's board_bottom_gap): Rex draws
+/// minimized panes' capsules over the bottom right of the window, so the board's
+/// last lines would sit under them. A board too short for its other lines and
+/// `need` more drops the gap first.
+priv fn bottom_gap(a: board.app.App, h: u64, need: u64) -> u64 {
+    if h >= need + a.cfg.bottom_gap { a.cfg.bottom_gap } else { 0 }
+}
+
+/// A board with fewer rows than this is short: the list gets the rows of space.
+priv const SHORT: u64 = 12
+
+/// A board with fewer columns than this is narrow: the titles get the room.
+pub const NARROW: u64 = 36
+
+/// The board's sizes, worked out once per frame: the list, the bottom rows and the
+/// compact panel all draw from them.
+@derive(Copy, Eq, Show)
+pub struct Sizes {
+    pub w: u64
+    /// Its height above the bottom gap: everything at the bottom (the detail panel,
+    /// message line, keys, scroll mark) sits on top of it.
+    pub h: u64
+    /// A short board gives the list the rows a tall one spends on space: no row of its
+    /// own for the scroll mark, no blank line above the keys, and a message on the key row.
+    pub short: bool
+    /// A narrow one puts one space after the IDs, and (grouped) a task's age on its detail line.
+    pub narrow: bool
+    /// The rows above the list: the top line and a blank one, and on a tall board one
+    /// for the scroll mark (the image look's header takes them all: its status bar).
+    pub chrome: u64
+    /// The rows under the list: the compact panel, the message and the keys.
+    pub footer: u64
+    /// The list's rows.
+    pub avail: u64
+    /// A short board's message goes on the key row.
+    pub msg_on_keys: bool
+}
+
+/// The sizes of a board in `area`, and the message rows above its keys.
+pub fn Sizes.of(a: board.app.App, area: board.screen.Rect) -> (Sizes, Vec<board.screen.Span>) {
+    let w = area.width.to_u64()
+    let full = area.height.to_u64()
+    let short = full < SHORT
+    let compact = a.cfg.layout is .Compact
+    let base: u64 = if compact { if short { 6 } else { 7 } } else if short { 1 } else { 3 }
+    // the rows above the list: the top line and a blank one, and on a tall board one
+    // under it for the scroll mark
+    let chrome: u64 = if short { 2 } else { 3 }
+    let h = full - bottom_gap(a, full, 4 + base)
+    // the message (or the y/n question) wraps; its rows past the first come off the
+    // list (while one row of it is left). On a short board it's one row, on the key
+    // row unless something else is asked there
+    let msg = board.ui.bottom.message(a, w, if short { 1 } else { h.saturating_sub(chrome + 1 + base) + 1 })
+    let msg_on_keys = short && !msg.is_empty() && a.pending is .None && a.mode is .Normal
+    let footer = if msg_on_keys { base } else if short { base + msg.len() } else { base + msg.len().saturating_sub(1) }
+    let avail = std.num.max(h.saturating_sub(chrome + footer), 1)
+    (Sizes { w, h, short, narrow: w < NARROW, chrome, footer, avail, msg_on_keys }, msg)
+}
+
+pub fn draw(mut f: board.screen.Frame, mut a: board.app.App) needs { bp.Sys } {
+    let full = f.buf.area
+    let h = full.height.to_u64()
+    // only the list sets it, when it's drawn as an image
+    a.r#view = .None
+    if a.mode is .Overlay { .. } | .Answer { .. } | .Help { .. } | .Tell { id: _, text: _, reply: true } {
+        // the title, a blank line, at least one line and the foot
+        a.height = (h - bottom_gap(a, h, 4)).to_u16()
+    }
+    let tall = a.height.to_u64()
+    if a.mode is .Overlay { title, lines, peek } {
+        board.ui.overlay.draw_overlay(mut f.buf, full, tall, title, lines, peek is .Some(_), a.peek_failed)
+        return
+    }
+    if a.mode is .Help { top } {
+        a.mode = .Help { top: board.ui.help.draw_help(mut f.buf, full, tall, top) }
+        return
+    }
+    if a.mode is .Answer { id, title, prompt, picked } {
+        board.ui.answer.draw_answer(mut f.buf, full, tall, id, title, prompt, picked)
+        return
+    }
+    if a.mode is .Tell { id, text, reply: true } {
+        let title = id.clone()
+        let question = "Waiting for you."
+        if a.find(id) is .Some(i) {
+            title = "${a.tasks[i].id}  ${a.tasks[i].title}"
+            if a.tasks[i].why is .Some(why) && !why.is_empty() { question = why.clone() }
+        }
+        let (typing, y) = board.ui.overlay.draw_ask(mut f.buf, full, tall, title, question, text)
+        board.ui.bottom.typed_from(mut a, typing.from)
+        f.cursor = .Some((full.x + typing.x.to_u16(), full.y + y.to_u16()))
+        return
+    }
+
+    let (s, msg) = Sizes.of(a, full)
+    a.height = s.h.to_u16()
+    let now = board.model.now()
+    board.ui.list.draw_list(mut f.buf, full, mut a, s, now)
+
+    // bottom: the compact layout's detail panel, a message line, the keys
+    let cur = a.current()
+    if a.cfg.layout is .Compact && cur is .Some(i) {
+        board.ui.list.draw_panel(mut f.buf, full, a, s, a.tasks[i], now)
+    }
+    // with the image look the bottom rows are an image too, unless something's typed or asked there
+    if a.r#view is .Some(v) && board.ui.bottom.foot(a, s, msg, cur) is .Some(foot) {
+        let with = v.clone()
+        with.foot = .Some(foot)
+        a.r#view = .Some(with)
+    } else if board.ui.bottom.draw_bottom(mut f.buf, full, a, s, msg, cur) is .Some(typing) {
+        board.ui.bottom.typed_from(mut a, typing.from)
+        f.cursor = .Some((full.x + typing.x.to_u16(), full.y + s.h.saturating_sub(1).to_u16()))
+    }
+}
+
+/// The whole board as `--render` draws it (image::render_file), `w` columns wide: its
+/// top line (a tall board's: with its status bar), all of its list and its key row.
+pub fn whole(a: board.app.App, w: u64, now: bp.timeutil.Stamp) -> board.image.View needs { bp.Sys } {
+    let head = board.ui.list.head(a, a.groups(), w)
+    let keys = board.ui.bottom.keys(a, a.current())
+    let cols = w.saturating_sub(1).to_u16()
+    board.image.View {
+        rows: board.ui.rows.build(a, w, w < NARROW, now)
+        base: board.ui.rows.unselected(a, w, w < NARROW, now)
+        top: 0, head
+        foot: .Some(board.ui.bottom.Foot { lines: [(2, .Keys(keys))] })
+        col: 0, row0: 0, row: 3, rows_n: 0, foot_n: 3, cols, full: cols, fleet: .None, side: .None
+    }
+}

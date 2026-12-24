@@ -1,0 +1,419 @@
+/// Asking the terminal: whether it draws kitty graphics, its colours (OSC 10, 11, 4)
+/// and its cell size (CSI 16 t), then reading what it answers, up to its answer to a
+/// primary device attributes query (CSI c), which every terminal sends, last. What the
+/// answers say is bullpen-draw's (draw/src/answers.rs), which the tour asks with too.
+///
+/// The board's key reader (crossterm's) would take the answers for keys, so it stops
+/// while the board asks (`Gate`): the reader parks and says so, the board writes the
+/// questions between frames, and the reader reads the answers itself, then goes back
+/// to keys. A key typed meanwhile is read with the answers and passed on as a key
+/// (`keys`): letters, ⏎, esc, backspace, delete, tab, ctrl and alt with a key, the
+/// arrows (with ctrl, alt or shift), Home, End, PgUp, PgDn and paste.
+///
+/// An answer is never taken for keys. One cut off is held until the rest of it comes.
+/// When the answers don't all come in `WAIT`, the board goes on without them, but the
+/// reader keeps reading (`drain`), passing keys on as they come, until the device
+/// attributes come: the terminal's last answer, however late, so no answer reaches
+/// crossterm. An esc with nothing after it for `QUIET` is a key there (one typed while
+/// the answers are late), as crossterm takes it; when what comes next is an answer's
+/// rest after all, it's dropped as the answer, so only that esc was taken. A terminal that never sends its device
+/// attributes has the board's keys read here for the rest of the run, and isn't asked
+/// again.
+namespace board.image.term
+
+/// How long the board waits for the terminal's answers (ms).
+pub const WAIT: u64 = 2_000
+
+/// How long an esc read while the answers are late waits for more bytes before it's a key (ms).
+pub const QUIET: u64 = 100
+
+/// Where the answers are read from.
+pub enum Input {
+    /// The terminal, which the key reader reads too.
+    Tty
+    /// What a test says comes: each what's read next, None for nothing in all the time waited.
+    Script(Vec<Option<Vec<u8>>>)
+}
+
+/// What comes within `wait` ms; None when nothing does.
+pub fn Input.next(mut i: Input, wait: u64) -> Option<Vec<u8>> needs { bp.Sys } {
+    if i is .Tty { return tty_next(wait) }
+    let taken = std.mem.replace(mut i, .Tty)
+    match move taken {
+        .Script(parts) => {
+            let first = parts.try_remove(0)
+            i = .Script(parts)
+            first ?? .None
+        },
+        .Tty => .None,
+    }
+}
+
+priv fn tty_next(wait: u64) -> Option<Vec<u8>> needs { bp.Sys } {
+    loop {
+        let fds = std.os.poll_batch(0, std.os.POLLIN)
+        let timeout: i32 = std.num.max(wait, 1).to_i32()
+        let n: i32 = try {
+            std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), timeout)?
+        } catch {
+            std.os.Errno { code } => if code == std.os.EINTR { continue } else { return .None },
+        }
+        if n <= 0 { return .None }
+        let chunk: [u8; 4096] = [0; 4096]
+        let got: i64 = try { std.os.Libc.read(0, mut chunk)? } catch { _ => return .None }
+        if got > 0 {
+            let out: Vec<u8> = []
+            out.push_bytes(chunk[0..got.to_u64()])
+            return .Some(out)
+        }
+        return .None
+    }
+}
+
+/// The terminal's answers, and what's left unread.
+pub struct Heard {
+    pub answers: draw.answers.Answers
+    /// An answer cut off when the time ran out, which `drain` reads to its end.
+    pub left: Vec<u8>
+}
+
+/// Read the terminal's answers until its device attributes come,
+/// or `WAIT` passes. Keys typed after the answers are in the answers' `rest`.
+pub fn read_answers(mut i: Input, graphics: Option<u32>) -> Heard needs { bp.Sys } {
+    let buf: Vec<u8> = []
+    let deadline = board.clock.ms() + WAIT
+    let a = read_until(mut i, mut buf, graphics, deadline)
+    let left = split_off(mut buf, a.whole)
+    if a.done {
+        // after the last answer, a cut-off sequence is a key's (a lone esc)
+        a.rest.append_move(move left)
+        return Heard { answers: a, left: [] }
+    }
+    Heard { answers: a, left }
+}
+
+/// Read input into `buf` until the device attributes come or `deadline`; the answers in it.
+priv fn read_until(
+    mut input: Input, mut buf: Vec<u8>, graphics: Option<u32>, deadline: u64,
+) -> draw.answers.Answers needs { bp.Sys } {
+    loop {
+        let a = draw.answers.parse(buf.view_of(), graphics)
+        let now = board.clock.ms()
+        let left = if now >= deadline { 0 } else { deadline - now }
+        if a.done || left == 0 { return a }
+        match input.next(left) {
+            .Some(bytes) => buf.append_move(move bytes),
+            .None => return a,
+        }
+    }
+}
+
+/// `v.split_off(at)`: the tail `at..`, leaving the head in `v`.
+priv fn split_off(mut v: Vec<u8>, at: u64) -> Vec<u8> {
+    let out: Vec<u8> = []
+    if at < v.len() {
+        out.push_bytes(v.view_of()[at..])
+        v.truncate(at)
+    }
+    out
+}
+
+/// Reading on after answers that didn't all come in time, until the device attributes
+/// come (the terminal's last answer), dropping the answers. A lone esc with
+/// nothing after it for `QUIET` is a key; but when what comes next goes on the way an
+/// answer does (`goes_on`), the esc was that answer's start, and the rest is dropped
+/// with it, not read as keys.
+pub struct Drain {
+    /// The cut-off answer read already.
+    pub buf: Vec<u8>
+    pub graphics: Option<u32>
+    /// A lone esc was passed on as a key last time round.
+    pub esc_passed: bool = false
+    pub done: bool = false
+}
+
+/// Read for `QUIET` or so: the keys typed meanwhile. The reader looks between for what it can't read
+/// here (the window's size).
+pub fn Drain.step(mut d: Drain, mut i: Input) -> Vec<board.keys.Typed> needs { bp.Sys } {
+    let out: Vec<board.keys.Typed> = []
+    let before = d.buf.len()
+    let deadline = board.clock.ms() + QUIET
+    let a = read_until(mut i, mut d.buf, d.graphics, deadline)
+    let quiet = d.buf.len() == before
+    let got_a = a
+    if d.esc_passed && !quiet {
+        d.esc_passed = false
+        if goes_on(d.buf.view_of()) {
+            let old = std.mem.take(mut d.buf)
+            let head: Vec<u8> = b"\x1b"
+            head.append_move(move old)
+            d.buf = head
+            got_a = draw.answers.parse(d.buf.view_of(), d.graphics)
+        }
+    }
+    for t in move keys(got_a.rest.view_of()) { out.push(t) }
+    let left = split_off(mut d.buf, got_a.whole)
+    if got_a.done {
+        for t in move keys(left.view_of()) { out.push(t) }
+        d.buf = []
+        d.done = true
+        return out
+    }
+    if quiet && left.len() == 1 && left[0] == 0x1b {
+        for t in move keys(left.view_of()) { out.push(t) }
+        left.clear()
+        d.esc_passed = true
+    }
+    d.buf = left
+    out
+}
+
+/// Do these bytes, after an esc, go on the way one of the terminal's answers does (or begin to)?
+/// OSC `]N;`, the graphics APC `_G`, and CSI `[?` (device attributes) or `[6;` (cell size).
+priv fn goes_on(b: [u8]) -> bool {
+    if b.len > 0 && b[0] == ']' {
+        return b.len < 2 || (b[1] >= '0' && b[1] <= '9')
+    }
+    let pats: [str; 3] = ["_G", "[?", "[6;"]
+    for p in pats {
+        let n = std.num.min(p.len(), b.len)
+        if n > 0 {
+            let same = true
+            for i in 0..n {
+                if b[i] != p.byte(i) { same = false; break }
+            }
+            if same { return true }
+        }
+    }
+    false
+}
+
+/// The keys in bytes typed while the reader was away: letters (UTF-8), ⏎, tab,
+/// backspace, esc, ctrl+letter, alt with any of these (esc first), the arrows, Home and
+/// End (with shift, alt or ctrl), PgUp, PgDn, Delete, shift+tab, and a bracketed paste.
+/// Anything else is dropped.
+pub fn keys(bytes: [u8]) -> Vec<board.keys.Typed> {
+    let out: Vec<board.keys.Typed> = []
+    let text = std.text.from_utf8_lossy(bytes)
+    let rest: view str = text
+    while !rest.is_empty() {
+        if rest.starts_with("\x1b[200~") {
+            let after: view str = rest[6..]
+            let end: Option<u64> = (try after.find("\x1b[201~")).ok()
+            if end is .Some(k) {
+                let pasted = ""
+                pasted.push(after[..k])
+                out.push(.Paste(pasted))
+                rest = after[k + 6..]
+            } else {
+                let pasted = ""
+                pasted.push(after)
+                out.push(.Paste(pasted))
+                rest = ""
+            }
+            continue
+        }
+        let (key, len) = one_key(rest)
+        if key is .Some(k) { out.push(.Key(k)) }
+        rest = rest[len..]
+    }
+    out
+}
+
+/// The key at the start of text, if it's one `keys` knows, and how many bytes it takes.
+priv fn one_key(text: view str) -> (Option<board.keys.Key>, u64) {
+    let d = std.text.decode_char(text, 0)
+    let c = d.c
+    if c == 0x1b {
+        let after: view str = text[1..]
+        if after.starts_with("[") {
+            return csi_key(after[1..])
+        }
+        if after.starts_with("O") {
+            let ss3: view str = after[1..]
+            let code: Option<board.keys.Code> = if ss3.is_empty() {
+                .None
+            } else {
+                arrow(std.text.decode_char(ss3, 0).c)
+            }
+            let len: u64 = if code is .Some(_) { 3 } else { 2 }
+            let k: Option<board.keys.Key> = match code {
+                .Some(cd) => some_key(cd, 0),
+                .None => .None,
+            }
+            return (k, len)
+        }
+        // esc then a key: alt with that key, unless it's esc too (or nothing follows)
+        if !after.is_empty() && !after.starts_with("\x1b") {
+            let (k, len) = one_key(after)
+            let with_alt: Option<board.keys.Key> = match k {
+                .Some(kk) => {
+                    let k2 = kk
+                    k2.mods |= board.keys.ALT
+                    .Some(k2)
+                },
+                .None => .None,
+            }
+            return (with_alt, 1 + len)
+        }
+        return (some_key(.Esc, 0), 1)
+    }
+    let k: Option<board.keys.Key> = match c {
+        '\r' | '\n' => some_key(.Enter, 0),
+        '\t' => some_key(.Tab, 0),
+        0x7f | 8 => some_key(.Backspace, 0),
+        x if x >= 1 && x <= 0x1a => some_key(.Char { c: x - 1 + 97u32 }, board.keys.CONTROL),
+        x if !is_control(x) => {
+            let mods: u8 = if is_uppercase(x) { board.keys.SHIFT } else { 0 }
+            some_key(.Char { c: x }, mods)
+        },
+        _ => .None,
+    }
+    (k, d.len)
+}
+
+priv fn some_key(code: board.keys.Code, mods: u8) -> Option<board.keys.Key> { .Some(board.keys.with(code, mods)) }
+
+priv fn is_control(c: u32) -> bool { c < 32 || (c >= 127 && c <= 159) }
+
+priv fn is_uppercase(c: u32) -> bool {
+    let ch = std.text.Char(c)
+    std.text.upper_char(ch) == c && std.text.lower_char(ch) != c
+}
+
+priv fn arrow(c: u32) -> Option<board.keys.Code> {
+    match c {
+        'A' => .Some(.Up),
+        'B' => .Some(.Down),
+        'C' => .Some(.Right),
+        'D' => .Some(.Left),
+        'H' => .Some(.Home),
+        'F' => .Some(.End),
+        _ => .None,
+    }
+}
+
+/// A key sent as CSI (after `ESC [`): `A`…`D`, `H`, `F` (`1;3D` with alt, …), `N~`
+/// (Home, Delete, End, PgUp, PgDn), `Z` (shift+tab). Its length counts the `ESC [`.
+priv fn csi_key(csi: view str) -> (Option<board.keys.Key>, u64) {
+    let found: Option<u64> = .None
+    let i: u64 = 0
+    while i < csi.len() {
+        let b = csi.byte(i)
+        if b >= 0x40 && b <= 0x7e {
+            found = .Some(i)
+            break
+        }
+        i += 1
+    }
+    let .Some(end) = found else { return (.None, 2 + csi.len()) }
+    let params: view str = csi[..end]
+    let last = csi.byte(end)
+    let len: u64 = 2 + end + 1
+    let sep1 = first_sep(params, 0)
+    let first: u8 = if sep1 is .Some(k) { parse_u8_or_1(params[..k]) } else { parse_u8_or_1(params) }
+    let second: u8 = if sep1 is .Some(k) {
+        parse_u8_or_1(params[k + 1..end_of_seg(params, k + 1)])
+    } else {
+        1
+    }
+    let m: u8 = if second > 0 { second - 1 } else { 0 }
+    let mods: u8 = 0
+    if m & 1 != 0 { mods |= board.keys.SHIFT }
+    if m & 2 != 0 { mods |= board.keys.ALT }
+    if m & 4 != 0 { mods |= board.keys.CONTROL }
+    let code: Option<board.keys.Code> = match last {
+        '~' => match first {
+            1 | 7 => .Some(.Home),
+            3 => .Some(.Delete),
+            4 | 8 => .Some(.End),
+            5 => .Some(.PageUp),
+            6 => .Some(.PageDown),
+            _ => .None,
+        },
+        'Z' => .Some(.BackTab),
+        x => arrow(x.to_u32()),
+    }
+    let k: Option<board.keys.Key> = match code {
+        .Some(cd) => some_key(cd, mods),
+        .None => .None,
+    }
+    (k, len)
+}
+
+priv fn first_sep(s: view str, from: u64) -> Option<u64> {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == ';' { return .Some(i) }
+        i += 1
+    }
+    .None
+}
+
+priv fn end_of_seg(s: view str, from: u64) -> u64 {
+    let i = from
+    while i < s.len() {
+        if s.byte(i) == ';' { return i }
+        i += 1
+    }
+    s.len()
+}
+
+priv fn parse_u8_or_1(s: view str) -> u8 {
+    let i: u64 = if !s.is_empty() && s.byte(0) == '+' { 1 } else { 0 }
+    if i >= s.len() { return 1 }
+    let n: u64 = 0
+    while i < s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return 1 }
+        n = n * 10 + (b - '0').to_u64()
+        if n > 255 { return 1 }
+        i += 1
+    }
+    n.to_u8()
+}
+
+/// Hands standard input from the key reader to the answers and back.
+pub struct Gate {
+    /// KEYS, WANTED, PARKED or ASKED.
+    priv stage: std.sync.Atomic<u32>
+}
+
+/// The reader reads keys.
+priv const KEYS: u32 = 0
+
+/// The board wants to ask: the reader is to stop at its next look.
+priv const WANTED: u32 = 1
+
+/// The reader has stopped; the board writes the questions.
+priv const PARKED: u32 = 2
+
+/// The questions are written: the reader reads the answers.
+priv const ASKED: u32 = 3
+
+pub fn Gate.new() -> Gate { Gate { stage: std.sync.Atomic.new(KEYS) } }
+
+/// The board wants to ask: false when it's asking already.
+pub fn Gate.want(g: Gate) -> bool { g.stage.compare_exchange(KEYS, WANTED, .SeqCst, .SeqCst).1 }
+
+/// Is the reader reading keys (not stopped for the board, nor reading answers)?
+pub fn Gate.open(g: Gate) -> bool { g.stage.load(.SeqCst) == KEYS }
+
+/// The reader, before it looks for a key: should it stop for the board?
+pub fn Gate.wanted(g: Gate) -> bool { g.stage.load(.SeqCst) == WANTED }
+
+/// The reader stops for the board: parked before the board hears of it, so the board's `asked`
+/// can't come first and be lost. Then it says so, and waits (`written`).
+pub fn Gate.park(g: Gate) { g.stage.store(PARKED, .SeqCst) }
+
+/// The reader waits until the questions are written: a frame's time at most, so it looks each
+/// millisecond.
+pub fn Gate.written(g: Gate) needs { bp.Sys } {
+    while g.stage.load(.SeqCst) == PARKED { std.sys.Clock.sleep(std.time.millis(1)) }
+}
+
+/// The board has written the questions: the reader reads the answers.
+pub fn Gate.asked(g: Gate) { let _ = g.stage.compare_exchange(PARKED, ASKED, .SeqCst, .SeqCst) }
+
+/// The gate opens to keys again.
+pub fn Gate.done(g: Gate) { g.stage.store(KEYS, .SeqCst) }

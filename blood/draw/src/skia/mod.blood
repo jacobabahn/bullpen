@@ -1,0 +1,219 @@
+/// The parts of tiny-skia 0.12 the image look draws with, ported to give the same bits: filling a
+/// path with a colour, smoothed at its edges (4×4 supersampling), stroking one, a hairline, and
+/// laying one image on another. Left out: gradients, other blend modes, even-odd fills, dashes and
+/// any transform but a move. tiny-skia is Skia's, under its BSD licence (LICENSE beside this file).
+///
+/// Here are its points and rectangles; skia/path.blood has the paths, skia/pixmap.blood the
+/// images and what's drawn on them.
+namespace draw.skia
+
+@derive(Copy, Eq)
+pub struct Point {
+    pub x: f32
+    pub y: f32
+}
+
+pub const ZERO: Point = Point { x: 0.0, y: 0.0 }
+
+@inline pub fn pt(x: f32, y: f32) -> Point { Point { x, y } }
+@inline pub fn Point.add(a: Point, b: Point) -> Point { Point { x: a.x + b.x, y: a.y + b.y } }
+@inline pub fn Point.sub(a: Point, b: Point) -> Point { Point { x: a.x - b.x, y: a.y - b.y } }
+/// Part by part, as `f32x2` multiplies.
+@inline pub fn Point.mul(a: Point, b: Point) -> Point { Point { x: a.x * b.x, y: a.y * b.y } }
+@inline pub fn Point.neg(a: Point) -> Point { Point { x: -a.x, y: -a.y } }
+@inline pub fn Point.scaled(a: Point, by: f32) -> Point { Point { x: a.x * by, y: a.y * by } }
+@inline pub fn Point.dot(a: Point, b: Point) -> f32 { a.x * b.x + a.y * b.y }
+@inline pub fn Point.cross(a: Point, b: Point) -> f32 { a.x * b.y - a.y * b.x }
+@inline pub fn Point.length_sqd(a: Point) -> f32 { a.dot(a) }
+@inline pub fn Point.is_zero(a: Point) -> bool { a.x == 0.0 && a.y == 0.0 }
+@inline pub fn Point.is_finite(a: Point) -> bool { (a.x * a.y).is_finite() }
+
+pub fn Point.distance_to_sqd(a: Point, b: Point) -> f32 {
+    let d = a.sub(b)
+    d.x * d.x + d.y * d.y
+}
+
+pub fn Point.can_normalize(a: Point) -> bool {
+    a.x.is_finite() && a.y.is_finite() && (a.x != 0.0 || a.y != 0.0)
+}
+
+pub fn Point.almost_equal(a: Point, b: Point) -> bool { !a.sub(b).can_normalize() }
+
+pub fn Point.equals_within_tolerance(a: Point, b: Point, tolerance: f32) -> bool {
+    (a.x - b.x).abs() <= tolerance && (a.y - b.y).abs() <= tolerance
+}
+
+pub fn Point.length(a: Point) -> f32 {
+    let mag2 = a.x * a.x + a.y * a.y
+    if mag2.is_finite() { return mag2.sqrt() }
+    let xx = a.x.to_f64()
+    let yy = a.y.to_f64()
+    (xx * xx + yy * yy).sqrt().to_f32()
+}
+
+/// Make p the vector (x, y) at this length; false, and p zero, when it has no direction.
+pub fn Point.set_length_from(mut p: Point, x: f32, y: f32, length: f32) -> bool {
+    let xx = x.to_f64()
+    let yy = y.to_f64()
+    let scale = (length.to_f64() / (xx * xx + yy * yy).sqrt()).to_f32()
+    let nx = x * scale
+    let ny = y * scale
+    if !nx.is_finite() || !ny.is_finite() || (nx == 0.0 && ny == 0.0) {
+        p = ZERO
+        return false
+    }
+    p = Point { x: nx, y: ny }
+    true
+}
+
+pub fn Point.set_length(mut p: Point, length: f32) -> bool {
+    let x = p.x
+    let y = p.y
+    p.set_length_from(x, y, length)
+}
+
+pub fn Point.normalize(mut p: Point) -> bool { p.set_length(1.0) }
+
+pub fn Point.rotate_cw(mut p: Point) { p = Point { x: -p.y, y: p.x } }
+
+pub fn Point.rotate_ccw(mut p: Point) { p = Point { x: p.y, y: -p.x } }
+
+/// A rectangle by its edges, its left at or before its right and its top at or above its bottom,
+/// all finite: make one with `Rect.from_ltrb`.
+@derive(Copy, Eq)
+pub struct Rect {
+    pub left: f32
+    pub top: f32
+    pub right: f32
+    pub bottom: f32
+}
+
+pub fn Rect.from_ltrb(left: f32, top: f32, right: f32, bottom: f32) -> Option<Rect> {
+    if !left.is_finite() || !top.is_finite() || !right.is_finite() || !bottom.is_finite() { return .None }
+    if !(left <= right && top <= bottom) { return .None }
+    if !((right.to_f64() - left.to_f64()) < std.f32.MAX.to_f64()) { return .None }
+    if !((bottom.to_f64() - top.to_f64()) < std.f32.MAX.to_f64()) { return .None }
+    .Some(Rect { left, top, right, bottom })
+}
+
+pub fn Rect.from_xywh(x: f32, y: f32, w: f32, h: f32) -> Option<Rect> { Rect.from_ltrb(x, y, w + x, h + y) }
+
+@inline pub fn Rect.width(r: Rect) -> f32 { r.right - r.left }
+@inline pub fn Rect.height(r: Rect) -> f32 { r.bottom - r.top }
+
+pub fn Rect.outset(r: Rect, dx: f32, dy: f32) -> Option<Rect> {
+    Rect.from_ltrb(r.left - dx, r.top - dy, r.right + dx, r.bottom + dy)
+}
+
+pub fn Rect.intersect(a: Rect, b: Rect) -> Option<Rect> {
+    Rect.from_ltrb(a.left.max(b.left), a.top.max(b.top), a.right.min(b.right), a.bottom.min(b.bottom))
+}
+
+/// The rectangle around the points; None for none, or one that isn't finite.
+pub fn Rect.from_points(points: [Point]) -> Option<Rect> {
+    if points.len == 0 { return .None }
+    let lo = points[0]
+    let hi = points[0]
+    let finite: f32 = 0.0
+    for p in points {
+        finite = finite * p.x * p.y
+        if p.x < lo.x { lo.x = p.x }
+        if p.y < lo.y { lo.y = p.y }
+        if p.x > hi.x { hi.x = p.x }
+        if p.y > hi.y { hi.y = p.y }
+    }
+    if finite != 0.0 || finite.is_nan() { return .None }
+    Rect.from_ltrb(lo.x, lo.y, hi.x, hi.y)
+}
+
+/// A rectangle outwards to whole pixels, one wide and high at least.
+pub fn Rect.round_out(r: Rect) -> Option<IntRect> {
+    let left = saturate(r.left.floor())
+    let top = saturate(r.top.floor())
+    let w = saturate(r.right.ceil()).to_i64() - left.to_i64()
+    let h = saturate(r.bottom.ceil()).to_i64() - top.to_i64()
+    IntRect.from_xywh(left, top, std.num.clamp(w, 1, 2147483647).to_u32(), std.num.clamp(h, 1, 2147483647).to_u32())
+}
+
+/// A float as an i32, the nearest one there is (NaN the most).
+pub fn saturate(x: f32) -> i32 {
+    let a: f32 = if x < 2147483520.0 { x } else { 2147483520.0 }
+    let b: f32 = if a > -2147483520.0 { a } else { -2147483520.0 }
+    b.to_i32()
+}
+
+/// A rectangle of whole pixels, one wide and high at least: make one with `IntRect.from_xywh`.
+@derive(Copy, Eq)
+pub struct IntRect {
+    pub x: i32
+    pub y: i32
+    pub w: u32
+    pub h: u32
+}
+
+pub fn IntRect.from_xywh(x: i32, y: i32, w: u32, h: u32) -> Option<IntRect> {
+    if w == 0 || h == 0 || w > 2147483647 || h > 2147483647 { return .None }
+    if x.to_i64() + w.to_i64() > 2147483647 || y.to_i64() + h.to_i64() > 2147483647 { return .None }
+    .Some(IntRect { x, y, w, h })
+}
+
+pub fn IntRect.from_ltrb(left: i32, top: i32, right: i32, bottom: i32) -> Option<IntRect> {
+    let w = right.to_i64() - left.to_i64()
+    let h = bottom.to_i64() - top.to_i64()
+    if w <= 0 || h <= 0 || w > 2147483647 || h > 2147483647 { return .None }
+    IntRect.from_xywh(left, top, w.to_u32(), h.to_u32())
+}
+
+@inline pub fn IntRect.right(r: IntRect) -> i32 { r.x + r.w.to_i32() }
+@inline pub fn IntRect.bottom(r: IntRect) -> i32 { r.y + r.h.to_i32() }
+
+pub fn IntRect.contains(a: IntRect, b: IntRect) -> bool {
+    a.x <= b.x && a.y <= b.y && a.right() >= b.right() && a.bottom() >= b.bottom()
+}
+
+pub fn IntRect.intersect(a: IntRect, b: IntRect) -> Option<IntRect> {
+    IntRect.from_ltrb(
+        std.num.max(a.x, b.x), std.num.max(a.y, b.y),
+        std.num.min(a.right(), b.right()), std.num.min(a.bottom(), b.bottom()),
+    )
+}
+
+/// Wider by dx each side and higher by dy (narrower, when they're negative).
+pub fn IntRect.outset(r: IntRect, dx: i32, dy: i32) -> Option<IntRect> {
+    IntRect.from_ltrb(r.x - dx, r.y - dy, r.right() + dx, r.bottom() + dy)
+}
+
+pub fn IntRect.to_rect(r: IntRect) -> Rect {
+    let x = r.x.to_f32()
+    let y = r.y.to_f32()
+    Rect { left: x, top: y, right: x + r.w.to_f32(), bottom: y + r.h.to_f32() }
+}
+
+/// How a line's ends look.
+@derive(Copy, Eq)
+pub enum LineCap {
+    Butt
+    Round
+}
+
+/// How a path is stroked: its corners mitred, up to four times its width, then cut off.
+@derive(Copy, Eq)
+pub struct Stroke {
+    pub width: f32 = 1.0
+    pub line_cap: LineCap = .Butt
+}
+
+pub const MITER_LIMIT: f32 = 4.0
+
+/// A colour to fill or stroke with: straight RGBA.
+@derive(Copy, Eq)
+pub struct Paint { pub color: [u8; 4] }
+
+// Rust's f32 `sin`, `cos`, `tan`, `acos` and `powf` are glibc's, right to the last bit but for
+// one value in very many: std's own for f32 aren't always, std's for f64 rounded once are.
+
+pub fn sin(x: f32) -> f32 { x.to_f64().sin().to_f32() }
+pub fn cos(x: f32) -> f32 { x.to_f64().cos().to_f32() }
+pub fn tan(x: f32) -> f32 { x.to_f64().tan().to_f32() }
+pub fn acos(x: f32) -> f32 { x.to_f64().acos().to_f32() }
+pub fn powf(x: f32, y: f32) -> f32 { x.to_f64().pow(y.to_f64()).to_f32() }

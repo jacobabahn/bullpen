@@ -1,0 +1,68 @@
+/// The backstop for the chief's news, run by `_wake_check` (wake.blood) beside the
+/// coordinators': a line that wakes the chief, still unread a minute after it was logged,
+/// with no live waiter (its Stop hook's: a chief made with `chief up --here` in a pane
+/// started elsewhere has none) and nothing in its input, has the whole digest typed into
+/// the chief's pane, and the chief's cursors moved past it. While a draft or a menu holds
+/// it, it waits.
+namespace cmd.news.chief_backstop
+
+pub fn check() -> bool needs { bp.Sys } fails { bp.Fail } {
+    if !cmd.chief.started_here() { return false }
+    let rec = cmd.chief.running()? ?? { return false }
+    let agent = cmd.host.Agent.of(rec)
+    if still_waits_on_enter(agent)? { return true }
+    let first = cmd.news.chief_digest.first_wake(cmd.news.chief_digest.unread()?) ?? { return false }
+    if bp.timeutil.seconds_since(first, .None) < cmd.news.wake.UNREAD_FOR || cmd.news.chief_waiter.has_waiter() {
+        return true
+    }
+    if agent.holds()? is .Some(_) { return true }
+    let got = try { bp.lock.try_lock(cmd.news.chief_waiter.lock_path())? } catch { e => fail bp.io(e) }
+    match move got {
+        .Some(reading) => {
+            defer bp.lock.release(move reading)
+            type_digest(agent)?
+        },
+        .None => true,
+    }
+}
+
+pub fn forget() needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.chief_waiter.update_wait({ mut w => let _ = bp.json.remove(mut w, UNENTERED) })?
+}
+
+priv const UNENTERED: str = "unentered"
+
+/// Type the chief's digest into its pane, and its cursors past it. True when its Enter failed.
+priv fn type_digest(agent: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let read = cmd.news.chief_digest.unread()?
+    let said = cmd.news.chief_digest.digest(read, bp.timeutil.now()) ?? { return false }
+    let guide = cmd.chief.guide.change()
+    if guide is .Some(g) { said.push("\n${g.said}") }
+    let sent = agent.type_message(said)?
+    if guide is .Some(g) { cmd.chief.guide.given(g) }
+    if sent is .NotEntered(_) {
+        let typed: Vec<bp.json.Field> = [
+            bp.json.of("said", .Str(said)),
+            bp.json.of("ends", .Dict(cmd.news.chief_digest.ends(read))),
+        ]
+        cmd.news.chief_waiter.update_wait({ mut w => bp.json.set(mut w, UNENTERED, .Dict(typed.clone())) })?
+        return true
+    }
+    cmd.news.chief_digest.moved(read)?
+    false
+}
+
+/// Does a digest typed before, whose Enter failed, still wait on it? If it's there alone, Enter is
+/// tried again; once it went (or isn't there), the cursors move past it.
+priv fn still_waits_on_enter(agent: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let w = cmd.news.chief_waiter.wait_file()
+    let typed = bp.json.take_obj(mut w, UNENTERED) ?? { return false }
+    let there = agent.typed_in_box()?
+    if there is .Some(t) && cmd.news.enter.box_holds_just(t, bp.json.s(typed, "said")) {
+        let entered = try agent.enter()
+        if entered is .Err(_) { return true }
+    }
+    cmd.news.chief_digest.move_forward(bp.json.obj(typed, "ends"))?
+    forget()?
+    false
+}

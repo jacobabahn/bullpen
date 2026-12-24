@@ -1,0 +1,115 @@
+/// Tests of the panes' screens.
+namespace web.screens
+
+priv fn snapshot(move task: bp.json.Value, coordinator_group: str) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", bp.json.text("proj")),
+                bp.json.of("root", bp.json.text("/src/proj")),
+                bp.json.of("settings", .Dict([bp.json.of("coordinators", .List([
+                    .Dict([bp.json.of("id", bp.json.text("c1"))]),
+                ]))])),
+                bp.json.of("coordinators", .List([.Dict([
+                    bp.json.of("id", bp.json.text("c1")),
+                    bp.json.of("group", bp.json.text(coordinator_group)),
+                ])])),
+                bp.json.of("tasks", .List([.Dict([bp.json.of("task", move task)])])),
+            ]),
+        ])),
+    ]
+}
+
+priv fn task(id: str, status: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("stop", .Dict([
+            bp.json.of("by", bp.json.text("worker")),
+            bp.json.of("kind", bp.json.text("question")),
+        ])),
+    ])
+}
+
+priv fn target(id: str, who: Option<str>) -> web.chat.Target {
+    let reviewer = match who {
+        .Some(w) => w == "reviewer",
+        .None => false,
+    }
+    web.chat.Target { repo: "proj", id: id.clone(), reviewer }
+}
+
+priv fn prompt_at(move task: bp.json.Value, who: Option<str>) -> bool needs { bp.Sys } fails { web.chat.Missing } {
+    pane(snapshot(move task, "active"), target("BP-1", who))?.at_prompt
+}
+
+test "a workers and a reviewers pane are named by the task" {
+    provide { bp.Testing } {
+        let snap = snapshot(task("BP-1", "working"), "active")
+        let p = pane(snap, target("BP-1", .None))?
+        assert pane_args(p, "peek", ["--vt"]) == ["peek", "BP-1", "--repo", "/src/proj", "--vt"]
+        assert p.who == "worker" && !p.reviewer && !p.at_prompt
+        let r = pane(snap, target("BP-1", .Some("reviewer")))?
+        assert r.who == "reviewer" && r.reviewer
+    }
+}
+
+test "a coordinators pane is named with coordinator" {
+    provide { bp.Testing } {
+        let p = pane(snapshot(task("BP-1", "working"), "active"), target("c1", .None))?
+        assert pane_args(p, "prompt", []) == ["prompt", "--coordinator", "c1", "--repo", "/src/proj"]
+        assert p.who == "coordinator" && !p.at_prompt
+        let blocked = pane(snapshot(task("BP-1", "working"), "needs"), target("c1", .None))?
+        assert blocked.at_prompt
+    }
+}
+
+test "its prompt is read only when its own agent waits at one" {
+    provide { bp.Testing } {
+        let worker: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("needs")),
+            bp.json.of("stop", .Dict([
+                bp.json.of("by", bp.json.text("worker")),
+                bp.json.of("kind", bp.json.text("prompt")),
+            ])),
+        ])
+        assert prompt_at(worker.clone(), .None)?
+        assert !prompt_at(worker, .Some("reviewer"))?
+        let asked: bp.json.Value = .Dict([
+            bp.json.of("id", bp.json.text("BP-1")),
+            bp.json.of("status", bp.json.text("needs")),
+            bp.json.of("stop", .Dict([
+                bp.json.of("by", bp.json.text("worker")),
+                bp.json.of("kind", bp.json.text("question")),
+            ])),
+        ])
+        assert !prompt_at(asked, .None)?
+        assert !prompt_at(task("BP-1", "working"), .None)?
+    }
+}
+
+test "an unknown pane is the chats unknown" {
+    provide { bp.Testing } {
+        let snap = snapshot(task("BP-1", "working"), "active")
+        let unknown = try pane(snap, target("BP-9", .None))
+        assert unknown is .Err(.Unknown(_))
+        let wrong = try pane(snap, target("c1", .Some("reviewer")))
+        assert wrong is .Err(.Wrong(_))
+    }
+}
+
+test "a screen is the same whenever it was read" {
+    provide { bp.Testing } {
+        let a = answer(["\x1b[1mhi"], .Null, .None)
+        let ao: Vec<bp.json.Field> = if bp.json.as_obj(a) is .Some(o) { o.to_vec() } else { [] }
+        let bo: Vec<bp.json.Field> = ao.clone()
+        bp.json.set(mut bo, "at", bp.json.text("later"))
+        let b: bp.json.Value = .Dict(bo.clone())
+        assert same(a, b)
+        assert bp.json.cloned(ao, "lines") == .List([bp.json.text("<span class=\"bold\">hi</span>")])
+        bp.json.set(mut bo, "error", bp.json.text("gone"))
+        let changed: bp.json.Value = .Dict(bo)
+        assert !same(a, changed)
+    }
+}

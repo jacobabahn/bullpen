@@ -1,0 +1,472 @@
+/// Just enough HTTP/1.1 and WebSocket (RFC 6455) client to talk to T3's server on this
+/// machine (rpc.blood), on std's TcpStream: a POST that reads its whole answer, and a
+/// socket that sends masked text frames and reads the server's, answering its pings and
+/// joining its fragments. No TLS, no extensions, no compression: T3 listens on loopback
+/// in plain HTTP. Every read and write has a deadline, so a T3 that hangs ends the call.
+namespace cmd.acp.ws
+
+const LIMIT_SECS: i64 = 10
+const LIMIT_MS: i32 = 10_000
+const MAX_FRAME: u64 = 16_777_216
+const BASE64_ABC: [u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+
+priv fn err_text(code: i32) -> str {
+    bp.io_text(std.sys.io_of(code, ""))
+}
+
+priv fn connect(addr: std.sys.SocketAddr) -> Result<std.os.Fd, str> needs { bp.Sys } {
+    let dialed: Result<std.os.Fd, str> = try {
+        .Ok(std.os.tcp_connect_addr(addr, Option.Some(std.os.Timespec { sec: LIMIT_SECS, nsec: 0 }))?)
+    } catch {
+        std.os.Errno { code } => .Err(err_text(code)),
+    }
+    let fd = match dialed {
+        .Ok(fd) => fd,
+        .Err(e) => return .Err(e),
+    }
+    let mode: Result<(), str> = try {
+        std.os.set_nonblocking(fd)?
+        .Ok(())
+    } catch {
+        std.os.Errno { code } => .Err(err_text(code)),
+    }
+    match mode {
+        .Ok(_) => .Ok(fd),
+        .Err(e) => {
+            std.os.close_quiet(move fd)
+            .Err(e)
+        },
+    }
+}
+
+pub fn reachable(addr: std.sys.SocketAddr) -> bool needs { bp.Sys } {
+    match connect(addr) {
+        .Ok(fd) => {
+            std.os.close_quiet(move fd)
+            true
+        },
+        .Err(_) => false,
+    }
+}
+
+pub struct Answer {
+    pub status: u16
+    pub body: str
+}
+
+pub fn post(addr: std.sys.SocketAddr, path: str, headers: [(str, str)]) -> Result<Answer, str> needs { bp.Sys } {
+    let fd = connect(addr)?
+    defer std.os.close_quiet(move fd)
+    let req: str = "POST $path HTTP/1.1\r\nHost: ${std.sys.SocketAddr.text(addr)}\r\n"
+    req.push("Content-Length: 0\r\nConnection: close\r\n")
+    for i in 0..headers.len() {
+        req.push(headers[i].0)
+        req.push(": ")
+        req.push(headers[i].1)
+        req.push("\r\n")
+    }
+    req.push("\r\n")
+    write_all(fd, req)?
+    let buf = std.bytes.Bytes.new()
+    let head = read_head(fd, mut buf)?
+    let raw = read_to_end(fd, mut buf)?
+    let chunked = match header(head.1, "transfer-encoding") {
+        .Some(v) => std.text.eq_ignore_ascii_case(v, "chunked"),
+        .None => false,
+    }
+    let body = if chunked { unchunk(raw)? } else { raw }
+    .Ok(Answer { status: head.0, body: bp.rs.lossy(body) })
+}
+
+priv fn wait_ready(fd: std.os.Fd, events: i16) -> Result<(), str> needs { bp.Sys } {
+    let fds = std.os.poll_batch(fd.borrow().raw_fd(), events)
+    loop {
+        let got: Result<i32, std.os.Errno> = try {
+            .Ok(std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), LIMIT_MS)?)
+        } catch {
+            e => .Err(e),
+        }
+        match got {
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EINTR { continue } else { break .Err(err_text(code)) }
+            },
+            .Ok(n) => {
+                if n == 0 { break .Err(err_text(std.os.EAGAIN)) } else { break .Ok(()) }
+            },
+        }
+    }
+}
+
+priv fn write_all(fd: std.os.Fd, bytes: [u8]) -> Result<(), str> needs { bp.Sys } {
+    let total = bytes.len
+    let at: u64 = 0
+    while at < total {
+        let sent: Result<u64, std.os.Errno> = try {
+            .Ok(std.os.send(fd, bytes[at..total])?)
+        } catch {
+            e => .Err(e),
+        }
+        match sent {
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EAGAIN {
+                    wait_ready(fd, std.os.POLLOUT)?
+                } else {
+                    return .Err(err_text(code))
+                }
+            },
+            .Ok(n) => if n == 0 {
+                return .Err("failed to write whole buffer".clone())
+            } else {
+                at += n
+            },
+        }
+    }
+    .Ok(())
+}
+
+priv fn fill(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> Result<u64, str> needs { bp.Sys } {
+    let tmp: [u8; 8192] = [0; 8192]
+    loop {
+        let got: Result<u64, std.os.Errno> = try {
+            .Ok(std.os.recv(fd, mut tmp)?)
+        } catch {
+            e => .Err(e),
+        }
+        match got {
+            .Err(std.os.Errno { code }) => {
+                if code == std.os.EAGAIN {
+                    wait_ready(fd, std.os.POLLIN)?
+                } else {
+                    return .Err(err_text(code))
+                }
+            },
+            .Ok(n) => {
+                if n > 0 { buf.push_bytes(tmp[0..n]) }
+                return .Ok(n)
+            },
+        }
+    }
+}
+
+priv fn read_exact(fd: std.os.Fd, mut buf: std.bytes.Bytes, n: u64) -> Result<Vec<u8>, str> needs { bp.Sys } {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    while out.len() < n {
+        if buf.len() == 0 {
+            let got = fill(fd, mut buf)?
+            if got == 0 { return .Err("failed to fill whole buffer".clone()) }
+        }
+        let need = n - out.len()
+        let take = if buf.len() < need { buf.len() } else { need }
+        out.push_bytes(buf.view_of()[0..take])
+        buf.consume(take)
+    }
+    .Ok(out)
+}
+
+priv fn read_line(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> Result<str, str> needs { bp.Sys } {
+    loop {
+        if buf.len() > 0 {
+            let nl = std.bytes.find_byte(buf.view_of(), 0, buf.len(), '\n')
+            if nl < buf.len() {
+                let line = std.bytes.to_str(buf.view_of()[0..nl + 1]) ?? {
+                    return .Err("stream did not contain valid UTF-8".clone())
+                }
+                buf.consume(nl + 1)
+                break .Ok(line)
+            }
+        }
+        let got = fill(fd, mut buf)?
+        if got == 0 {
+            if buf.len() == 0 { break .Ok("".clone()) }
+            let line = std.bytes.to_str(buf.view_of()) ?? {
+                return .Err("stream did not contain valid UTF-8".clone())
+            }
+            buf.consume(buf.len())
+            break .Ok(line)
+        }
+    }
+}
+
+priv fn read_to_end(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> Result<Vec<u8>, str> needs { bp.Sys } {
+    let out: Vec<u8> = Vec.with_capacity(buf.len())
+    if buf.len() > 0 {
+        out.push_bytes(buf.view_of())
+        buf.consume(buf.len())
+    }
+    loop {
+        let got = fill(fd, mut buf)?
+        if got == 0 { break }
+        out.push_bytes(buf.view_of())
+        buf.consume(buf.len())
+    }
+    .Ok(out)
+}
+
+priv fn read_head(fd: std.os.Fd, mut buf: std.bytes.Bytes) -> Result<(u16, Vec<str>), str> needs { bp.Sys } {
+    let lines: Vec<str> = []
+    loop {
+        let line = read_line(fd, mut buf)?
+        if line.is_empty() { return .Err("the server closed before its headers ended".clone()) }
+        let trimmed = bp.rs.trim_end(line).to_owned()
+        if trimmed.is_empty() { break }
+        lines.push(trimmed)
+    }
+    if lines.is_empty() { return .Err("no HTTP status line".clone()) }
+    let words = bp.rs.words(lines[0])
+    if words.len() < 2 { return .Err("no HTTP status line".clone()) }
+    let status = std.num.parse_u16(words[1]) ?? {
+        return .Err("no HTTP status line".clone())
+    }
+    .Ok((status, lines))
+}
+
+priv fn header(head: [str], name: str) -> Option<str> {
+    for i in 1..head.len() {
+        let line = head[i]
+        let at = line.find(":") ?? { continue }
+        let key = bp.rs.trim(line[..at])
+        let value = bp.rs.trim(line[at + 1..])
+        if std.text.eq_ignore_ascii_case(key, name) { return .Some(value.to_owned()) }
+    }
+    .None
+}
+
+pub fn unchunk(raw: [u8]) -> Result<Vec<u8>, str> {
+    let out: Vec<u8> = []
+    let rest: [u8] = raw
+    loop {
+        let end = rest.len()
+        let found = false
+        for i in 0..rest.len() {
+            if i + 1 < rest.len() && rest[i] == '\r' && rest[i + 1] == '\n' {
+                end = i
+                found = true
+                break
+            }
+        }
+        if !found { return .Err("a chunk without its size".clone()) }
+        let size_text = bp.rs.lossy(rest[0..end])
+        let semi = size_text.find(";") ?? size_text.len()
+        let size_part = bp.rs.trim(size_text[..semi]).to_owned()
+        let size = std.num.parse_u64_radix(size_part, 16) ?? {
+            return .Err("a chunk size that isn't hex".clone())
+        }
+        rest = rest[end + 2..]
+        if size == 0 { return .Ok(out) }
+        if size > rest.len() { return .Err("a chunk cut short".clone()) }
+        out.push_bytes(rest[0..size])
+        if size + 2 <= rest.len() { rest = rest[size + 2..] } else { rest = b"" }
+    }
+}
+
+pub struct Socket {
+    priv fd: std.os.Fd
+    priv buf: std.bytes.Bytes
+}
+
+@derive(Eq)
+pub enum Frame {
+    Text(str)
+    Closed
+}
+
+pub fn Socket.open(addr: std.sys.SocketAddr, path: str) -> Result<Socket, str> needs { bp.Sys } {
+    let fd = connect(addr)?
+    let key = base64(random16())
+    let req: str = "GET $path HTTP/1.1\r\nHost: ${std.sys.SocketAddr.text(addr)}\r\n"
+    req.push("Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: $key\r\n")
+    req.push("Sec-WebSocket-Version: 13\r\n\r\n")
+    match write_all(fd, req) {
+        .Err(e) => {
+            std.os.close_quiet(move fd)
+            return .Err(e)
+        },
+        .Ok(_) => {},
+    }
+    let buf = std.bytes.Bytes.new()
+    match read_head(fd, mut buf) {
+        .Err(e) => {
+            std.os.close_quiet(move fd)
+            return .Err(e)
+        },
+        .Ok(pair) => {
+            if pair.0 != 101 {
+                std.os.close_quiet(move fd)
+                return .Err("the server answered the upgrade with ${pair.0}".clone())
+            }
+        },
+    }
+    .Ok(Socket { fd, buf })
+}
+
+pub fn Socket.send(mut s: Socket, text: str) -> Result<(), str> needs { bp.Sys } {
+    let f = frame(0x1, text, random4())
+    write_all(s.fd, f)
+}
+
+pub fn Socket.recv(mut s: Socket) -> Result<Frame, str> needs { bp.Sys } {
+    let message: Vec<u8> = []
+    let got: Frame = loop {
+        let parts = s.read_frame()?
+        let fin = parts.0
+        let op = parts.1
+        let data = parts.2
+        match op {
+            0x8 => {
+                let reply = frame(0x8, b"", random4())
+                let _ = write_all(s.fd, reply)
+                break Frame.Closed
+            },
+            0x9 => {
+                let pong = frame(0xA, data, random4())
+                write_all(s.fd, pong)?
+            },
+            0xA => {},
+            _ => {
+                message.push_bytes(data)
+                if fin { break Frame.Text(bp.rs.lossy(message)) }
+            },
+        }
+    }
+    .Ok(got)
+}
+
+pub fn Socket.close(move s: Socket) needs { bp.Sys } {
+    Socket.finish(move s, true)
+}
+
+pub fn Socket.finish(move s: Socket, graceful: bool) needs { bp.Sys } {
+    let Socket { fd, buf: _ } = move s
+    if graceful {
+        let reply = frame(0x8, b"", random4())
+        let _ = write_all(fd, reply)
+        let _ = std.os.Libc.shutdown(fd.borrow().raw_fd(), 2) ?? 0
+    }
+    std.os.close_quiet(move fd)
+}
+
+priv fn Socket.read_frame(mut s: Socket) -> Result<(bool, u8, Vec<u8>), str> needs { bp.Sys } {
+    let h = read_exact(s.fd, mut s.buf, 2)?
+    let hi = h[0]
+    let lo = h[1]
+    let len: u64 = match lo & 0x7f {
+        126 => {
+            let b = read_exact(s.fd, mut s.buf, 2)?
+            (b[0].to_u64() << 8) | b[1].to_u64()
+        },
+        127 => {
+            let b = read_exact(s.fd, mut s.buf, 8)?
+            let x: u64 = 0
+            for i in 0..8 { x = (x << 8) | b[i].to_u64() }
+            x
+        },
+        n => n.to_u64(),
+    }
+    if len > MAX_FRAME { return .Err("a frame of $len bytes".clone()) }
+    let mask: [u8; 4] = [0; 4]
+    if (lo & 0x80) != 0 {
+        let m = read_exact(s.fd, mut s.buf, 4)?
+        mask[0] = m[0]
+        mask[1] = m[1]
+        mask[2] = m[2]
+        mask[3] = m[3]
+    }
+    let data = read_exact(s.fd, mut s.buf, len)?
+    let i: u64 = 0
+    while i < data.len() {
+        data[i] = data[i] ^ mask[i % 4]
+        i += 1
+    }
+    .Ok((hi & 0x80 != 0, hi & 0x0f, data))
+}
+
+pub fn frame(op: u8, data: [u8], mask: [u8; 4]) -> Vec<u8> {
+    let f: Vec<u8> = []
+    f.push(0x80 | op)
+    let n = data.len
+    if n < 126 {
+        f.push(0x80 | n.to_u8())
+    } else if n <= 65535 {
+        f.push(0x80 | 126)
+        f.push(((n >> 8) & 0xff).to_u8())
+        f.push((n & 0xff).to_u8())
+    } else {
+        f.push(0x80 | 127)
+        let i: u64 = 0
+        while i < 8 {
+            let shift = 56 - 8 * i
+            f.push(((n >> shift) & 0xff).to_u8())
+            i += 1
+        }
+    }
+    for i in 0..4 { f.push(mask[i]) }
+    let i: u64 = 0
+    while i < n {
+        f.push(data[i] ^ mask[i % 4])
+        i += 1
+    }
+    f
+}
+
+priv fn random16() -> [u8; 16] needs { bp.Sys } {
+    let id = cmd.chat_ids.new_id()
+    let hex = std.bytes.Bytes.new()
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c != '-' { hex.push_byte(c) }
+    }
+    let out: [u8; 16] = [0; 16]
+    for i in 0..16 {
+        let at = i * 2
+        let hi: Option<u8> = if at < hex.len() { hex_digit(hex.byte(at)) } else { .None }
+        let lo: Option<u8> = if at + 1 < hex.len() { hex_digit(hex.byte(at + 1)) } else { .None }
+        out[i] = match (hi, lo) {
+            (.Some(a), .Some(b)) => a * 16 + b,
+            _ => 0,
+        }
+    }
+    out
+}
+
+priv fn hex_digit(c: u8) -> Option<u8> {
+    if c >= '0' && c <= '9' {
+        .Some(c - '0')
+    } else if c >= 'a' && c <= 'f' {
+        .Some(c - 'a' + 10)
+    } else if c >= 'A' && c <= 'F' {
+        .Some(c - 'A' + 10)
+    } else {
+        .None
+    }
+}
+
+priv fn random4() -> [u8; 4] needs { bp.Sys } {
+    let b = random16()
+    [b[0], b[1], b[2], b[3]]
+}
+
+pub fn base64(bytes: [u8]) -> str {
+    let out: str = ""
+    let at: u64 = 0
+    while at < bytes.len {
+        let left = bytes.len - at
+        let chunk_len = if left < 3 { left } else { 3 }
+        let n: u32 = 0
+        for i in 0..chunk_len {
+            let b: u32 = bytes[at + i].to_u32()
+            let shift: u32 = (16 - 8 * i).to_u32()
+            n = n | (b << shift)
+        }
+        for i in 0..4 {
+            if i <= chunk_len {
+                let shift: u32 = (18 - 6 * i).to_u32()
+                let idx = ((n >> shift) & 63u32).to_u64()
+                out.push_byte(BASE64_ABC[idx])
+            } else {
+                out.push_byte('=')
+            }
+        }
+        at += chunk_len
+    }
+    out
+}

@@ -1,0 +1,270 @@
+/// What of a pane is read once a second while any stream watches it: its screen
+/// (screens.blood), the message Claude Code suggests (suggestions.blood), whether a turn runs
+/// (workings.blood), the prompt it's at (prompt.blood); and the chief's asks and the newest of its
+/// log (chief.blood). One poll for each pane however many streams watch it, read sooner when
+/// it's nudged; what was read goes out only when it changed, and the poll stops when the
+/// last stream watching goes. The beat (crew.blood) says when one is due, and a worker reads it.
+namespace web.polls
+
+/// How often a watched pane is read.
+const EVERY: u64 = 1_000_000_000
+/// How long after a nudge a pane is read: what nudged may be a moment before the pane.
+const NUDGED: u64 = 100_000_000
+
+/// What is polled.
+@derive(Copy, Eq)
+pub enum Kind {
+    Screen
+    Suggestion
+    Working
+    Asks
+    Prompt
+    Log
+}
+
+@derive(Eq)
+pub struct Key {
+    pub kind: Kind
+    pub target: web.chat.Target
+}
+
+/// One pane's poll: it runs while anyone watches.
+priv struct Poll {
+    key: Key
+    /// tells it from an earlier poll of the pane, whose last read may still come
+    id: u64
+    watchers: u64 = 1
+    /// what was last read (None before the first read), and how many times it changed
+    last: Option<bp.json.Value> = .None
+    n: u64 = 0
+    due: u64
+    reading: bool = false
+    nudged: bool = false
+    /// nudged since the read that runs began, or since the nudge it waits on
+    again: bool = false
+}
+
+priv struct Book {
+    polls: Vec<Poll>
+    ids: u64
+}
+
+/// A poll to read now.
+pub struct Due {
+    pub key: Key
+    pub id: u64
+    pub was: Option<bp.json.Value>
+}
+
+pub shareable service Polls default Polls.Live {
+    /// Watch the pane: polled once a second from now, until as many `unwatch` it.
+    fn watch(key: Key, now: u64);
+    fn unwatch(key: Key);
+    /// Read the pane soon, if it's polled.
+    fn nudge(key: Key, now: u64);
+    /// Those to read now, each marked as being read until `done`.
+    fn due(now: u64) -> Vec<Due>;
+    /// When the next is due.
+    fn next() -> Option<u64>;
+    /// What was read (None: it couldn't be, so what was last read stays): did it change?
+    fn done(key: Key, id: u64, move read: Option<bp.json.Value>, now: u64) -> bool;
+    /// What was last read and its number, when that's later than n.
+    fn since(key: Key, n: u64) -> Option<(u64, bp.json.Value)>;
+    fn len() -> u64;
+}
+
+pub layer Polls.Live: Polls {
+    let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { polls: [], ids: 0 })
+    fn watch(key: Key, now: u64) {
+        book.with { mut b =>
+            let i = index(b.polls, key)
+            if i < b.polls.len() {
+                b.polls[i].watchers += 1
+            } else {
+                b.ids += 1
+                b.polls.push(Poll { key: key.clone(), id: b.ids, due: now })
+            }
+        }
+    }
+    fn unwatch(key: Key) {
+        book.with { mut b =>
+            let i = index(b.polls, key)
+            if i < b.polls.len() {
+                b.polls[i].watchers -= 1
+                if b.polls[i].watchers == 0 { let _ = try b.polls.swap_remove(i) }
+            }
+        }
+    }
+    fn nudge(key: Key, now: u64) {
+        book.with { mut b =>
+            let i = index(b.polls, key)
+            if i < b.polls.len() {
+                if b.polls[i].reading || b.polls[i].nudged {
+                    b.polls[i].again = true
+                } else {
+                    b.polls[i].nudged = true
+                    b.polls[i].due = now + NUDGED
+                }
+            }
+        }
+    }
+    fn due(now: u64) -> Vec<Due> {
+        book.with { mut b =>
+            let out: Vec<Due> = []
+            for i in 0..b.polls.len() {
+                if !b.polls[i].reading && b.polls[i].due <= now {
+                    b.polls[i].reading = true
+                    b.polls[i].nudged = false
+                    b.polls[i].due = now + EVERY
+                    out.push(Due { key: b.polls[i].key.clone(), id: b.polls[i].id, was: b.polls[i].last.clone() })
+                }
+            }
+            out
+        }
+    }
+    fn next() -> Option<u64> {
+        book.with { mut b =>
+            let first: Option<u64> = .None
+            for p in b.polls {
+                if !p.reading && (first is .None || p.due < (first ?? 0)) { first = .Some(p.due) }
+            }
+            first
+        }
+    }
+    fn done(key: Key, id: u64, move read: Option<bp.json.Value>, now: u64) -> bool {
+        book.with { mut b =>
+            let i = index(b.polls, key)
+            if i == b.polls.len() || b.polls[i].id != id { return false }
+            b.polls[i].reading = false
+            if b.polls[i].again {
+                b.polls[i].again = false
+                b.polls[i].nudged = true
+                b.polls[i].due = now + NUDGED
+            }
+            let v: bp.json.Value = match read.clone() {
+                .Some(v) => v,
+                .None => return false,
+            }
+            if b.polls[i].last is .Some(was) && same(key.kind, was, v) { return false }
+            b.polls[i].last = .Some(v)
+            b.polls[i].n += 1
+            true
+        }
+    }
+    fn since(key: Key, n: u64) -> Option<(u64, bp.json.Value)> {
+        book.with { mut b =>
+            let i = index(b.polls, key)
+            if i < b.polls.len() && b.polls[i].n > n && b.polls[i].last is .Some(v) {
+                .Some((b.polls[i].n, v.clone()))
+            } else {
+                .None
+            }
+        }
+    }
+    fn len() -> u64 { book.with { mut b => b.polls.len() } }
+}
+
+priv fn index(polls: [Poll], key: Key) -> u64 {
+    for i in 0..polls.len() {
+        if polls[i].key == key { return i }
+    }
+    polls.len()
+}
+
+/// Whether two reads say the same.
+priv fn same(kind: Kind, a: bp.json.Value, b: bp.json.Value) -> bool {
+    if kind is .Screen { web.screens.same(a, b) } else { a == b }
+}
+
+pub fn watch(key: Key) needs { web.Web } {
+    Polls.watch(key, std.sys.Clock.now())
+    web.crew.Crew.poke()
+}
+
+/// Read the pane soon, if it's polled: as this, whichever kind.
+pub fn nudge(kind: Kind, t: web.chat.Target) needs { web.Web } {
+    Polls.nudge(Key { kind, target: t.clone() }, std.sys.Clock.now())
+    web.crew.Crew.poke()
+}
+
+/// Read one that's due, and send what was read on when it changed.
+pub fn read(d: Due) needs { web.Web } {
+    let t = d.key.target
+    let now: Option<bp.json.Value> = match d.key.kind {
+        .Screen => .Some(web.screens.polled(t)),
+        .Suggestion => web.suggestions.polled(t),
+        .Working => .Some(web.workings.polled(t, d.was)),
+        .Asks => web.chief.waiting(web.fleet.parsed()),
+        .Prompt => web.prompt.polled(t, d.was),
+        .Log => web.chief.newest(d.was),
+    }
+    let changed = Polls.done(d.key, d.id, now, std.sys.Clock.now())
+    web.crew.Crew.poke()
+    if changed { web.crew.Bell.ring() }
+}
+
+priv fn pane(id: str) -> Key { Key { kind: .Working, target: web.chat.Target { repo: "proj", id: id.clone() } } }
+
+test "a pane is polled once however many watch it, each second, until none does" {
+    provide { Polls.Live } {
+        let p = pane("BP-1")
+        assert Polls.next() is .None
+        Polls.watch(p, 5)
+        Polls.watch(p, 6)
+        assert Polls.len() == 1 && Polls.next() == .Some(5)
+        assert Polls.due(4).is_empty()
+        let d = Polls.due(5)
+        assert d.len() == 1 && d[0].was is .None
+        assert Polls.due(5 + 2 * EVERY).is_empty() && Polls.next() is .None // it's being read
+        assert Polls.done(p, d[0].id, .Some(.Int(1)), 9)
+        assert Polls.next() == .Some(5 + EVERY)
+        assert Polls.since(p, 0) == .Some((1, bp.json.Value.Int(1))) && Polls.since(p, 1) is .None
+        let e = Polls.due(5 + EVERY)
+        assert e.len() == 1 && !Polls.done(p, e[0].id, .Some(.Int(1)), 9) && Polls.since(p, 1) is .None
+        Polls.unwatch(p)
+        assert Polls.len() == 1
+        Polls.unwatch(p)
+        assert Polls.len() == 0 && Polls.next() is .None
+    }
+}
+
+test "what couldn't be read leaves what was" {
+    provide { Polls.Live } {
+        let p = pane("BP-1")
+        Polls.watch(p, 0)
+        let d = Polls.due(0)
+        assert Polls.done(p, d[0].id, .Some(.Bool(false)), 0)
+        let e = Polls.due(EVERY)
+        assert e[0].was == .Some(bp.json.Value.Bool(false))
+        assert !Polls.done(p, e[0].id, .None, 0) && Polls.since(p, 0) == .Some((1, bp.json.Value.Bool(false)))
+    }
+}
+
+test "a nudge has it read a tenth of a second later, and again when one comes meanwhile" {
+    provide { Polls.Live } {
+        let p = pane("BP-1")
+        Polls.nudge(p, 0) // none watches it
+        assert Polls.next() is .None
+        Polls.watch(p, 0)
+        let d = Polls.due(0)
+        Polls.nudge(p, 10) // while it's read
+        let _ = Polls.done(p, d[0].id, .None, 50)
+        assert Polls.next() == .Some(50 + NUDGED)
+        let e = Polls.due(50 + NUDGED)
+        let _ = Polls.done(p, e[0].id, .None, 60 + NUDGED)
+        assert Polls.next() == .Some(50 + NUDGED + EVERY)
+        Polls.nudge(p, 2 * NUDGED)
+        assert Polls.next() == .Some(3 * NUDGED)
+    }
+}
+
+test "the last read of a poll that stopped isn't the next one's" {
+    provide { Polls.Live } {
+        let p = pane("BP-1")
+        Polls.watch(p, 0)
+        let d = Polls.due(0)
+        Polls.unwatch(p)
+        Polls.watch(p, 1)
+        assert !Polls.done(p, d[0].id, .Some(.Int(1)), 2) && Polls.since(p, 0) is .None && Polls.next() == .Some(1)
+    }
+}

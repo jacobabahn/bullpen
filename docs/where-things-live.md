@@ -39,6 +39,9 @@
   backlog (with `issues.lock`); the timer's `issues-timer.json` (with `issues-timer.lock`)
   beside it, and `~/.local/state/bullpen/issues` while some repository has `issues` on:
   when the watcher's next read is due. See [GitHub issues](issues.md).
+- A copy of what the open tasks ask of the closed ones: `closed.index` beside the tasks,
+  so `ls`, `show`, `repos` and completions needn't read those. An entry counts only while its
+  task's file is as it was; removing the index is safe (`core/src/closed.rs`).
 - Overlaps told so far (two open tasks that change the same file): `overlaps.json`
   beside the tasks. See [Accept](accept.md#overlap-warning).
 - Notifications: `notify.log` beside the tasks. See [Notifications](notifications.md).

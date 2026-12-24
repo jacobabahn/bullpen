@@ -1,0 +1,49 @@
+namespace cmd.chief.jobs
+
+priv fn task(fields: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for f in fields { out.push(f.clone()) }
+    out
+}
+
+test "the_job_done_line_says_how_each_task_ended_and_whose_job_it_was" {
+    let tasks: Vec<Vec<bp.json.Field>> = [
+        task([bp.json.of("id", bp.json.text("BP-5")), bp.json.of("status", bp.json.text("done"))]),
+        task([
+            bp.json.of("id", bp.json.text("BP-6")),
+            bp.json.of("status", bp.json.text("done")),
+            bp.json.of("closed", .Bool(true)),
+        ]),
+        task([
+            bp.json.of("id", bp.json.text("BP-7")),
+            bp.json.of("status", bp.json.text("done")),
+            bp.json.of("kept", .Dict([bp.json.of("branch", bp.json.text("x"))])),
+        ]),
+        task([bp.json.of("id", bp.json.text("BP-8")), bp.json.of("status", bp.json.text("dropped"))]),
+    ]
+    let job = task([
+        bp.json.of("of", bp.json.text("c4")),
+        bp.json.of("at", bp.json.text("2026-12-04T14:02:00-06:00")),
+        bp.json.of("asked", bp.json.text("split the parser")),
+    ])
+    assert done(job, tasks) ==
+        "The job you gave c4 (\"split the parser\") is done: BP-5 accepted, BP-6 closed, "
+            .concat("BP-7 closed with its branch kept, BP-8 dropped. Report it to the person")
+    let own = task([
+        bp.json.of("of", bp.json.text("chief")),
+        bp.json.of("at", bp.json.text("2026-12-04T14:02:00-06:00")),
+    ])
+    assert done(own, tasks[..1]) == "The job you started is done: BP-5 accepted. Report it to the person"
+}
+
+test "a_job_is_its_requests_coordinator_and_time" {
+    let a = task([
+        bp.json.of("of", bp.json.text("c4")),
+        bp.json.of("at", bp.json.text("1")),
+        bp.json.of("asked", bp.json.text("x")),
+    ])
+    assert same(a, task([bp.json.of("of", bp.json.text("c4")), bp.json.of("at", bp.json.text("1"))]))
+    assert !same(a, task([bp.json.of("of", bp.json.text("c4")), bp.json.of("at", bp.json.text("2"))]))
+    let empty: Vec<bp.json.Field> = []
+    assert !same(a, empty)
+}

@@ -1,0 +1,146 @@
+/// The watcher's periodic check (`check --fix --all-repos`) keeps its own copy of bullpen
+/// built: when a program's source is newer than its build (a `git pull`, a merge made by
+/// a copy from before BP-165), it starts the background build an accept starts
+/// (build::start_rebuild: the same lock, log, stamps, news and watcher restart). Only
+/// this copy, the one the watcher runs, and only a settled tree: not while a build
+/// runs, a merge or rebase is in progress, or the source has uncommitted changes. Why it
+/// was skipped is one news line while the reason stands (target/watch-build.json).
+namespace cmd.build_watch
+
+const SOURCE: [str; 3] = ["blood", "web/src/page", "lua"]
+
+/// What this check last did: `skipped` (the reason it said in news), `seen` (a build it
+/// found running, not yet said) and `started` (it started a build: guide news is due).
+priv fn note_path() -> str needs { bp.Sys } {
+    std.path.join(cmd.build.target(), "watch-build.json")
+}
+
+/// A reason not to build now. key: the same while the reason stands. patient: said only
+/// when it still stands at the next check (a build that's running is usually done by then).
+priv struct Unsettled {
+    key: str
+    text: str
+    patient: bool
+}
+
+/// Build this copy when its source is newer than its build. Never fails the check.
+pub fn catch_up(repos: [bp.repo.Repo]) needs { bp.Sys } {
+    if (try caught_up(repos)) is .Err(e) {
+        cmd.lines.eprintln("bullpen: couldn't check bullpen's build: $e")
+    }
+}
+
+priv fn caught_up(repos: [bp.repo.Repo]) needs { bp.Sys } fails { bp.Fail } {
+    let h = bp.paths.home()
+    if cmd.build.no_build() || !cmd.build.runs_itself(h) { return }
+    // news goes to bullpen's own repository when it is one bullpen knows, else the first
+    let found: Option<u64> = .None
+    for i in 0..repos.len() {
+        if cmd.copies.same(repos[i].root, h) {
+            found = .Some(i)
+            break
+        }
+    }
+    let at: u64 = if found is .Some(i) {
+        i
+    } else if !repos.is_empty() {
+        0
+    } else {
+        return
+    }
+    let before = bp.json.read_obj(note_path())? ?? []
+    let note = before.clone()
+    let stale = false
+    for p in cmd.build.programs(true) {
+        stale = stale || cmd.build.Program.stale(p)?
+    }
+    if !stale {
+        // current, or its build failed already (that was news, and it isn't tried again)
+        if bp.json.has(note, "started") {
+            cmd.guide.tell_guide_changes_everywhere()
+        }
+        note.clear()
+    } else if unsettled(h)? is .Some(u) {
+        if u.patient && bp.json.cloned(note, "seen") != .Str("${u.key}") {
+            bp.json.set(mut note, "seen", .Str("${u.key}"))
+        } else if bp.json.cloned(note, "skipped") != .Str("${u.key}") {
+            cmd.build.say(repos[at], .Cli, u.text)?
+            bp.json.set(mut note, "skipped", .Str("${u.key}"))
+        }
+    } else {
+        note.retain({ f => f.key == "started" })
+        if cmd.build.start_rebuild(repos[at], h)? is .Some(_) {
+            bp.json.set(mut note, "started", .Bool(true))
+        }
+    }
+    save(note, before)?
+}
+
+priv fn save(note: [bp.json.Field], before: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    if note.is_empty() {
+        let _ = try bp.files.remove(note_path())
+    } else if note != before {
+        try { bp.json.write_obj(note_path(), note)? } catch { e => fail bp.io(e) }
+    }
+}
+
+const KEEPS: str = "Commands and boards keep running the old build"
+
+/// Why the copy at h can't be built now, if it can't.
+priv fn unsettled(h: str) -> Option<Unsettled> needs { bp.Sys } fails { bp.Fail } {
+    let at = h
+    if cmd.build.building()? {
+        let key: str = ""
+        let who: str = ""
+        let stop: str = ""
+        if cmd.build.holder() is .Some(pid) {
+            key = "building $pid"
+            who = " (pid $pid)"
+            stop = "stop it (`kill $pid`)"
+        } else {
+            key = "building"
+            who = ""
+            stop = "stop it"
+        }
+        let text: str = ""
+        text.push("bullpen's source in $at is newer than its build, and a build$who has been running since ")
+        text.push("the check before this one. $KEEPS. Tell the person: if it's stuck, $stop and the watcher ")
+        text.push("builds bullpen at its next check (log: ${cmd.build.build_log()}).")
+        return .Some(Unsettled { key, text, patient: true })
+    }
+    if in_progress(h)? is .Some(what) {
+        let text: str = ""
+        text.push("bullpen wasn't rebuilt: a $what is in progress in $at, and its source is newer than its build. ")
+        text.push("$KEEPS. Tell the person: once the $what is finished or aborted, the watcher builds ")
+        text.push("bullpen at its next check.")
+        return .Some(Unsettled { key: "$what", text, patient: false })
+    }
+    let args: Vec<str> = ["status", "--porcelain", "--"]
+    for s in SOURCE { args.push(s.clone()) }
+    let p = bp.proc.git(h, args, false)?
+    if !p.ok() || bp.text.strip(p.stdout).is_empty() { return .None }
+    let dirs: Vec<str> = []
+    for s in SOURCE { dirs.push(s.clone()) }
+    let under = std.text.join(dirs, "/, ")
+    let text: str = ""
+    text.push("bullpen wasn't rebuilt: $at has uncommitted changes under $under/, and its source is newer ")
+    text.push("than its build. $KEEPS. Tell the person: once they are committed or dropped, the watcher ")
+    text.push("builds bullpen at its next check (or `bullpen build`, as they are).")
+    .Some(Unsettled { key: "uncommitted", text, patient: false })
+}
+
+/// "merge" or "rebase" when one is in progress in the checkout at h.
+priv fn in_progress(h: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let p = bp.proc.git(h, ["rev-parse", "--absolute-git-dir"], false)?
+    if !p.ok() { return .None }
+    let dir = bp.text.strip(p.stdout).to_owned()
+    if bp.files.exists(std.path.join(dir, "MERGE_HEAD")) {
+        .Some("merge")
+    } else if bp.files.exists(std.path.join(dir, "rebase-merge")) ||
+        bp.files.exists(std.path.join(dir, "rebase-apply"))
+    {
+        .Some("rebase")
+    } else {
+        .None
+    }
+}

@@ -1,0 +1,147 @@
+/// `bullpen limit`: the usage limits in force, a line each with when it resets and the
+/// agents waiting for it; `--clear [SCOPE]` forgets one (every one, with no scope), and
+/// continues the agents it held as its reset would. Clearing is the person's: refused to
+/// a worker or reviewer, and asked of the person when the chief does it (`clear-limit`).
+namespace cmd.limit_cmd
+
+const LIMIT: [cmd.args.Arg; 2] = [
+    cmd.args.pos(
+        "scope",
+        cmd.args.Nargs.Maybe,
+        "a model's limit, like fable, or global (5-hour, weekly); default: every one",
+    ),
+    cmd.args.flag(
+        "--clear",
+        "forget the limit, as if it had reset: what it held starts, and what waits for it is continued",
+    ),
+]
+
+pub fn cmd_limit(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("limit", argv, LIMIT)?
+    let scope: Option<str> = match a.arg("scope") {
+        .Some(w) => {
+            let s = scope_named(w)
+            if s.is_empty() { .None } else { .Some(s) }
+        },
+        .None => .None,
+    }
+    let waits = waiting()?
+    if a.flag("--clear") {
+        return clear(argv, scope, waits)?
+    }
+    let all = bp.limit.in_force(cmd.limit.limit_file(), .None)?
+    let only: str = scope ?? ""
+    let shown: Vec<u64> = []
+    for i in 0..all.len() {
+        if !only.is_empty() && all[i].0 != only { continue }
+        shown.push(i)
+    }
+    if shown.is_empty() {
+        bp.println("no usage limit is in force")
+    }
+    for idx in shown {
+        let resets: Option<bp.json.Value> = match bp.json.get(all[idx].1, "resets") {
+            .Some(v) => .Some(v.to_owned()),
+            .None => .None,
+        }
+        let name = bp.limit.name(all[idx].0)
+        let phrase = cmd.limit.limit_phrase(resets, .None)
+        let line = "${all[idx].0}: $name, $phrase"
+        let waiting_text: str = ""
+        let waiting_count: u64 = 0
+        for j in 0..waits.len() {
+            if waits[j].0 == all[idx].0 {
+                if waiting_count > 0 { waiting_text.push(", ") }
+                waiting_text.push(waits[j].1)
+                waiting_count += 1
+            }
+        }
+        if waiting_count > 0 {
+            line.push(" · waiting: ")
+            line.push(waiting_text)
+        }
+        line.push(" · ")
+        line.push(bp.json.s(all[idx].1, "text"))
+        bp.println(line)
+    }
+    0
+}
+
+priv fn scope_named(word: str) -> str {
+    let w = bp.rs.lower(bp.rs.trim(word))
+    if w == "usage" || w == "5-hour" || w == "session" || w == "weekly" {
+        bp.limit.GLOBAL.clone()
+    } else {
+        w
+    }
+}
+
+priv fn waiting() -> Vec<(str, str)> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<(str, str)> = []
+    for repo in bp.repo.known_repos()? {
+        let rname = repo.name()
+        let tasks = repo.tasks()?
+        for i in 0..tasks.len() {
+            if !bp.task.is_limited(tasks[i]) { continue }
+            let lim = bp.json.obj(tasks[i], "limit")
+            let who = if bp.json.s(lim, "who") == "reviewer" { "'s reviewer" } else { "" }
+            let tid = bp.json.s(tasks[i], "id")
+            out.push((bp.limit.scope_in(lim).to_owned(), "$rname $tid$who"))
+        }
+    }
+    out
+}
+
+priv fn clear(argv: [str], scope: Option<str>, waits: [(str, str)]) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let scopes: Vec<str> = []
+    for (noted, _) in bp.limit.noted(cmd.limit.limit_file())? { scopes.push(noted.clone()) }
+    for w in waits { scopes.push(w.0.clone()) }
+    scopes.sort()
+    scopes.dedup()
+    if scope is .Some(w) {
+        if !scopes.contains(w) {
+            let name = bp.text.upper_first(bp.limit.name(w))
+            let how = "`bullpen limit` lists those in force"
+            fail bp.said("$name isn't noted, so there's nothing to clear: $how")
+        }
+        scopes = [w.clone()]
+    }
+    if scopes.is_empty() {
+        bp.println("no usage limit is noted: nothing to clear")
+        return 0
+    }
+    let doing = "clearing a usage limit"
+    if cmd.persons.chief_here() {
+        let .Some(repo) = a_repo()? else { fail bp.said("not $doing: bullpen knows no repository") }
+        let rule = cmd.chief.rules.clear_limit()
+        if cmd.chief.gate.gate("limit", argv, repo, [], "", rule)? is .Asked { return 0 }
+    } else {
+        cmd.persons.check_anywhere(doing, cmd.persons.SAY)?
+    }
+    bp.limit.change<()>(cmd.limit.limit_file(), { mut all =>
+        let kept: Vec<bp.json.Field> = []
+        for f in all { if !scopes.contains(f.key) { kept.push(f.clone()) } }
+        all = kept
+    })?
+    let n = cmd.events.stuck.continue_held(.Some(scopes.clone()))?.continued
+    let names: Vec<str> = []
+    for s in scopes { names.push(bp.limit.name(s)) }
+    let agents = if n == 1 { "agent" } else { "agents" }
+    let and = if n == 0 { "nothing waited for it" } else { "continued $n $agents (the news names them)" }
+    bp.println("cleared ${std.text.join(names, " and ")}: $and")
+    0
+}
+
+priv fn a_repo() -> Option<bp.repo.Repo> needs { bp.Sys } fails { bp.Fail } {
+    let found: Result<bp.repo.Repo, bp.Fail> = try {
+        let root = bp.repo.repo_root()?
+        bp.repo.Repo.new(root)?
+    }
+    match found {
+        .Ok(repo) => return .Some(repo),
+        .Err(_) => {},
+    }
+    let all = bp.repo.known_repos()?
+    let first = all.remove(0) ?? { return .None }
+    .Some(first)
+}

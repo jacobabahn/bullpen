@@ -1,0 +1,199 @@
+namespace bp.chat
+
+priv const IDS: str = "0a1b2c3d-0000-4000-8000-00000000000"
+
+priv fn fixture(name: str) -> str needs { bp.Sys } fails { std.sys.IoError, std.Malformed } {
+    std.sys.Fs.read_text(std.path.join(bp.paths.home(), "core/src/chat/tests/fixtures/$name.jsonl"))?
+}
+
+/// The moment this many seconds ago.
+priv fn ago(seconds: i64) -> std.time.Timestamp needs { bp.Sys } {
+    std.time.Timestamp { ns: std.sys.Clock.wall().ns - seconds * 1_000_000_000 }
+}
+
+/// A transcript file with these lines, in a project folder, made `age` seconds old.
+priv fn transcript(dir: str, id: str, title: str, age: i64) -> str needs { bp.Sys } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let path = "$dir/$id.jsonl"
+    std.sys.write_text(
+        path,
+        "{\"type\":\"custom-title\",\"customTitle\":\"$title\",\"sessionId\":\"$id\"}\n{\"type\":\"mode\",\"mode\":\"normal\"}\n",
+    )?
+    std.sys.Fs.set_times(path, .At(ago(age)), .At(ago(age)))?
+    path
+}
+
+/// What find gives: the path and the source's word, or why there is none.
+priv fn found(
+    projects: str, chat: str, cwd: str, agent: Agent, since: Option<std.time.Timestamp>,
+) -> str needs { bp.Sys } {
+    try {
+        let (path, source) = find(projects, chat, cwd, agent, since)?
+        "$path ${source.word()}"
+    } catch {
+        Unfound.Nothing => "nothing",
+        Unfound.Old => "old",
+    }
+}
+
+test "a working folder's transcripts are in a folder named for its path" {
+    assert folder("/p", "/home/me/dev/bullpen-bullpen/BP-232") == "/p/-home-me-dev-bullpen-bullpen-BP-232"
+    assert folder("/p", "/home/me/.local/x_y") == "/p/-home-me--local-x-y"
+    assert folder("/p", "/é/日") == "/p/----"
+}
+
+test "Claude Code's projects folder" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        bp.Env.put("CLAUDE_CONFIG_DIR", .None)
+        assert projects() == "${env.dir}/home/.claude/projects"
+        bp.Env.put("CLAUDE_CONFIG_DIR", .Some(""))
+        assert projects() == "${env.dir}/home/.claude/projects"
+        bp.Env.put("CLAUDE_CONFIG_DIR", .Some("${env.dir}/claude"))
+        assert projects() == "${env.dir}/claude/projects"
+    }
+}
+
+test "the session id recorded for a worker and its reviewer" {
+    let t = bp.json.parse("{\"id\": \"BP-3\", \"chat\": \"w-id\", \"review\": {\"chat\": \"r-id\"}}")?
+    let t = bp.json.as_obj(t) ?? []
+    assert recorded(t, false) == "w-id" && recorded(t, true) == "r-id"
+    assert recorded([bp.json.of("id", .Str("BP-3"))], true) == ""
+}
+
+test "a recorded session is found in any project folder, else the newest titled one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let projects = "${env.dir}/projects"
+        let cwd = "/w/BP-3"
+        let here = folder(projects, cwd)
+        let worker = transcript(here, "${IDS}1", "BP-3: Fix the queue", 300)?
+        let newer = transcript(here, "${IDS}2", "BP-3: Fix the queue (renamed)", 100)?
+        let review = transcript(here, "${IDS}3", "BP-3 review", 10)?
+        let elsewhere = transcript("$projects/-other", "${IDS}4", "x", 0)?
+        let w: Agent = .Worker("BP-3")
+        let r: Agent = .Reviewer("BP-3")
+        // the newest of the worker's two, never the reviewer's (newer still)
+        assert found(projects, "", cwd, w, .None) == "$newer title"
+        std.sys.Fs.remove(newer)?
+        assert found(projects, "", cwd, w, .None) == "$worker title"
+        assert found(projects, "", cwd, r, .None) == "$review title"
+        // recorded: wherever its file is
+        assert found(projects, "${IDS}4", cwd, w, .None) == "$elsewhere recorded"
+        // a recorded ID with no file yet, or that isn't an ID: by title
+        assert found(projects, "0a1b2c3d-dead", cwd, r, .None) == "$review title"
+        assert found(projects, "../-other/x", cwd, r, .None) == "$review title"
+        assert found(projects, "", cwd, .Worker("BP-30"), .None) == "nothing"
+        assert found(projects, "", "/nowhere", w, .None) == "nothing"
+    }
+}
+
+test "a title match from before the agent ran isn't its own" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let projects = "${env.dir}/projects"
+        let cwd = "/w/proj"
+        let here = folder(projects, cwd)
+        let old = transcript(here, "${IDS}1", "bullpen: proj", 300)?
+        let c: Agent = .Coordinator("proj")
+        assert found(projects, "", cwd, c, .Some(ago(100))) == "old"
+        assert found(projects, "", cwd, c, .Some(ago(400))) == "$old title"
+        // recorded but not there (yet): the old one isn't it either; recorded and there, it is
+        assert found(projects, "0a1b2c3d-dead", cwd, c, .Some(ago(100))) == "old"
+        assert found(projects, "${IDS}1", cwd, c, .Some(ago(100))) == "$old recorded"
+        let newer = transcript(here, "${IDS}2", "bullpen: proj", 50)?
+        assert found(projects, "", cwd, c, .Some(ago(100))) == "$newer title"
+    }
+}
+
+test "a coordinator's name, and a transcript's title" {
+    let c: Agent = .Coordinator("bullpen")
+    let w: Agent = .Worker("BP-3")
+    assert c.named("bullpen: bullpen") && !c.named("bullpen: bullpen board")
+    assert w.named("BP-3: Anything") && !w.named("BP-30: Anything") && !w.named("BP-3 review")
+    assert Agent.Chief.named("bullpen: chief")
+    for word in ["recorded", "title"] { assert Source.named(word) is .Some(s) && s.word() == word }
+    assert Source.named("x") is .None
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/t.jsonl"
+        std.sys.write_text(path, fixture("bp230-review")?)?
+        assert title(path) == .Some("BP-230 review")
+        std.sys.write_text(path, "{\"type\":\"mode\"}\n")?
+        assert title(path) is .None
+        assert title("${env.dir}/none.jsonl") is .None
+    }
+}
+
+test "a half-written last line waits for the next read" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/s.jsonl"
+        let whole = fixture("bp230-review")?
+        let all = bp.rs.lines(whole)
+        let cut = whole.len() - 40 // inside the last line
+        std.sys.write_text(path, whole[..cut])?
+        let (lines, offset) = read_from(path, 0)?
+        assert lines.len() == all.len() - 1
+        assert offset == whole[..cut].rfind("\n")? + 1
+        let (none, same) = read_from(path, offset)?
+        assert none.is_empty() && same == offset
+        bp.files.append(path, whole[cut..])?
+        let (lines, end) = read_from(path, offset)?
+        assert lines.len() == 1 && lines[0] == all[all.len() - 1]
+        assert end == whole.len()
+        // each line with the offset past it: the byte after its line break
+        let (each, end) = read_lines(path, 0)?
+        assert each.len() == all.len() && end == whole.len()
+        let past: u64 = 0
+        for i in 0..each.len() {
+            past += all[i].len() + 1
+            assert each[i].0 == all[i] && each[i].1 == past
+        }
+        assert (try read_from("${env.dir}/none.jsonl", 0)) is .Err(e) && e.kind is .NotFound
+    }
+}
+
+priv fn kind(i: bp.chat.items.Item) -> str needs { bp.Sys } { bp.json.str_at(i.json(), "kind").to_owned() }
+
+test "a file that grows between two reads sends the new items, and those changed" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/ask.jsonl"
+        let whole = fixture("coordinator-ask")?
+        let at = whole[..whole.find("The user answered")?].rfind("\n")? + 1
+        std.sys.write_text(path, whole[..at])?
+        let t = Transcript.new(path, .Recorded)
+        let first = t.read()?
+        assert first.len() == 2 && kind(first[0]) == "you" && kind(first[1]) == "question"
+        assert first[1].kind is .Question { answers: .None, .. } // asked, not answered yet
+        assert t.read()?.is_empty() // nothing new
+        bp.files.append(path, whole[at..])?
+        let second = t.read()?
+        assert second[0].id == first[1].id // the question, answered
+        assert second[0].kind is .Question { answers: .Some(.Dict(_)), .. }
+        assert kind(second[1]) == "tools"
+        assert t.offset == whole.len()
+        assert t.chat.items().len() == 3
+    }
+}
+
+test "a file written anew is read from its start" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/s.jsonl"
+        std.sys.write_text(path, fixture("bp230-review")?)?
+        let t = Transcript.new(path, .Title)
+        assert t.read()?.len() == 4
+        std.sys.write_text(path, "{\"type\":\"user\",\"uuid\":\"n1\",\"message\":{\"content\":\"hello\"}}\n")?
+        assert t.read()?.len() == 1
+        assert t.chat.items().len() == 1
+    }
+}

@@ -1,0 +1,107 @@
+/// `bullpen acp`: bullpen's agents in T3 Code, over the Agent Client Protocol
+/// (docs/acp.md; the design is docs/prd/acp.md). T3 runs it as a Local ACP provider, and
+/// its sessions are bullpen's agents, which keep running in Rex: T3 only shows them. The
+/// server (server.blood) answers T3 over stdio; the mirror (mirror.blood) starts a T3 run for
+/// each turn an agent takes, each review round and each time a task becomes ready, which
+/// asks the person what to do with it (ready.blood). What the person types in a thread goes
+/// to the agent in Rex (typing.blood), and stopping a run there interrupts it. A rebuilt
+/// bullpen takes over a running `bullpen acp` between runs (reload.blood). `bullpen acp
+/// setup` prints the person's one-time provider setup, and with `--check` makes a thread
+/// on the provider to see that it answers.
+namespace cmd.acp
+
+const ACP: [cmd.args.Arg; 3] = [
+    cmd.args.pos("what", .Maybe, "setup: print the T3 provider's setup (run by T3 without it)").choices(["setup"]),
+    cmd.args.flag("--check", "with setup: make a thread on the provider in T3, to see that it answers"),
+    cmd.args.value("--carry", "FILE", cmd.args.SUPPRESS),
+]
+
+/// What a run reaches (link.blood), in earnest: the program at path was first when it started.
+pub layer cmd.acp.link.Bullpen.Here(path: str, first: Option<cmd.acp.reload.ExeId>): cmd.acp.link.Bullpen
+    needs { bp.Sys } {
+    let seen: std.sync.Mutex<Option<cmd.acp.reload.ExeId>> = std.sync.Mutex.new(first)
+    fn repo_of(folder: str) -> Option<bp.repo.Repo> {
+        if cmd.acp.chief.at(folder) is .Some(r) { return .Some(r.clone()) }
+        try { .Some(bp.repo.Repo.new(bp.repo.repo_root_of(folder)?)?) } catch { _ => .None }
+    }
+    fn repos() -> Vec<bp.repo.Repo> {
+        let none: Vec<bp.repo.Repo> = []
+        let all = try { bp.repo.known_repos()? } catch { _ => none }
+        all.push(cmd.acp.chief.target())
+        all
+    }
+    fn tell(pane: cmd.host.Agent, words: str) -> Result<(), str> { cmd.acp.typing.tell_in_rex(pane, words) }
+    fn interrupt(pane: cmd.host.Agent) -> Result<(), str> { cmd.acp.typing.interrupt_in_rex(pane) }
+    fn run(root: str, args: [str]) -> (bool, str) { cmd.acp.ready.in_bullpen(root, args) }
+    fn rebuilt() -> bool { seen.with { mut s => rebuilt(path, mut s) } }
+}
+
+priv fn rebuilt(path: str, mut seen: Option<cmd.acp.reload.ExeId>) -> bool needs { bp.Sys } {
+    let p = cmd.acp.reload.Program { path: path.clone(), seen }
+    let new = p.rebuilt(|| try { cmd.build.building()? } catch { _ => true })
+    seen = p.seen
+    new
+}
+
+pub fn cmd_acp(argv: Vec<str>) -> u8 needs { bp.Threads } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("acp", argv, ACP)?
+    if a.arg("what") is .Some("setup") { return setup(a.flag("--check"))? }
+    let carry = if a.opt("--carry") is .Some(file) {
+        cmd.acp.reload.Carry.take(file)
+    } else {
+        cmd.acp.mirror.sweep_soon()
+        cmd.acp.reload.Carry.none()
+    }
+    let program = cmd.acp.reload.Program.at(cmd.build.Program.installed(.Cli))
+    let homes = cmd.acp.agent.Homes.here()
+    let cwd = bp.cwd()
+    if cwd.is_empty() { cwd = "." }
+    provide { cmd.acp.link.Link.Live(1), cmd.acp.link.Bullpen.Here(program.path, program.seen) } {
+        loop {
+            let next = cmd.acp.server.serve(0, move carry, homes, cmd.acp.stream.pace(), cwd)
+            match move next {
+                .None => return 0,
+                .Some(c) => {
+                    let why = cmd.acp.reload.exec(program.path, c)
+                    cmd.lines.eprintln("bullpen acp: couldn't start the rebuilt bullpen, so this one carries on: $why")
+                    carry = c
+                },
+            }
+        }
+    }
+}
+
+priv fn setup(check: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    bp.println("In T3 Code: Settings → Providers → Add → Local ACP command.")
+    bp.println("  Command: ${bp.paths.self_bin()}")
+    bp.println("  Arguments: acp")
+    bp.println("Then, in each repository to show: bullpen config --t3-view on")
+    let chief = "And for the chief: bullpen config --global --t3-view on (every repository without its own too); "
+    chief.push("bullpen adds its folder to T3 as the project `bullpen's chief`")
+    bp.println(chief)
+    let t3 = cmd.acp.t3.program() ?? {
+        fail bp.said("T3 isn't installed here: no ~/.t3/runtime/service-state.json names a t3 to run")
+    }
+    bp.println("T3: $t3")
+    let found = cmd.acp.t3.provider()
+    let provider = if found is .Ready { id } { id.clone() } else {
+        if check { fail bp.said(found.why()) }
+        bp.println(found.why())
+        return 0
+    }
+    bp.println("The provider bullpen sends to: $provider")
+    if !check { return 0 }
+    let root = bp.repo.repo_root()?
+    let start = std.sys.command(t3)
+    start.args = [
+        "thread", "start", root, "bullpen acp setup check", "--provider", provider.clone(), "--model", "default",
+        "--title", "bullpen acp: setup check", "--wait",
+    ]
+    let done = bp.proc.quiet(move start, 60)?
+    if !done.ok() {
+        let said = if bp.rs.trim(done.stderr).is_empty() { done.stdout.clone() } else { done.stderr.clone() }
+        fail bp.said("T3 didn't run bullpen acp: ${bp.rs.trim(said)}")
+    }
+    bp.println("T3 ran bullpen acp on $provider: the provider works. Its test thread can go.")
+    0
+}

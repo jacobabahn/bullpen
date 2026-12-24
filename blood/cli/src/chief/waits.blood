@@ -1,0 +1,253 @@
+/// What the chief waits on: each `say` from its pane (say.blood) notes, in the repo's state
+/// folder, `chief-waits/<cid>.json` (`{"asked": [{"at", "line", "nudged"}, ...]}`), the
+/// first line of each `Chief: ` message to that coordinator not answered yet. At the
+/// coordinator's next turn end (`turn_ended`: Claude Code's Stop hook, `news --wake`, or
+/// Antigravity's, `_agy_stop`; for a coordinator without one the watcher's word that its
+/// pane went idle) `settle` reads its transcript, Claude Code's or Antigravity's: the
+/// messages it has taken in by then are answered by the last thing it said after them
+/// (replies.blood), and no longer waited on. A message it hasn't taken in yet (typed while
+/// it worked, still queued) waits for a later turn's end. `say --chief` answers those it
+/// has taken in (all of them when its transcript can't be found). One still waited on
+/// once its coordinator has been quiet a while is nudged, once (nudge.blood).
+namespace cmd.chief.waits
+
+@derive(Eq)
+pub struct Asked {
+    pub at: str
+    pub line: str
+    pub nudged: bool = false
+}
+
+pub fn first_line(text: str) -> str {
+    let from: u64 = if text.starts_with(cmd.chief.FROM_CHIEF) { cmd.chief.FROM_CHIEF.len() } else { 0 }
+    for l in bp.rs.lines(text[from..]) {
+        let line = bp.rs.trim(l)
+        if !line.is_empty() { return line.to_owned() }
+    }
+    ""
+}
+
+pub fn read(repo: bp.repo.Repo, cid: str) -> Vec<Asked> needs { bp.Sys } {
+    let w = cmd.news.wake.read_or_empty(path(repo, cid))
+    let out: Vec<Asked> = []
+    for v in bp.json.list(w, "asked") ?? [] {
+        if v is .Dict(a) {
+            out.push(Asked {
+                at: bp.json.s(a, "at").to_owned(),
+                line: bp.json.s(a, "line").to_owned(),
+                nudged: bp.json.get(a, "nudged") is .Some(.Bool(true)),
+            })
+        }
+    }
+    out
+}
+
+pub fn note(repo: bp.repo.Repo, cid: str, text: str, at: str) needs { bp.Sys } fails { bp.Fail } {
+    let line = first_line(text)
+    change(repo, cid, { mut asked => asked.push(Asked { at: at.clone(), line: line.clone() }) })?
+}
+
+pub fn waiting(repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } {
+    bp.files.exists(path(repo, cid)) && !read(repo, cid).is_empty()
+}
+
+pub fn take_answered(repo: bp.repo.Repo, c: [bp.json.Field]) -> Vec<Asked> needs { bp.Sys } fails { bp.Fail } {
+    let cid = bp.json.s(c, "id").to_owned()
+    if !waiting(repo, cid) { return [] }
+    let transcript = own_transcript(repo, c)
+    let said: Vec<bp.chat.records.Record> = if transcript is .Some(file) { records(tail(file)) } else { [] }
+    change(repo, cid, { mut asked =>
+        if transcript is .Some(_) {
+            let (taken, _) = taken_in(asked, said)
+            take(mut asked, taken)
+        } else {
+            std.mem.replace(mut asked, [])
+        }
+    })?
+}
+
+pub fn turn_ended(repo: bp.repo.Repo, block: str, transcript: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    let c = cmd.coordinators.coordinator_at(repo, block, false) ?? { return }
+    let cid = bp.json.s(c, "id").to_owned()
+    if !waiting(repo, cid) { return }
+    let text = ""
+    if bp.files.is_file(transcript) {
+        text = tail(transcript)
+    } else if own_transcript(repo, c) is .Some(file) {
+        text = tail(file)
+    }
+    settle(repo, cid, text, said)?
+}
+
+pub fn went_idle(repo: bp.repo.Repo, block: str) needs { bp.Sys } fails { bp.Fail } {
+    let c = cmd.coordinators.coordinator_at(repo, block, false) ?? { return }
+    let cid = bp.json.s(c, "id").to_owned()
+    if !waiting(repo, cid) { return }
+    let file = own_transcript(repo, c) ?? { return }
+    settle(repo, cid, tail(file), "")?
+}
+
+pub fn written(repo: bp.repo.Repo, c: [bp.json.Field]) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let file = own_transcript(repo, c) ?? { return .None }
+    if bp.chat.opencode.session_of(file) is .Some(_) {
+        let t = bp.chat.opencode.written(file) ?? { return .None }
+        return .Some(bp.timeutil.local(t))
+    }
+    let st = bp.files.stat(file) ?? { return .None }
+    .Some(bp.timeutil.local(st.modified))
+}
+
+pub fn settle(repo: bp.repo.Repo, cid: str, transcript: str, said: str) needs { bp.Sys } fails { bp.Fail } {
+    let answered = change(repo, cid, { mut asked => answer(mut asked, transcript, said) })?
+    if answered is .Some(a) { cmd.chief.replies.answered(repo, cid, a.0, a.1)? }
+}
+
+pub fn answer(mut asked: Vec<Asked>, transcript: str, said: str) -> Option<(Vec<Asked>, str)> needs { bp.Sys } {
+    let all = records(transcript)
+    let (taken, last_taken) = taken_in(asked, all)
+    let after = last_taken ?? { return .None }
+    let reply = bp.rs.trim(said).to_owned()
+    let i = all.len()
+    while reply.is_empty() {
+        if i == after { return .None }
+        i -= 1
+        if all[i] is .Said { text, .. } { reply = bp.rs.trim(text).to_owned() }
+    }
+    .Some((take(mut asked, taken), reply))
+}
+
+priv const TRANSCRIPT_TAIL: u64 = 8388608
+/// How many of a message's first characters are looked for in the transcript.
+priv const LINE_MATCHED: u64 = 80
+
+priv fn dir(repo: bp.repo.Repo) -> str { "${repo.dir}/chief-waits" }
+
+priv fn path(repo: bp.repo.Repo, cid: str) -> str { "${dir(repo)}/${bp.paths.safe(cid)}.json" }
+
+priv fn write(repo: bp.repo.Repo, cid: str, asked: [Asked]) needs { bp.Sys } fails { bp.Fail } {
+    let p = path(repo, cid)
+    if asked.is_empty() {
+        let _ = try bp.files.remove(p)
+        return
+    }
+    let list: Vec<bp.json.Value> = []
+    for a in asked {
+        let o: Vec<bp.json.Field> = [bp.json.of("at", bp.json.text(a.at)), bp.json.of("line", bp.json.text(a.line))]
+        if a.nudged { bp.json.set(mut o, "nudged", .Bool(true)) }
+        list.push(.Dict(o))
+    }
+    try { bp.json.write_obj(p, [bp.json.of("asked", .List(list))])? } catch { e => fail bp.io(e) }
+}
+
+/// Change what's waited on of coordinator cid, one writer at a time.
+pub fn change<T>(
+    repo: bp.repo.Repo,
+    cid: str,
+    f: (mut Vec<Asked>) -> T,
+) -> T needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(dir(repo))?
+    let lock = "${dir(repo)}/${bp.paths.safe(cid)}.lock"
+    let held = try { bp.lock.lock(lock)? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let asked = read(repo, cid)
+    let before = asked.clone()
+    let out = f(mut asked)
+    if asked != before { write(repo, cid, asked)? }
+    out
+}
+
+/// The transcript of coordinator c's own conversation, when it's found.
+priv fn own_transcript(repo: bp.repo.Repo, c: [bp.json.Field]) -> Option<str> needs { bp.Sys } {
+    let own = bp.chat.coordinator.own(repo.dir, c)
+    let since: Option<std.time.Timestamp> = .None
+    if own.since is .Some(at) { since = .Some(std.time.Timestamp { ns: at.ns }) }
+    let agent: bp.chat.Agent = .Coordinator(repo.name())
+    let found = try bp.chat.find_of(bp.task.AgentKind.of(c), own.session, repo.root, agent, repo.dir, since)
+    if found is .Ok(f) { .Some(f.0.clone()) } else { .None }
+}
+
+/// The transcript's last lines, TRANSCRIPT_TAIL of them in bytes.
+priv fn tail(transcript: str) -> str needs { bp.Sys } {
+    if bp.chat.opencode.session_of(transcript) is .Some(_) {
+        let (lines, _) = bp.chat.read_from(transcript, 0) ?? { return "" }
+        let size: u64 = 0
+        let first = lines.len()
+        while first > 0 && size + lines[first - 1].len() + 1 <= TRANSCRIPT_TAIL {
+            first -= 1
+            size += lines[first].len() + 1
+        }
+        return std.text.join(lines.view_of()[first..].to_vec(), "\n")
+    }
+    let size = bp.files.size(transcript) ?? 0
+    let from: u64 = if size > TRANSCRIPT_TAIL { size - TRANSCRIPT_TAIL } else { 0 }
+    let data = bp.files.read_part(transcript, from, std.u64.MAX) ?? { return "" }
+    let text = std.text.from_utf8_lossy(data.view_of())
+    if from == 0 { return text }
+    let nl = text.find("\n") ?? { return "" }
+    text[nl + 1..].clone()
+}
+
+/// What the transcript's lines say, what was taken in mid-turn as if typed.
+priv fn records(transcript: str) -> Vec<bp.chat.records.Record> {
+    let out: Vec<bp.chat.records.Record> = []
+    for l in bp.rs.lines(transcript) {
+        for r in bp.chat.records.parse(l) {
+            if r is .Absorbed { record, .. } { out.push(record.get().clone()) } else { out.push(r.clone()) }
+        }
+    }
+    out
+}
+
+/// Which of the asked the transcript shows taken in, and the last record that took one in.
+priv fn taken_in(asked: [Asked], records: [bp.chat.records.Record]) -> (Vec<u64>, Option<u64>) needs { bp.Sys } {
+    let last: Option<u64> = .None
+    let taken: Vec<u64> = []
+    for i in 0..asked.len() {
+        let at: u64 = 0
+        while at < records.len() && !takes_in(records[at], asked[i]) { at += 1 }
+        if at == records.len() { continue }
+        taken.push(i)
+        last = .Some(std.num.max(last ?? 0, at))
+    }
+    (taken, last)
+}
+
+/// Take these (in order) out of asked.
+priv fn take(mut asked: Vec<Asked>, taken: [u64]) -> Vec<Asked> {
+    let out: Vec<Asked> = []
+    let left: Vec<Asked> = []
+    for i in 0..asked.len() {
+        if out.len() < taken.len() && taken[out.len()] == i {
+            out.push(asked[i].clone())
+        } else {
+            left.push(asked[i].clone())
+        }
+    }
+    asked = left
+    out
+}
+
+priv fn takes_in(r: bp.chat.records.Record, a: Asked) -> bool needs { bp.Sys } {
+    if r is .Typed { at, text, .. } {
+        let said = bp.chat.pastes.untagged(text)
+        if !bp.rs.trim_start(said).starts_with(cmd.chief.FROM_CHIEF) || !said.contains(start_of(a.line)) {
+            return false
+        }
+        let asked_at = bp.timeutil.parse(a.at) ?? { return true }
+        let typed_at = bp.timeutil.parse(at) ?? { return false }
+        typed_at.ns >= asked_at.ns - 1000000000
+    } else {
+        false
+    }
+}
+
+/// The line's first LINE_MATCHED characters.
+priv fn start_of(line: str) -> str {
+    let at: u64 = 0
+    let n: u64 = 0
+    while at < line.len() && n < LINE_MATCHED {
+        at += std.text.decode_char(line, at).len
+        n += 1
+    }
+    line[..at].clone()
+}

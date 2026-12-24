@@ -1,0 +1,102 @@
+/// For tests: `opencode session export`'s JSON (the fixtures in opencode-2.5.1/) written into a
+/// database with OpenCode 2.5.1's tables, as its own server writes them: a message's row without its
+/// parts, which are rows of their own, `seq` rising in the export's order. SQLite itself (Python's)
+/// writes it. core's tests and web's use it.
+namespace bp.chat.opencode_db
+
+/// Runs the steps it is given on stdin, [["session", info], ["message", session, seq, message],
+/// ["part", session, message, ordinal, part, at]], in one transaction each.
+const WRITER: str = r#"
+import json, sqlite3, sys, time
+c = sqlite3.connect(sys.argv[1], isolation_level=None, timeout=20)
+for wait in range(200):  # SQLite doesn't wait for a reader here, as it does for a write
+    try:
+        if c.execute("PRAGMA journal_mode").fetchone()[0] == "wal" or c.execute("PRAGMA journal_mode=wal"): break
+    except sqlite3.OperationalError: time.sleep(.05)
+c.executescript("""
+CREATE TABLE IF NOT EXISTS session_v2 (id TEXT PRIMARY KEY, parent_id TEXT, directory TEXT NOT NULL,
+  title TEXT, agent TEXT, model TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL,
+  time_idle INTEGER, idle_outcome TEXT);
+CREATE TABLE IF NOT EXISTS session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL,
+  seq INTEGER NOT NULL, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS session_part (message_id TEXT NOT NULL, session_id TEXT NOT NULL, ordinal INTEGER NOT NULL,
+  type TEXT NOT NULL, call_id TEXT, time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL,
+  PRIMARY KEY (message_id, ordinal));
+""")
+def dumps(v): return json.dumps(v, ensure_ascii=False, separators=(",", ":"))
+def session(i):
+    t = i.get("time") or {}
+    c.execute("INSERT OR REPLACE INTO session_v2 VALUES (?,?,?,?,?,?,?,?,?,?)", (i.get("id"), i.get("parentID"),
+        (i.get("location") or {}).get("directory") or "", i.get("title"), i.get("agent"), dumps(i.get("model")),
+        t.get("created") or 0, t.get("updated") or 0, t.get("idle"), i.get("outcome")))
+def message(s, seq, m):
+    d = dict(m)
+    i, kind, content = d.pop("id"), d.pop("type"), d.pop("content", None)
+    if kind == "assistant": d["content"] = []
+    t = m.get("time") or {}
+    at = t.get("created") or 0
+    c.execute("INSERT OR REPLACE INTO session_message VALUES (?,?,?,?,?,?,?)",
+        (i, s, kind, seq, at, t.get("completed") or at, dumps(d)))
+    for n, p in enumerate(content or []): part(s, i, n, p, at)
+def part(s, m, n, p, at):
+    made = (p.get("time") or {}).get("created") or at
+    c.execute("INSERT OR REPLACE INTO session_part VALUES (?,?,?,?,?,?,?,?)",
+        (m, s, n, p.get("type"), p.get("id"), made, made, dumps(p)))
+c.execute("BEGIN IMMEDIATE")
+for op, *args in json.load(sys.stdin): globals()[op](*args)
+c.execute("COMMIT")
+"#
+
+pub fn fixtures() -> str needs { bp.Sys } {
+    std.path.join(bp.paths.home(), "core/src/chat/tests/fixtures/opencode-2.5.1")
+}
+
+pub fn export(name: str) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
+    let path = "${fixtures()}/$name.json"
+    try { bp.json.read(path)? } catch { bp.json.Unread { why } => fail bp.said("$path: $why") } ?? {
+        fail bp.said("no $path")
+    }
+}
+
+/// The export's messages.
+pub fn messages(e: bp.json.Value) -> Vec<bp.json.Value> {
+    if e is .Dict(o) && bp.json.list(o, "messages") is .Some(all) { all.to_vec() } else { [] }
+}
+
+/// Make the database at db (when there is none), and write steps to it.
+pub fn write(db: str, move steps: Vec<bp.json.Value>) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(std.path.parent(db) ?? "/")?
+    let _ = bp.proc.run_input(["python3", "-c", WRITER, "$db"], bp.json.compact(.List(steps)), true)?
+}
+
+pub fn a_session(info: bp.json.Value) -> bp.json.Value { .List([.Str("session"), info.clone()]) }
+
+pub fn a_message(session: str, seq: i64, m: bp.json.Value) -> bp.json.Value {
+    .List([.Str("message"), bp.json.text(session), .Int(seq), m.clone()])
+}
+
+pub fn session(db: str, info: bp.json.Value) needs { bp.Sys } fails { bp.Fail } { write(db, [a_session(info)])? }
+
+pub fn message(db: str, session: str, seq: i64, m: bp.json.Value) needs { bp.Sys } fails { bp.Fail } {
+    write(db, [a_message(session, seq, m)])?
+}
+
+pub fn part(
+    db: str, session: str, message: str, ordinal: i64, p: bp.json.Value, at: i64,
+) needs { bp.Sys } fails { bp.Fail } {
+    write(db, [.List([.Str("part"), bp.json.text(session), bp.json.text(message), .Int(ordinal), p.clone(), .Int(at)])])?
+}
+
+pub fn load(db: str, name: str) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } { load_upto(db, name, u64.MAX)? }
+
+/// Write the export's session and its first n messages.
+pub fn load_upto(db: str, name: str, n: u64) -> bp.json.Value needs { bp.Sys } fails { bp.Fail } {
+    let e = export(name)?
+    let info: bp.json.Value = if e is .Dict(o) { bp.json.cloned(o, "info") } else { .Null }
+    let id = bp.json.str_at(info, "id")
+    let steps: Vec<bp.json.Value> = [a_session(info)]
+    let all = messages(e)
+    for k in 0..std.num.min(all.len(), n) { steps.push(a_message(id, 10 * (k.to_i64() + 1), all[k])) }
+    write(db, steps)?
+    e
+}

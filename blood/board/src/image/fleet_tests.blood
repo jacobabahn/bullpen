@@ -1,0 +1,129 @@
+/// Tests of fleet.blood: mission control's header and its repositories' headings.
+namespace board.image.fleet
+
+priv fn block(pm: draw.skia.Pixmap, x0: u32, x1: u32, y0: u32, y1: u32) -> Vec<[u8; 4]> {
+    board.image.testing.block(pm, x0, x1, y0, y1)
+}
+
+priv fn has(px: [[u8; 4]], c: draw.theme.Rgb) -> bool { board.image.testing.has(px, c) }
+
+priv fn inked(px: [[u8; 4]]) -> bool { board.image.testing.inked(px) }
+
+priv fn canvas(cols: u64, theme: draw.theme.Theme) -> board.image.render.Canvas {
+    board.image.render.Canvas.new(board.image.render.Grid { cols, cell_w: 10, cell_h: 20 }, .Medium, theme)
+}
+
+priv fn repo(name: str, word: str, tasks: [str], said: str) -> FleetRepo {
+    FleetRepo { name: "$name", word: "$word", tasks: ["$t" for t in tasks], said: "$said" }
+}
+
+priv fn four() -> Vec<FleetRepo> {
+    [
+        repo("ai-overview-searxng", "blocked", ["ready", "ready", "todo"], "2 ready"),
+        repo(
+            "bullpen", "working", ["stopped", "needs", "triage", "ready", "review", "working", "todo"],
+            "2 need you · 1 ready"
+        ),
+        repo("chat-egw", "idle", ["needs", "working"], "1 needs you"),
+        repo("jj-evolved", "gone", ["finished"], "1 ready"),
+    ]
+}
+
+test "the repositories go on one line while their names fit and wrap rather than be cut" {
+    let wide = lines(four(), 211)
+    assert wide.len() == 1 && wide[0].len() == 4
+    // narrow: no name is cut, so the last starts a line of its own
+    let narrow = lines(four(), 64)
+    assert narrow.len() == 2 && narrow[0].len() == 3 && narrow[1].len() == 1
+    for line in narrow {
+        let need = 2 * (line.len() - 1)
+        for r in line { need += board.model.width(r.name) + 3 }
+        assert need <= 61
+    }
+    // a name longer than the pane has a line to itself
+    assert lines([repo(std.text.repeat("x", 80), "idle", [], ""), repo("b", "idle", [], "")], 40).len() == 2
+}
+
+test "the header is three rows for a line of the bar and more for each line after" {
+    assert rows(1) == 3
+    assert rows(2) == 5
+    assert rows(0) == 2
+}
+
+test "the header draws each repository s run its name and its coordinator in amber when blocked" {
+    provide { bp.Sys } {
+        for theme in [draw.theme.Theme.dark(), draw.theme.Theme.light()] {
+            let f = Fleet {
+                name: "Mission"
+                after: "3/13 · 4 repos"
+                chips: [
+                    Chip { words: "1 coordinator blocked", number: "c1", status: "needs" },
+                    Chip { words: "3 need you", number: "3", status: "needs" },
+                ]
+                clock: ""
+                lines: lines(four(), 64)
+            }
+            let n = rows(f.lines.len())
+            let fonts = draw.font.Fonts.builtin()
+            let pm = head(f, n, canvas(64, theme), mut fonts)?
+            assert pm.w == 640 && pm.h == n.to_u32() * 20
+            // the blocked repository's name (the first, at the left of the first line's names) is amber
+            assert has(block(pm, 0, 200, 40, 60), theme.yellow)
+            // the second line of the bar has its run and its name
+            assert inked(block(pm, 0, 640, 72, 100))
+        }
+    }
+}
+
+priv fn heading(question: Option<str>) -> board.ui.rows.Row {
+    .Repo(board.ui.rows.RepoRow {
+        name: "bullpen"
+        place: "~/dev/bullpen · 5 open"
+        coordinators: [("c4 blocked", if question is .Some(_) { "blocked" } else { "idle" })]
+        question: question.clone()
+    })
+}
+
+priv fn drawn(move row: board.ui.rows.Row, c: board.image.render.Canvas, mut fonts: draw.font.Fonts) -> draw.skia.Pixmap
+    fails { bp.Fail }
+{
+    let rows = board.ui.rows.Rows { rows: [row] }
+    let laid = board.image.render.lay(rows, c, fonts)
+    board.image.render.render(rows, laid, board.image.render.Cut.rows(0, 1, laid.tall(0, 1)), c, mut fonts)?.pixmap
+}
+
+test "a blocked repository s heading has its question under it in amber with no wash" {
+    provide { bp.Sys } {
+        let c = canvas(60, draw.theme.Theme.dark())
+        let fonts = draw.font.Fonts.builtin()
+        let quiet = drawn(heading(.None), c, mut fonts)?
+        let blocked = drawn(heading(.Some("c4 asks: Allow `git push`?")), c, mut fonts)?
+        // its question takes a line more
+        let line = c.m.body_line.to_u32()
+        assert blocked.h > quiet.h + line - 2
+        // the question in amber, under the heading's line; nothing at its left edge
+        let amber = draw.theme.Theme.dark().yellow
+        assert has(block(blocked, 0, blocked.w, blocked.h - line, blocked.h), amber)
+        assert !has(block(quiet, 0, quiet.w, 0, quiet.h), amber)
+        assert !inked(block(blocked, 0, 9, 0, blocked.h))
+    }
+}
+
+test "a narrow heading keeps its name and the coordinators marks and drops the place first" {
+    provide { bp.Sys } {
+        let fonts = draw.font.Fonts.builtin()
+        let c = canvas(30, draw.theme.Theme.dark())
+        let r = board.ui.rows.RepoRow {
+            name: "ai-overview-searxng"
+            place: "~/dev/ai-overview-searxng · 3 open"
+            coordinators: [("c2 working", "working"), ("c3 idle", "idle")]
+            question: .None
+        }
+        let pm = draw.skia.Pixmap.new(300, 60) ?? { fail bp.said("no image") }
+        let d = board.image.render.Draw.new(pm, mut fonts, c, 0.0)
+        assert coordinators_width(d, r, c.m.detail, false) < coordinators_width(d, r, c.m.detail, true)
+        d.repo(r, 0.0)
+        assert short("c2 working") == "c2"
+        assert short("no coordinator") == "none"
+    }
+}

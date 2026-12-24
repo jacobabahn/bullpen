@@ -1,0 +1,485 @@
+/// Mission control: one screen across every repo bullpen knows (`bullpen mission`).
+/// It lists the chief's asks that wait and every repo's tasks as one inbox (what needs
+/// you, then what's ready), then each repo with its coordinators and its other open
+/// tasks, and the selected task's (or ask's) detail beside them.
+///
+/// What it shows comes from the fleet snapshot (bullpen_core::fleet), read again when
+/// the state folder changes and once a second, through a kept Reader that reads a file
+/// again only when it changed. Whether each coordinator's pane is alive is Rex's to say:
+/// `bullpen repos --json` asks it, in the background every few seconds.
+///
+/// The keys on a task are the board's: each repo has a board's `App` of its own, with
+/// its tasks from the snapshot, and a key on a task goes to its repo's App with that
+/// task selected. So every action runs the `bullpen` command in that task's repo, as
+/// the board does, and its questions, answers and lines to type are the board's.
+///
+/// An ask of the chief's is mission control's own: `i` (or ⏎) on it asks yes or no, and
+/// the answer runs `bullpen chief yes` or `no` in the background, as the CLI does it.
+/// `bullpen mission --ask A3` (`go --next`'s) hands one over in <state>/mission-ask.json,
+/// taken on the next read: that ask selected, asking.
+namespace board.mission
+
+/// The global settings over the defaults; the defaults when they can't be read (each
+/// repository's board says why).
+pub fn global() -> board.model.Config needs { bp.Sys } {
+    let inherited: Vec<bp.json.Field> = try { bp.config.inherited_config()? } catch { _ => [] }
+    board.model.Config.from_obj(inherited)
+}
+
+/// What mission control's loop hears.
+pub enum MMsg {
+    Key(board.keys.Key)
+    Paste(str)
+    Redraw
+    /// Something under the state folder changed.
+    Changed
+    /// A repo's board said something (a command finished, a prompt was read).
+    Board { dir: str, msg: board.app.Msg }
+    /// Which coordinators' panes are alive: (repo's state folder, coordinator, alive).
+    Alive(Vec<(str, str, bp.fleet.Asked)>)
+    /// The image look's: the key reader stopped for the terminal's answers, or read
+    /// them; an image drawn ahead is ready (the board's `Msg.Parked`, `Answered`, `Ready`).
+    Look(board.app.Msg)
+    Said { ask: str, yes: bool, ok: bool, out: str }
+}
+
+/// What's selected: the repo's state folder (the chief's, for an ask), and the ID.
+@derive(Eq, Hash, Show)
+pub struct Sel {
+    pub dir: str
+    pub id: str
+}
+
+pub struct Mission {
+    pub state: str
+    pub bullpen: str
+    pub fleet: bp.fleet.Fleet
+    pub reader: bp.fleet.Reader
+    /// The last answer about each coordinator's pane, by its repo's state folder and its ID.
+    pub alive: Map<Sel, bp.fleet.Asked>
+    /// Each repo's board (its `dir`, the state folder): the keys on its tasks go there.
+    pub boards: Vec<board.app.App>
+    pub sel: Option<Sel>
+    /// Where the selection was in the list: a task that leaves it hands the selection
+    /// to the one that takes its place.
+    pub sel_at: u64
+    pub msg: board.app.Note
+    /// q asks to be sure.
+    pub quitting: bool
+    pub answering: Option<str>
+    pub saying: Vec<str>
+    /// The first row shown, and how many tasks the list showed (a page).
+    pub top: u64
+    pub page: u64
+    pub height: u16
+    /// When it started (board.clock).
+    pub started: u64
+    /// The Rex session this runs in: a diff opens over it.
+    pub session: Option<str>
+    /// The global settings (the board's look, type and motion are mission control's too).
+    pub cfg: board.model.Config
+    /// Drawn as text or images: the board_look setting, until the images can't be drawn.
+    pub look: board.model.Look
+    /// The board_look setting as last read: a change to it changes `look`.
+    pub look_set: board.model.Look
+    /// Drawn as images this frame (the terminal draws them), and the frame's view for them.
+    pub image: bool
+    pub r#view: Option<board.image.View>
+    /// Its own commands to run in the background, for the loop to take: the chief's asks answered.
+    /// Its boards' are in theirs.
+    pub asks: Vec<Answer>
+}
+
+/// `bullpen chief yes` or `no` to an ask, for a worker to run.
+@derive(Eq, Show)
+pub struct Answer {
+    pub ask: str
+    pub yes: bool
+}
+
+pub fn Mission.new(state: str, bullpen: str, sel: Option<Sel>) -> Mission needs { bp.Sys } {
+    let cfg = global()
+    let look = cfg.look
+    let session = bp.rex.session_here()
+    Mission {
+        state: "$state", bullpen: "$bullpen", fleet: bp.fleet.Fleet {}, reader: bp.fleet.Reader.new(), alive: Map.new(),
+        boards: [], sel: sel.clone(), sel_at: 0, msg: board.app.Note {}, quitting: false, answering: .None, saying: [],
+        top: 0, page: 1, height: 0, started: board.clock.ms(),
+        session: if session.is_empty() { .None } else { .Some(session) },
+        cfg, look, look_set: look, image: false, r#view: .None, asks: [],
+    }
+}
+
+/// Read the snapshot again (only the files that changed). One that can't be read
+/// (a broken global config) keeps the last, and says why.
+pub fn Mission.reload(mut m: Mission) needs { bp.Sys } {
+    m.cfg = global()
+    if m.cfg.look != m.look_set {
+        m.look = m.cfg.look
+        m.look_set = m.cfg.look
+    }
+    let read = try m.reader.read(m.state)
+    match move read {
+        .Ok(f) => m.take(f),
+        .Err(e) => { m.msg = board.app.failed("$e") },
+    }
+    m.take_handed()
+}
+
+/// How long an ask handed over is taken for (seconds).
+priv const HANDED_FOR: f64 = 30.0
+
+priv fn Mission.take_handed(mut m: Mission) needs { bp.Sys } {
+    let path = std.path.join(m.state, "mission-ask.json")
+    let read: Option<Vec<bp.json.Field>> = try { bp.json.read_obj(path)? } catch { _ => .None }
+    let o = read ?? { return }
+    let _ = try std.sys.Fs.remove(path)
+    if bp.timeutil.seconds_since(bp.json.s(o, "at"), .None) > HANDED_FOR { return }
+    let id = bp.json.s(o, "ask")
+    let asks = board.mission.items.asks(m.fleet)
+    let at = asks.find_index(|a| bp.json.s(a, "id") == id)
+    if at is .Some(n) {
+        m.select(.Ask(n))
+        m.msg.clear()
+        m.answering = .Some("$id")
+    } else {
+        m.msg = board.app.info("The chief's ask $id doesn't wait on you any more.")
+    }
+}
+
+/// Show this snapshot: the coordinators get the last word on their panes, and each
+/// repo's board its tasks and settings.
+pub fn Mission.take(mut m: Mission, move f: bp.fleet.Fleet) needs { bp.Sys } {
+    for ri in 0..f.repos.len() {
+        for ci in 0..f.repos[ri].coordinators.len() {
+            let who = Sel { dir: f.repos[ri].repo.dir.clone(), id: f.repos[ri].coordinators[ci].id.clone() }
+            let said: Option<bp.fleet.Asked> = m.alive.get_cloned(who)
+            f.repos[ri].coordinators[ci].take(said)
+        }
+    }
+    for r in f.repos {
+        let at = m.board_of(r.repo.dir) ?? {
+            m.boards.push(m.board_for(r.repo.dir, r.repo.root))
+            m.boards.len() - 1
+        }
+        m.boards[at].cfg = board.model.Config.from_obj(r.repo.cfg.clone())
+        m.boards[at].tasks = board.model.tasks_of(r.all.clone())
+    }
+    // a repo gone from the snapshot takes its board along, unless it's busy
+    m.boards.retain(|a| a.busy() || f.repos.any(|r| r.repo.dir == a.dir))
+    m.fleet = f
+    m.settle()
+}
+
+priv fn Mission.board_for(m: Mission, dir: str, root: str) -> board.app.App needs { bp.Sys } {
+    let a = board.app.App.for_repo(dir, root, m.bullpen)
+    a.pane_session = m.session.clone()
+    // the pane can't come over to mission control's session: ⏎ goes to its own
+    a.go_switch = true
+    a
+}
+
+/// The board of this repo's state folder: its place in `boards`.
+pub fn Mission.board_of(m: Mission, dir: str) -> Option<u64> {
+    m.boards.find_index(|a| a.dir == dir)
+}
+
+pub fn Mission.rows(m: Mission) -> Vec<board.mission.items.Row> needs { bp.Sys } {
+    board.mission.items.rows(m.fleet)
+}
+
+pub fn Mission.picks(m: Mission) -> Vec<board.mission.items.Pick> needs { bp.Sys } {
+    board.mission.items.picks(m.rows())
+}
+
+priv fn Mission.sel_of(m: Mission, p: board.mission.items.Pick) -> Sel {
+    match p {
+        .Task(i) => {
+            let id = board.mission.items.id(m.fleet.repos[i.repo].open[i.task])
+            Sel { dir: m.fleet.repos[i.repo].repo.dir.clone(), id: "$id" }
+        },
+        .Ask(n) => {
+            let id = bp.json.s(board.mission.items.asks(m.fleet)[n], "id")
+            let dir = if m.fleet.chief is .Some(c) { c.folder.clone() } else { std.path.join(m.state, "chief") }
+            Sel { dir, id: "$id" }
+        },
+    }
+}
+
+/// Where the selection is among these.
+priv fn Mission.place(m: Mission, picks: [board.mission.items.Pick]) -> Option<u64> {
+    let sel = m.sel ?? { return .None }
+    let asks = board.mission.items.asks(m.fleet)
+    for i in 0..picks.len() {
+        match picks[i] {
+            .Task(t) => {
+                let same = board.mission.items.id(m.fleet.repos[t.repo].open[t.task]) == sel.id
+                if same && m.fleet.repos[t.repo].repo.dir == sel.dir { return .Some(i) }
+            },
+            .Ask(n) => if bp.json.s(asks[n], "id") == sel.id && m.sel_of(picks[i]) == sel { return .Some(i) },
+        }
+    }
+    .None
+}
+
+pub fn Mission.picked(m: Mission) -> Option<board.mission.items.Pick> needs { bp.Sys } { m.picked_of(m.picks()) }
+
+/// The one of these that's selected: the first, when the selection isn't among them.
+pub fn Mission.picked_of(m: Mission, picks: [board.mission.items.Pick]) -> Option<board.mission.items.Pick> {
+    if picks.is_empty() { .None } else { .Some(picks[m.place(picks) ?? 0]) }
+}
+
+pub fn Mission.current(m: Mission) -> Option<board.mission.items.Item> needs { bp.Sys } {
+    if m.picked() is .Some(.Task(i)) { .Some(i) } else { .None }
+}
+
+/// The chief's ask selected: its place in the asks (`items.asks`).
+pub fn Mission.current_ask(m: Mission) -> Option<u64> needs { bp.Sys } {
+    if m.picked() is .Some(.Ask(n)) { .Some(n) } else { .None }
+}
+
+pub fn Mission.settle(mut m: Mission) needs { bp.Sys } {
+    let order = m.picks()
+    if m.place(order) is .Some(at) {
+        m.sel_at = at
+        return
+    }
+    let at = std.num.min(m.sel_at, order.len().saturating_sub(1))
+    m.sel = if at < order.len() { .Some(m.sel_of(order[at])) } else { .None }
+}
+
+/// The board of the selected task's repo: its place in `boards`.
+pub fn Mission.active(m: Mission) -> Option<u64> {
+    let sel = m.sel ?? { return .None }
+    m.board_of(sel.dir)
+}
+
+/// Is a board asking or being typed into: then every key goes to it.
+pub fn Mission.board_open(m: Mission) -> bool {
+    let i = m.active() ?? { return false }
+    m.boards[i].pending is .Some(_) || !(m.boards[i].mode is .Normal)
+}
+
+/// How long the loop may wait before drawing again (ms): the marks move while agents
+/// work, a command's spinner faster.
+pub fn Mission.tick(m: Mission) -> u64 {
+    if m.boards.any(|a| !a.running.is_empty()) { return 50 }
+    if m.fleet.repos.any(|r| r.open.any(|t| is_moving(board.mission.items.status(t)))) { return 100 }
+    if !m.saying.is_empty() { return 50 }
+    if m.board_open() || m.answering is .Some(_) { 250 } else { 1000 }
+}
+
+priv fn is_moving(status: str) -> bool { status == "working" || status == "review" }
+
+pub fn Mission.busy(m: Mission) -> bool {
+    m.quitting || m.answering is .Some(_) || !m.saying.is_empty() || m.boards.any(|a| a.busy())
+}
+
+/// Read a prompt being answered again, on every board that has one open.
+pub fn Mission.peek(mut m: Mission) {
+    for i in 0..m.boards.len() {
+        m.boards[i].height = m.height
+        m.boards[i].peek()
+    }
+}
+
+/// Handle one message. False when mission control should quit.
+pub fn Mission.handle(mut m: Mission, move msg: MMsg) -> bool needs { bp.Sys } {
+    match move msg {
+        .Key(k) => return m.key(k),
+        .Paste(text) => if m.active() is .Some(i) { let _ = m.boards[i].handle(.Paste(text)) },
+        .Board { dir, msg } => {
+            let i = m.board_of(dir) ?? { return true }
+            let before = m.boards[i].msg.clone()
+            let _ = m.boards[i].handle(msg)
+            if m.boards[i].msg != before { m.msg = m.boards[i].msg.clone() }
+        },
+        .Alive(list) => {
+            m.alive = Map.new()
+            for a in list { m.alive.insert(Sel { dir: a.0.clone(), id: a.1.clone() }, a.2) }
+            let f = std.mem.replace(mut m.fleet, bp.fleet.Fleet {})
+            m.take(f)
+        },
+        .Said { ask, yes, ok, out } => {
+            m.saying.retain(|a| a != ask)
+            m.msg = said(ask, yes, ok, out)
+        },
+        .Redraw | .Changed | .Look(_) => {},
+    }
+    true
+}
+
+/// Handle a key. False when mission control should quit.
+pub fn Mission.key(mut m: Mission, k: board.keys.Key) -> bool needs { bp.Sys } {
+    let ctrl = k.ctrl()
+    let c = k.typed()
+    if ctrl && c == "c" { return false }
+    if m.quitting {
+        if c == "y" || c == "Y" { return false }
+        m.quitting = false
+        m.msg = board.app.info("Cancelled.")
+        return true
+    }
+    if std.mem.replace(mut m.answering, .None) is .Some(ask) {
+        match c {
+            "y" | "Y" => m.say(ask, true),
+            "n" | "N" => m.say(ask, false),
+            _ => { m.msg = board.app.info("Not answered: $ask still waits.") },
+        }
+        return true
+    }
+    if m.board_open() {
+        m.to_board(k)
+        return true
+    }
+    let order = m.picks()
+    let i = m.place(order) ?? 0
+    if m.moves(k, i, order.len()) is .Some(to) {
+        if !(m.msg.kind is .Failed) { m.msg.clear() }
+        if !order.is_empty() { m.select(order[std.num.min(to, order.len() - 1)]) }
+        return true
+    }
+    if k.code is .Esc {
+        m.msg.clear()
+    } else if k.code is .Enter {
+        m.to_board(k)
+    } else if !ctrl {
+        match c {
+            "q" => { m.quitting = true },
+            "n" => m.next(order, i),
+            "/" => m.pick(),
+            "i" | "a" | "d" | "t" | "s" | "r" | "g" | "v" | "p" => m.to_board(k),
+            _ => {},
+        }
+    }
+    true
+}
+
+/// Where a key that moves the selection takes it from `i`, of `n`: past the end is the last.
+priv fn Mission.moves(m: Mission, k: board.keys.Key, i: u64, n: u64) -> Option<u64> {
+    let page = std.num.max(m.page, 1)
+    let half = std.num.max(page / 2, 1)
+    let c = k.typed()
+    if k.ctrl() {
+        if c == "d" { return .Some(i + half) }
+        if c == "u" { return .Some(i.saturating_sub(half)) }
+        c = ""
+    }
+    match k.code {
+        .Down => .Some(i + 1),
+        .Up => .Some(i.saturating_sub(1)),
+        .PageDown => .Some(i + page),
+        .PageUp => .Some(i.saturating_sub(page)),
+        .End => .Some(n),
+        .Home => .Some(0),
+        _ => match c {
+            "j" => .Some(i + 1),
+            "k" => .Some(i.saturating_sub(1)),
+            "G" => .Some(n),
+            _ => .None,
+        },
+    }
+}
+
+priv fn Mission.select(mut m: Mission, p: board.mission.items.Pick) needs { bp.Sys } {
+    m.sel = .Some(m.sel_of(p))
+    m.settle()
+}
+
+priv fn Mission.to_board(mut m: Mission, k: board.keys.Key) needs { bp.Sys } {
+    let at = m.picked() ?? {
+        m.msg = board.app.info("Nothing open in any repository.")
+        return
+    }
+    let sel = m.sel_of(at)
+    let id = sel.id.clone()
+    if at is .Ask(_) {
+        if m.saying.contains(id) {
+            m.msg = board.app.info("$id is being answered.")
+        } else if k.code is .Enter || k.typed() == "i" {
+            m.msg.clear()
+            m.answering = .Some(id)
+        } else {
+            m.msg = board.app.info("$id is the chief's ask: i answers it, yes or no.")
+        }
+        return
+    }
+    let found = m.board_of(sel.dir)
+    m.sel = .Some(sel)
+    let i = found ?? { return }
+    if m.boards[i].pending is .None && m.boards[i].mode is .Normal { m.boards[i].sel = .Some(id) }
+    m.boards[i].msg = m.msg.clone()
+    let _ = m.boards[i].key(k)
+    m.msg = m.boards[i].msg.clone()
+}
+
+/// The first of these after place `i` that's `wanted`, else the first of all.
+priv fn after(
+    order: [board.mission.items.Pick], i: u64, wanted: |board.mission.items.Pick| -> bool,
+) -> Option<board.mission.items.Pick> {
+    let first: Option<board.mission.items.Pick> = .None
+    for j in 0..order.len() {
+        if !wanted(order[j]) { continue }
+        if j > i { return .Some(order[j]) }
+        if first is .None { first = .Some(order[j]) }
+    }
+    first
+}
+
+priv fn Mission.next(mut m: Mission, order: [board.mission.items.Pick], i: u64) needs { bp.Sys } {
+    if after(order, i, |p| board.mission.items.needs_you_at(m.fleet, p)) is .Some(to) {
+        m.msg.clear()
+        m.select(to)
+        return
+    }
+    if after(order, i, |p| m.is_ready(p)) is .Some(to) {
+        let sel = m.sel_of(to)
+        let ready = to is .Task(t) && board.mission.items.status(m.fleet.repos[t.repo].open[t.task]) == "ready"
+        let what = if ready { "ready" } else { "finished" }
+        m.msg = board.app.info("Nothing needs you: ${sel.id} is $what.")
+        m.select(to)
+        return
+    }
+    m.msg = board.app.info("Nothing needs you.")
+}
+
+priv fn Mission.is_ready(m: Mission, p: board.mission.items.Pick) -> bool {
+    p is .Task(t) && bp.task.awaits_accept(board.mission.items.status(m.fleet.repos[t.repo].open[t.task]))
+}
+
+priv fn Mission.say(mut m: Mission, ask: str, yes: bool) {
+    m.saying.push("$ask")
+    m.msg = board.app.info(if yes { "Saying yes to $ask…" } else { "Saying no to $ask…" })
+    m.asks.push(Answer { ask: "$ask", yes })
+}
+
+/// /: the picker across repos, in a floating pane over mission control.
+priv fn Mission.pick(mut m: Mission) needs { bp.Sys } {
+    let (ok, out) = board.app.run_bullpen(m.bullpen, m.state, ["pick", "--pane"])
+    m.msg = if ok { board.app.Note {} } else { board.app.failed(out) }
+}
+
+priv fn said(ask: str, yes: bool, ok: bool, out: str) -> board.app.Note {
+    let last = bp.rs.trim(out)
+    if !ok { return board.app.failed(if last.is_empty() { "Answering $ask failed." } else { "$last" }) }
+    if !yes { return board.app.done("Told the chief no to $ask.") }
+    board.app.done(if last.is_empty() { "Said yes to $ask: it's done." } else { "Said yes to $ask: $last" })
+}
+
+/// The selected task.
+@derive(Copy, Eq, Show)
+pub struct Current {
+    /// Its repo's board's place in `boards`, and the task's in its `tasks`.
+    pub app: u64
+    pub task: u64
+    pub item: board.mission.items.Item
+}
+
+/// The selected task's repo's board and the task in it, for drawing its detail.
+pub fn Mission.current_task(m: Mission) -> Option<Current> needs { bp.Sys } {
+    let item = m.current() ?? { return .None }
+    let app = m.board_of(m.fleet.repos[item.repo].repo.dir) ?? { return .None }
+    let id = board.mission.items.id(m.fleet.repos[item.repo].open[item.task])
+    let task = m.boards[app].tasks.find_index(|t| t.id == id) ?? { return .None }
+    .Some(Current { app, task, item })
+}

@@ -1,0 +1,199 @@
+namespace cmd.acp.server
+
+test "initialize answers as T3 expects" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let init = t3.call("initialize", "{\"protocolVersion\": 2, \"clientCapabilities\": {}}").it
+            let whole = "{\"protocolVersion\":1,\"agentCapabilities\":{\"loadSession\":true,\"promptCapabilities\":"
+            whole.push("{\"image\":false,\"audio\":false,\"embeddedContext\":false},\"sessionCapabilities\":")
+            whole.push("{\"list\":{},\"resume\":{}}},\"authMethods\":[],")
+            whole.push("\"agentInfo\":{\"name\":\"bullpen\",\"version\":\"0.1.0\"}}")
+            cmd.acp.fake.same(bp.json.compact(cmd.acp.fake.at(init, "result")), whole)
+            let unknown = t3.call("session/set_mode", "{}").it
+            cmd.acp.fake.holds(cmd.acp.fake.at(unknown, "error.code") == .Int(-32601))
+        })
+    }
+}
+
+test "a stray session/new records nothing" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let a = t3.session()
+            cmd.acp.fake.holds(a != t3.session())
+        })
+        assert !bp.files.exists(cmd.acp.map.path(w.repo))
+    }
+}
+
+test "a bound session loads and resumes with no replay, and an unknown one doesn't" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let kept = ""
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, "[bullpen attach BP-1]")
+            let _ = t3.answer(id)
+            kept = sid
+        })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let _ = t3.session()
+            for method in ["session/load", "session/resume"] {
+                let a = t3.call(method, "{\"sessionId\": \"$kept\", \"cwd\": \"/p\", \"mcpServers\": []}")
+                cmd.acp.fake.same(bp.json.compact(cmd.acp.fake.at(a.it, "result")), "{}")
+                cmd.acp.fake.holds(a.updates.is_empty())
+            }
+            let missing = t3.call("session/load", "{\"sessionId\": \"nobody\", \"cwd\": \"/p\"}").it
+            cmd.acp.fake.holds(cmd.acp.fake.at(missing, "error.code") == .Int(-32002))
+            let list = t3.call("session/list", "{\"cwd\": \"/p\"}").it
+            cmd.acp.fake.same(cmd.acp.fake.text_at(list, "result.sessions.0.sessionId"), kept)
+            cmd.acp.fake.same(cmd.acp.fake.text_at(list, "result.sessions.0.title"), "BP-1 · Fix the login")
+            cmd.acp.fake.holds(cmd.acp.fake.at(list, "result.sessions.1") is .Null)
+        })
+    }
+}
+
+test "a thread in a folder outside the repo is the repo's its attach names" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let kept = ""
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session_in("/home/dev")
+            let id = t3.prompt(sid, cmd.acp.marker.attach("BP-1", w.repo.root))
+            cmd.acp.fake.holds(t3.answer(id).texts().contains("Turn 1 done."))
+            cmd.acp.fake.holds(cmd.acp.map.by_session(w.repo, sid) == .Some("BP-1"))
+            let id = t3.prompt(sid, "[bullpen catch-up BP-1: 1 turn]")
+            for said in t3.answer(id).texts() { cmd.acp.fake.holds(!said.contains("isn't a repository")) }
+            kept = sid
+        })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let there = "{\"sessionId\": \"$kept\", \"cwd\": \"/home/dev\", \"mcpServers\": []}"
+            let ok = t3.call("session/load", there).it
+            cmd.acp.fake.same(bp.json.compact(cmd.acp.fake.at(ok, "result")), "{}")
+        })
+    }
+}
+
+test "an unknown session in a folder with no repo says so" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session_in("/home/dev")
+            for text in ["[bullpen attach BP-1]", "[bullpen BP-1] coordinator: go"] {
+                let id = t3.prompt(sid, text)
+                let a = t3.answer(id)
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.all_same(a.texts(), ["This thread's folder isn't a repository bullpen knows."])
+            }
+            let missing = t3.call("session/load", "{\"sessionId\": \"$sid\", \"cwd\": \"/home/dev\"}").it
+            cmd.acp.fake.holds(cmd.acp.fake.at(missing, "error.code") == .Int(-32002))
+        })
+        assert !bp.files.exists(cmd.acp.map.path(w.repo))
+    }
+}
+
+test "a bound session wins over a folder in another repo" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let outer = bp.repo.Repo { root: "/outer", dir: "${w.dir}/outer-state", cfg: [], own: Set.new() }
+        cmd.acp.fake.Stage.know(cmd.acp.fake.Known { under: "/outer", exactly: "/outer", repo: outer })
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session_in("/outer")
+            let id = t3.prompt(sid, cmd.acp.marker.attach("BP-1", w.repo.root))
+            let _ = t3.answer(id)
+            let id = t3.prompt(sid, "[bullpen catch-up BP-1: 1 turn]")
+            // BP-1 is found in its own repo
+            cmd.acp.fake.all_same(t3.answer(id).texts(), ["_Nothing missed._"])
+        })
+    }
+}
+
+test "after a rebuild the next message goes to the new program, with the sessions it knew" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let known: Vec<str> = []
+        let asked = 0i64
+        let t3 = cmd.acp.fake.Client.new()?
+        let carry = cmd.acp.fake.serving_on(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, "[bullpen attach BP-1]")
+            let _ = t3.answer(id)
+            let made = t3.call("session/new", "{\"cwd\": \"/home/dev\", \"mcpServers\": []}").it
+            let stray = cmd.acp.fake.text_at(made, "result.sessionId")
+            cmd.acp.fake.Stage.rebuild()
+            w.write("BP-1", cmd.acp.fake.turn(2, "more"))
+            asked = t3.prompt(sid, "[bullpen catch-up BP-1: 1 turn]")
+            known = [sid, stray]
+        })
+        let c = carry ?? { fail std.NotFound {} }
+        assert (c.sessions.get(known[0]) ?? "") == "/p" && (c.sessions.get(known[1]) ?? "") == "/home/dev"
+        assert (c.pending.to_str() ?? "").contains("[bullpen catch-up BP-1: 1 turn]")
+        let _ = cmd.acp.fake.serving(w, mut t3, c, { mut t3 =>
+            let a = t3.answer(asked)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.holds(a.texts().contains("Turn 2 done."))
+            let id = t3.prompt(known[1], "[bullpen catch-up BP-1: 1 turn]")
+            // the stray session's folder came along
+            cmd.acp.fake.all_same(t3.answer(id).texts(), ["This thread's folder isn't a repository bullpen knows."])
+        })
+    }
+}
+
+test "a rebuild during a run waits for the run to end" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("BP-1", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let carry = cmd.acp.fake.serving_on(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = t3.session()
+            let id = t3.prompt(sid, "[bullpen attach BP-1]")
+            let _ = t3.answer(id)
+            w.write("BP-1", cmd.acp.fake.opening(2, "a long one"))
+            let run = t3.prompt(sid, "[bullpen BP-1] coordinator: a long one")
+            let shown: Vec<bp.json.Value> = [t3.next_update()]
+            cmd.acp.fake.Stage.rebuild()
+            let new = t3.call("session/new", "{\"cwd\": \"/p\", \"mcpServers\": []}")
+            // answered while the run goes on
+            cmd.acp.fake.holds(!cmd.acp.fake.text_at(new.it, "result.sessionId").is_empty())
+            w.write("BP-1", [cmd.acp.fake.stop("t2-stop")])
+            let rest = t3.answer(run)
+            cmd.acp.fake.same(rest.stop(), "end_turn")
+            for u in new.updates { shown.push(u.clone()) }
+            for u in rest.updates { shown.push(u.clone()) }
+            cmd.acp.fake.holds(cmd.acp.fake.texts(shown).contains("Turn 2 done."))
+            let _ = t3.prompt(sid, "[bullpen catch-up BP-1: 0 turns]")
+        })
+        let c = carry ?? { fail std.NotFound {} }
+        assert (c.pending.to_str() ?? "").contains("catch-up")
+    }
+}

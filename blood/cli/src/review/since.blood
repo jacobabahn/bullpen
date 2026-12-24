@@ -1,0 +1,144 @@
+/// What a review's brief says of a change: what's new since the reviewed commit, the diff or the
+/// command that shows it, and the change in a few words (`shortstat`).
+namespace cmd.review.since
+
+/// Longer, and a follow-up's brief gives the command instead.
+pub const MAX_DIFF_LINES: u64 = 800
+
+/// (command, diff) for what changed since the reviewed commit prev["commit"]: a plain
+/// diff when it's still in the branch's history, else (a rebase) a range-diff.
+pub fn since_last(wt: str, base_ref: str, prev: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let c = bp.json.py_str(bp.json.cloned(prev, "commit"))
+    let check_args: Vec<str> = ["merge-base", "--is-ancestor", c.clone(), "HEAD"]
+    let ancestor = bp.proc.git(wt, check_args, false)?
+    let args: Vec<str> = []
+    if ancestor.ok() {
+        args.push("diff")
+        args.push("${short(c)}..HEAD")
+    } else {
+        let base = if bp.json.yes(prev, "base") {
+            bp.json.py_str(bp.json.cloned(prev, "base"))
+        } else {
+            c.clone()
+        }
+        args.push("range-diff")
+        args.push("${short(base)}..${short(c)}")
+        args.push("$base_ref..HEAD")
+    }
+    let p = bp.proc.git(wt, args, false)?
+    let ok = p.ok()
+    let text: str = if ok { p.stdout } else { "" }
+    let command = "git -C $wt ${std.text.join(args, " ")}"
+    if bp.rs.trim(text).is_empty() {
+        let said = if ok {
+            "(no changes)"
+        } else {
+            "(git couldn't show it: run the command)"
+        }
+        return (command, said.clone())
+    }
+    let lines = lines_of(text)
+    let n = lines.len()
+    if n > MAX_DIFF_LINES {
+        return (command, "($n lines, too long to include: run the command)")
+    }
+    (command, std.text.join(lines, "\n"))
+}
+
+priv fn short(x: str) -> str {
+    let out: str = ""
+    let i: u64 = 0
+    let taken: u64 = 0
+    while i < x.len() && taken < 12 {
+        let d = std.text.decode_char(x, i)
+        out.push(x[i..i + d.len])
+        i += d.len
+        taken += 1
+    }
+    out
+}
+
+/// A text's lines, without the empty ones at its end.
+priv fn lines_of(text: str) -> Vec<str> {
+    let lines = std.text.split(text, "\n")
+    let n = lines.len()
+    while n > 1 && lines[n - 1].is_empty() { n -= 1 }
+    lines.truncate(n)
+    lines
+}
+
+/// A diff for a reviewer's brief, or what to run when it's empty or too long.
+pub fn clipped_diff(text: str, command: str) -> str {
+    if bp.rs.trim(text).is_empty() {
+        return "(no changes)"
+    }
+    let lines = lines_of(text)
+    let n = lines.len()
+    if n > MAX_DIFF_LINES {
+        return "($n lines, too long to include: run `$command`)"
+    }
+    std.text.join(lines, "\n")
+}
+
+/// The conflicts a rebase met, as saved when it stopped, for a rebase check.
+pub fn conflict_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    if path.is_empty() || !bp.files.is_file(path) {
+        return "(not saved: the range-diff below shows how they were resolved)"
+    }
+    clipped_diff(read_text(path)?, "cat $path")
+}
+
+/// A file's text, as Path.read_text() reads it (universal newlines).
+pub fn read_text(path: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let bytes = try { std.sys.Fs.read(path)? } catch { e => fail bp.io(e) }
+    let text = std.text.from_utf8_lossy(bytes)
+    text.replace("\r\n", "\n").replace("\r", "\n")
+}
+
+/// The branch's change against its base in a few words: "3 files, +120 −14".
+pub fn shortstat(wt: str, base_ref: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let range = "$base_ref...HEAD"
+    let args: Vec<str> = ["diff", "--shortstat", range]
+    let done = bp.proc.git(wt, args, true)?
+    shortstat_of(done.stdout)
+}
+
+/// shortstat from `git diff --shortstat`'s line: each "<n> file", "<n> insertion" and
+/// "<n> deletion" in it (the last of each, as a dict keeps it).
+pub fn shortstat_of(out: str) -> Option<str> {
+    let files: Option<i64> = .None
+    let ins: i64 = 0
+    let del: i64 = 0
+    let words = std.text.split(out, " ")
+    let i: u64 = 0
+    while i + 1 < words.len() {
+        let w = words[i]
+        let start = w.len()
+        while start > 0 && std.text.is_ascii_digit(w.byte(start - 1)) {
+            start -= 1
+        }
+        if start == w.len() {
+            i += 1
+            continue
+        }
+        let digits: view str = w[start..]
+        let parsed: Option<i64> = (try std.num.parse_i64(digits)).ok()
+        if parsed is .Some(n) {
+            let second = words[i + 1]
+            if second.starts_with("file") {
+                files = .Some(n)
+            } else if second.starts_with("insertion") {
+                ins = n
+            } else if second.starts_with("deletion") {
+                del = n
+            }
+        }
+        i += 1
+    }
+    let .Some(count) = files else { return .None }
+    if count == 0 {
+        return .None
+    }
+    let ls = cmd.review.plural(count)
+    .Some("$count file$ls, +$ins −$del")
+}

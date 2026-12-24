@@ -1,0 +1,356 @@
+namespace board.model
+
+/// The task's sentence, by the default settings (review_rounds 2).
+priv fn sentence(t: Task) -> str needs { bp.Sys } { task_detail(t, board.model.testing.defaults(), now()) }
+
+/// The same with auto-accept's part, by these settings.
+priv fn full(t: Task, cfg: Config) -> str needs { bp.Sys } { detail_with_auto(t, cfg, now()) }
+
+priv fn task(id: str, status: str) -> Task { board.model.testing.task(id, status) }
+
+priv fn js(text: str) -> bp.json.Value { board.model.testing.json(text) }
+
+const APPROVED: str = "{\"verdict\": \"approved\", \"kind\": null}"
+
+const CHANGES: str = "{\"verdict\": \"changes\", \"round\": 1}"
+
+/// A time these seconds ago.
+priv fn secs_ago(s: i64) -> str needs { bp.Sys } {
+    let t = now()
+    bp.timeutil.isoformat(bp.timeutil.Stamp { ns: t.ns - s * 1_000_000_000, offset: t.offset })
+}
+
+priv fn minutes_ago(m: i64) -> str needs { bp.Sys } { secs_ago(m * 60) }
+
+priv fn reviewed(k: str) -> Task {
+    task("BP-1", "review").with(js("{\"review\": {\"round\": 1, \"kind\": \"$k\"}}"))
+}
+
+priv fn approved(k: str) -> Task {
+    let review = "{\"verdict\": \"approved\", \"kind\": \"$k\"}"
+    task("BP-1", "ready").with(js("{\"pr\": \"https://x/pull/4\", \"review\": $review}"))
+}
+
+priv fn stopped_for(status: str, why: str) -> Task { task("BP-1", status).with(js("{\"why\": \"$why\"}")) }
+
+priv fn stop(by: str, kind: str) -> bp.json.Value { js("{\"stop\": {\"by\": \"$by\", \"kind\": \"$kind\"}}") }
+
+/// A task with its coordinator for these minutes.
+priv fn since(m: i64) -> Task needs { bp.Sys } {
+    let why = "Ended its turn without saying ready"
+    task("BP-1", "triage").with(js("{\"since\": \"${minutes_ago(m)}\", \"why\": \"$why\"}"))
+}
+
+priv fn stuck(who: str, m: i64) -> bp.json.Value needs { bp.Sys } {
+    js("{\"stuck\": {\"who\": \"$who\", \"since\": \"${minutes_ago(m)}\"}}")
+}
+
+/// A task at the usage limit, which resets then (JSON).
+priv fn lim(status: str, who: str, resets: str) -> Task {
+    task("BP-1", status).with(js("{\"limit\": {\"who\": \"$who\", \"resets\": $resets}}"))
+}
+
+priv fn after(id: str, status: str, ids: str) -> Task { task(id, status).with(js("{\"after\": $ids}")) }
+
+test "auto accept says when a task differs or waits" {
+    provide { bp.Testing } {
+        let on = board.model.testing.config("{\"auto_accept\": true}")
+        let off = board.model.testing.config("{\"auto_accept\": false}")
+        let t = task("BP-1", "ready").with(
+            js(r#"{"pr": "https://github.com/me/repo/pull/4", "review": {"round": 1, "verdict": "approved"}}"#)
+        )
+        assert full(t, on) == "PR #4, approved by review."
+        let held = t.clone().with(js(r#"{"auto_accept": false}"#))
+        assert full(held, on) == "PR #4, approved by review. Kept for you: no auto-accept."
+        assert full(held, off) == "PR #4, approved by review."
+        let own = task("BP-1", "todo").with(js(r#"{"auto_accept": true}"#))
+        assert full(own, off) == "Not started. s starts it. Auto-accepts once approved."
+        let waiting = t.clone().with(js(r#"{"auto_wait": true}"#))
+        assert full(waiting, on) == "PR #4, approved by review. Auto-accepts once its checks pass."
+        assert full(held.with(js(r#"{"status": "done"}"#)), on) == "Accepted. PR #4 merged."
+    }
+}
+
+test "a task says its model when it isnt the configs" {
+    provide { bp.Testing } {
+        let cfg = board.model.testing.defaults()
+        let own = task("BP-1", "todo").with(js(r#"{"worker_model": "haiku"}"#))
+        assert full(own, cfg) == "Not started. s starts it. Model: haiku."
+        assert full(task("BP-1", "todo"), cfg) == "Not started. s starts it."
+        let haiku = cfg.with(js(r#"{"worker_model": "haiku"}"#))
+        assert full(own, haiku) == "Not started. s starts it."
+        assert full(own.with(js(r#"{"status": "done"}"#)), cfg) == "Accepted."
+    }
+}
+
+test "detail says what a task needs" {
+    provide { bp.Testing } {
+        let ended = "Ended its turn without saying ready"
+        let t = task("BP-1", "needs").with(js("{\"why\": \"$ended\", \"note\": \"Asks: python3 or python?\"}"))
+        assert sentence(t) == "Asks: python3 or python?"
+        let t = task("BP-1", "needs").with(js("{\"why\": \"$ended\"}"))
+        assert sentence(t).contains("probably with a question")
+        let t = task("BP-1", "review").with(js(r#"{"review": {"round": 2}}"#))
+        assert sentence(t) == "Reviewer on round 2 of 2."
+        let t = task("BP-1", "ready").with(js("{\"pr\": \"https://x/pull/4\", \"review\": $APPROVED}"))
+        assert sentence(t) == "PR #4, approved by review."
+        let t = task("BP-1", "working").with(js("{\"review\": $CHANGES}"))
+        assert sentence(t) == "Fixing what review round 1 found."
+    }
+}
+
+test "detail says which kind of review" {
+    provide { bp.Testing } {
+        assert sentence(reviewed("light")) == "Light review on round 1 of 2."
+        assert sentence(reviewed("followup")) == "Follow-up review on round 1 of 2."
+        assert sentence(reviewed("tour")) == "Review of your comments on round 1 of 2."
+        assert sentence(reviewed("rebase")) == "Rebase check on round 1 of 2."
+        assert sentence(reviewed("rebased")) == "Review after a rebase on round 1 of 2."
+        assert sentence(approved("full")) == "PR #4, approved by full review."
+        assert sentence(approved("light")) == "PR #4, approved by light review."
+    }
+}
+
+test "detail ends with what github said" {
+    provide { bp.Testing } {
+        let t = task("BP-1", "ready").with(js(r#"{"pr": "https://x/pull/4", "gh": {"checks": "failing", "new": 1}}"#))
+        assert sentence(t) == "PR #4. Checks failing, 1 new comment."
+        let t = task("BP-1", "working").with(js(r#"{"gh": {"checks": "failing", "sent": true}}"#))
+        assert sentence(t) == "Fixing what GitHub said. Checks failing."
+        let t = task("BP-1", "ready").with(js(r#"{"pr": "https://x/pull/4", "gh": {"state": "merged"}}"#))
+        assert sentence(t) == "PR #4. Merged on GitHub."
+    }
+}
+
+test "local tasks show their branch" {
+    provide { bp.Testing } {
+        let t = task("BP-2", "ready")
+            .with(js("{\"local\": true, \"branch\": \"bullpen/bp-2-x\", \"base\": \"main\", \"review\": $APPROVED}"))
+        assert sentence(t) == "Local branch bullpen/bp-2-x, approved by review."
+        assert sentence(t.clone().with(js(r#"{"review": null}"#))) == "Local branch bullpen/bp-2-x."
+        let rebased = t.clone().with(js(r#"{"rebased": "main"}"#))
+        assert sentence(rebased) == "Local branch bullpen/bp-2-x, approved by review. Rebased onto main."
+        let done = t.clone().with(js(r#"{"status": "done", "merged": "abc"}"#))
+        assert sentence(done) == "Accepted. Merged into main."
+        assert confirm_text(.Accept, t, board.model.testing.merge("squash")) == "Accept and squash-merge into main?"
+        assert confirm_text(.Drop, t, board.model.testing.merge("rebase")) == "Drop it?"
+    }
+}
+
+test "stat shows for review and ready" {
+    provide { bp.Testing } {
+        let t = task("BP-1", "ready").with(js(r#"{"diffstat": "3 files, +120 −14"}"#))
+        assert task_stat(t) == "3 files, +120 −14"
+        assert task_stat(t.clone().with(js(r#"{"status": "review"}"#))) == "3 files, +120 −14"
+        assert task_stat(t.with(js(r#"{"status": "working"}"#))) == ""
+        assert task_stat(task("BP-1", "ready")) == ""
+    }
+}
+
+test "triage is the coordinators not yours" {
+    provide { bp.Testing } {
+        let t = stopped_for("triage", "Failed: API error")
+        assert t.triage()
+        assert !t.needs_you()
+        assert !t.flagged() // no amber bar
+        assert sentence(t) == "Failed: API error"
+        assert sentence(stopped_for("triage", "Ended its turn without saying ready")) == "Ended its turn without ready."
+        assert task_keys(.Some(t.clone())) == [("⏎", "open"), ("p", "peek"), ("t", "tell")]
+        assert stopped_for("triage", "Reviewer stopped without a verdict").with(stop("reviewer", "ended")).on_reviewer()
+        assert !t.with(stop("worker", "failed")).on_reviewer()
+        let asked = stopped_for("needs", "Reviewer needs you (permission)").with(stop("reviewer", "prompt"))
+        assert asked.on_reviewer() && asked.flagged()
+        // escalated: it needs you, with its reason
+        let late = stopped_for("needs", "Failed (coordinator didn't resolve it)")
+        assert late.needs_you() && late.flagged()
+        assert sentence(late) == "Failed (coordinator didn't resolve it)"
+    }
+}
+
+test "a finished task shows its summary and closes with a" {
+    provide { bp.Testing } {
+        let summary = "\"# Recorded the demo video\\n\\nSaved to ~/Movies/demo.mov\""
+        let t = task("BP-3", "finished").with(js("{\"summary\": $summary, \"worktree\": \"/w\"}"))
+        let tasks: Vec<Task> = [task("BP-1", "ready"), t.clone(), task("BP-2", "working")]
+        let heads: Vec<str> = ["${g.heading}" for g in board_groups(tasks, false)]
+        assert heads == ["Ready to accept", "Finished", "Working"]
+        assert bp.words.mark("finished") == "◆"
+        assert !t.needs_you() && !t.flagged() && !t.closed()
+        // the key row says a closes it: the detail doesn't spend its room on that (`ls` does)
+        assert sentence(t) == "Finished, nothing to merge: Recorded the demo video."
+        assert sentence(task("BP-3", "finished")) == "Finished, nothing to merge."
+        assert task_keys(.Some(t.clone()))[0] == ("a", "close")
+        assert (task_keys(.Some(t.clone())).any { k => k.0 == "v" && k.1 == "diff" })
+        assert confirm_text(.Close, t, board.model.testing.merge("rebase")) == "Close it and remove its worktree?"
+        assert task_stat(t) == ""
+        // finished with `finish --keep-branch`: a keeps the branch
+        let kept = t.clone().with(js(r#"{"keep_branch": true}"#))
+        assert sentence(kept) == "Finished, branch to be kept: Recorded the demo video."
+        assert confirm_text(.Close, kept, board.model.testing.merge("rebase")) == "Close it and keep its branch?"
+        // once closed it is done, under Closed, and counts as done for what waits on it
+        let closed = t.with(js(r#"{"status": "done", "closed": true, "worktree": null}"#))
+        assert sentence(closed) == "Closed, nothing to merge."
+        let ts: Vec<Task> = [closed, task("BP-4", "todo").with(js(r#"{"after": ["BP-3"]}"#))]
+        link_waits(mut ts)
+        assert ts[1].waits.is_empty()
+        let t = task("BP-3", "finished").with(js(r#"{"summary": "Notes in ~/n.md"}"#))
+        assert sentence(t) == "Finished, nothing to merge: Notes in ~/n.md."
+    }
+}
+
+test "a task its coordinator is on says when it comes to you" {
+    provide { bp.Testing } {
+        let cfg = board.model.testing.defaults() // triage_minutes: 10
+        assert full(since(3), cfg) == "Ended its turn without ready. Yours in 7 min."
+        assert yours_phrase(since(0), 10, now()) == "Yours in 10 min."
+        assert yours_phrase(since(10), 10, now()) == "Yours any moment." // bullpen moves it on its next look
+        assert yours_phrase(since(30), 10, now()) == "Yours any moment."
+        assert yours_phrase(since(0), 180, now()) == "Yours in 3 h."
+        let half = since(0).with(js("{\"since\": \"${secs_ago(30)}\"}"))
+        assert yours_phrase(half, 1, now()) == "Yours in 1 min." // part of a minute left
+        // the config's triage_minutes, else bullpen's 10
+        assert cfg.with(js(r#"{"triage_minutes": 4}"#)).triage_minutes == 4
+        assert cfg.triage_minutes == 10
+        // only a task waiting on its coordinator, and one with no time is left as it is
+        assert yours_phrase(since(3).with(js(r#"{"status": "needs"}"#)), 10, now()) == ""
+        assert yours_phrase(task("BP-1", "triage"), 10, now()) == ""
+    }
+}
+
+test "a working task says who sent it back" {
+    provide { bp.Testing } {
+        let gh = r#"{"state": "open", "checks": "passing", "new": 0}"#
+        let working = task("BP-1", "working").with(js("{\"pr\": \"https://x/pull/4\", \"gh\": $gh}"))
+        // a reviewer's changes, after the watcher recorded the old push's checks
+        let t = working.clone().with(js("{\"review\": $CHANGES}"))
+        assert sentence(t) == "Fixing what review round 1 found."
+        // GitHub's, even when an earlier review round asked for changes
+        let failing = r#"{"state": "open", "checks": "failing", "new": 1, "sent": true}"#
+        let t = working.clone().with(js("{\"review\": $CHANGES, \"gh\": $failing}"))
+        assert sentence(t) == "Fixing what GitHub said. Checks failing, 1 new comment."
+        // resumed or told by the person: nothing about the old push
+        assert sentence(working) == ""
+        assert pr_phrase(working) == ""
+        assert pr_phrase(working.with(js(r#"{"status": "ready"}"#))) == "checks passing"
+    }
+}
+
+priv fn doing(state: str, text: str, s: i64) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    let at = now().ns / 1_000_000_000 - s
+    let said = bp.json.dumps(bp.json.text(text))
+    .Some(board.model.testing.fields("{\"state\": \"$state\", \"text\": $said, \"at\": $at}"))
+}
+
+/// A task working for `m` minutes, with what its agent does.
+priv fn at_work(m: i64, d: Option<Vec<bp.json.Field>>) -> Task needs { bp.Sys } {
+    let t = task("BP-1", "working").with(js("{\"since\": \"${minutes_ago(m)}\"}"))
+    t.doing = d.clone()
+    t
+}
+
+test "a working task says what its agent is doing" {
+    provide { bp.Testing } {
+        assert doing_now(at_work(10, doing("working", "Running  the\n tests", 5)), now()) == "Running the tests"
+        // said just before bullpen noted the status: still news
+        assert doing_now(at_work(0, doing("working", "Reading", 10)), now()) == "Reading"
+        assert doing_now(at_work(10, .None), now()) == ""
+        assert doing_now(at_work(10, doing("working", "  ", 5)), now()) == ""
+        assert doing_now(at_work(10, doing("idle", "Reading", 5)), now()) == ""
+        assert doing_now(at_work(10, doing("working", "Reading", 11 * 60)), now()) == "" // before its status
+        assert doing_now(at_work(60, doing("working", "Reading", 31 * 60)), now()) == ""
+        let reading = at_work(10, doing("working", "Reading", 5))
+        assert doing_now(
+            reading.clone().with(js("{\"stuck\": {\"who\": \"worker\", \"since\": \"${minutes_ago(25)}\"}}")), now()
+        ) == ""
+        assert doing_now(reading.with(js(r#"{"note": "Paused."}"#)), now()) == ""
+    }
+}
+
+test "the board reads the doing of the agent a task waits on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/state/repos/r"
+        std.sys.Fs.make_dir_all("$dir/tasks")?
+        std.sys.Fs.make_dir_all("${env.dir}/state/doing")?
+        let review = r#"{"round": 1, "block": "block:rev"}"#
+        for t in [("BP-1", "working"), ("BP-2", "review"), ("BP-3", "ready")] {
+            let had = std.text.join([
+                "{\"id\": \"${t.0}\", \"status\": \"${t.1}\", \"block\": \"block:w${t.0[3..]}\", \"review\": ",
+                "$review}",
+            ], "")
+            std.sys.write_text("$dir/tasks/${t.0}.json", had)?
+        }
+        for s in [
+            ("block_w1", "Worker one"), ("block_w2", "Worker two"), ("block_rev", "Reviewing"),
+            ("block_w3", "Worker three")
+        ] {
+            let had = "{\"state\": \"working\", \"text\": \"${s.1}\", \"at\": 1}"
+            std.sys.write_text("${env.dir}/state/doing/${s.0}.json", had)?
+        }
+        let reader = bp.fleet.Reader.new()
+        let tasks = load_tasks(mut reader, dir)
+        assert bp.json.s(tasks[0].doing ?? [], "text") == "Worker one"
+        assert bp.json.s(tasks[1].doing ?? [], "text") == "Reviewing" // in review: its reviewer's
+        assert tasks[2].doing is .None // ready: nobody's working on it
+    }
+}
+
+test "a stuck task says so" {
+    provide { bp.Testing } {
+        let t = task("BP-1", "working").with(stuck("worker", 25))
+        assert t.is_stuck() && t.flagged()
+        assert sentence(t) == "No progress for 25 min. p shows its screen."
+        assert sentence(t.with(js(r#"{"note": "Hung on npm install"}"#))) == "Hung on npm install"
+        let review = task("BP-1", "review").with(js(r#"{"review": {"round": 1}}"#))
+        let t = review.clone().with(stuck("reviewer", 190))
+        assert sentence(t) == "Reviewer has shown no progress for 3 h. ⏎ opens it."
+        // a worker's quiet spell says nothing about a task that has moved on
+        let moved = review.with(stuck("worker", 25))
+        assert !moved.is_stuck() && !moved.flagged()
+        assert sentence(moved) == "Reviewer on round 1 of 2."
+        assert !task("BP-1", "working").is_stuck()
+    }
+}
+
+/// This hour of a Wednesday in November, here.
+priv fn hour(h: u64) -> bp.timeutil.Stamp needs { bp.Sys } { bp.timeutil.parse("2026-11-11T$h:00:00") ?? now() }
+
+test "a limited task says when it resets" {
+    provide { bp.Testing } {
+        let at = hour(13) // a Wednesday, 1 PM
+        let cfg = board.model.testing.defaults()
+        let three = "\"${bp.timeutil.isoformat(hour(15))}\""
+        let t = lim("working", "worker", three)
+        assert t.is_limited()
+        assert task_detail(t, cfg, at) == "Usage limit, resets 3:00 PM. Continues by itself then."
+        let t = lim("working", "worker", "null")
+        assert task_detail(t, cfg, at) == "Usage limit, reset time unknown. t tells it to continue."
+        let t = lim("review", "reviewer", three)
+        let want = "Reviewer stopped at the usage limit, resets 3:00 PM. Continues by itself then."
+        assert task_detail(t, cfg, at) == want
+        let t = lim("review", "reviewer", "null")
+        assert task_detail(t, cfg, at) == "Reviewer stopped at the usage limit, reset time unknown. ⏎ opens it."
+        // a worker's limit says nothing about a task that has moved on
+        assert !lim("ready", "worker", three).is_limited()
+    }
+}
+
+test "a queued task says what it waits on" {
+    provide { bp.Testing } {
+        let tasks: Vec<Task> = [
+            task("BP-1", "done"),
+            task("BP-2", "working"),
+            task("BP-3", "dropped"),
+            after("BP-4", "todo", r#"["BP-1", "BP-2"]"#),
+            after("BP-5", "todo", r#"["BP-1"]"#),
+            after("BP-6", "todo", r#"["BP-3", "BP-9"]"#),
+            after("BP-7", "working", r#"["BP-2"]"#),
+        ]
+        link_waits(mut tasks)
+        assert sentence(tasks[3]) == "Waits on BP-2."
+        assert sentence(tasks[4]) == "Not started. s starts it."
+        assert sentence(tasks[5]) == "Waits on BP-3 (dropped), BP-9 (missing)."
+        assert sentence(tasks[6]) == "" // started anyway (--force): it waits on nothing now
+    }
+}

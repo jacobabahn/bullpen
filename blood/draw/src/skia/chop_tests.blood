@@ -1,0 +1,51 @@
+/// Tests of chop.blood.
+namespace draw.skia.chop
+
+priv fn p(x: f32, y: f32) -> draw.skia.Point { draw.skia.Point { x, y } }
+
+test "chop_cubic_at_y_extrema splits the crate's test cubic in two" {
+    let src = [p(10.0, 20.0), p(67.0, 437.0), p(298.0, 213.0), p(401.0, 214.0)]
+    let dst: [draw.skia.Point; 10] = [draw.skia.ZERO; 10]
+    let n = chop_cubic_at_y_extrema(src, mut dst)
+    assert n == 2
+    assert dst[0] == p(10.0, 20.0)
+    assert dst[1] == p(37.508274, 221.24475)
+    assert dst[2] == p(105.541855, 273.19803)
+    assert dst[3] == p(180.15599, 273.19803)
+    assert dst[4] == p(259.80502, 273.19803)
+    assert dst[5] == p(346.9527, 213.99666)
+    assert dst[6] == p(400.30844, 213.99666)
+    assert dst[7] == p(400.53958, 213.99666)
+    assert dst[8] == p(400.7701, 213.99777)
+    assert dst[9] == p(401.0, 214.0)
+}
+
+test "chop_quad_at_x_extrema splits at the turn" {
+    let src = [p(0.0, 0.0), p(10.0, 5.0), p(0.0, 10.0)]
+    let dst: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+    let n = chop_quad_at_x_extrema(src, mut dst)
+    assert n == 1
+    assert dst[0] == p(0.0, 0.0)
+    assert dst[1].x == 5.0 && dst[1].y == 2.5
+    assert dst[2].x == 5.0 && dst[2].y == 5.0
+    assert dst[3].x == 5.0 && dst[3].y == 7.5
+    assert dst[4] == p(0.0, 10.0)
+}
+
+test "chop_mono_cubic_at_x finds the middle crossing" {
+    let src = [p(0.0, 0.0), p(0.25, 0.5), p(0.75, 0.5), p(1.0, 1.0)]
+    let dst: [draw.skia.Point; 7] = [draw.skia.ZERO; 7]
+    assert chop_mono_cubic_at_x(src, 0.5, mut dst)
+    assert dst[0] == src[0]
+    assert dst[6] == src[3]
+    assert (dst[3].x - 0.5).abs() < 0.00001
+}
+
+test "chop_mono_quad_at_x returns the root inside the unit interval" {
+    let pts = [p(0.0, 0.0), p(10.0, 5.0), p(0.0, 10.0)]
+    let t: f32 = 0.5
+    assert chop_mono_quad_at_x(pts, 5.0, mut t)
+    assert (t - 0.5).abs() < 0.00001
+    let miss: f32 = 0.5
+    assert !chop_mono_quad_at_x(pts, -1.0, mut miss)
+}

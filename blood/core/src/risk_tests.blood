@@ -1,0 +1,36 @@
+namespace bp.risk
+
+priv fn task(v: str) -> Vec<bp.json.Field> {
+    let val: bp.json.Value = bp.json.parse(v) ?? .Null
+    match val {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+test "a ready task shows its label and others keep it" {
+    let ready = task("{\"status\": \"ready\", \"risk\": {\"level\": \"high\", \"why\": \"changes how accept merges\"}}")
+    assert shown(ready) == .Some(("high", "changes how accept merges"))
+    let done = task("{\"status\": \"done\", \"risk\": {\"level\": \"high\", \"why\": \"changes how accept merges\"}}")
+    assert shown(done) == .None
+    assert stored(done) == .Some(("high", "changes how accept merges"))
+}
+
+test "no label or an unknown level shows nothing" {
+    assert shown(task("{\"status\": \"ready\"}")) == .None
+    assert shown(task("{\"status\": \"ready\", \"risk\": {\"level\": \"huge\"}}")) == .None
+}
+
+test "the label and the order" {
+    assert label("low", "docs only") == "risk: low · docs only"
+    assert label("medium", "") == "risk: medium"
+    assert rank("high") > rank("medium") && rank("medium") > rank("low")
+    assert level_sgr("high") == "1;31"
+}
+
+test "every level's rank and colour, and an unknown one's" {
+    assert rank("low") == 0 && rank("medium") == 1 && rank("high") == 2
+    assert rank("huge") == 0
+    assert level_sgr("medium") == "33" && level_sgr("low") == "32" && level_sgr("huge") == "32"
+    assert stored(task("{\"risk\": {\"level\": \"low\"}}")) == .Some(("low", ""))
+}

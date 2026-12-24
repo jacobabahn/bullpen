@@ -1,0 +1,216 @@
+/// Tests of the snapshot the page's sidebar draws.
+namespace web.fleet
+
+priv fn jv(text: str) -> bp.json.Value { bp.json.parse(text) ?? .Null }
+
+priv fn at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn nth(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match bp.json.as_list(v) {
+        .Some(xs) => xs[i].clone(),
+        .None => .Null,
+    }
+}
+
+priv fn fields_at(o: [bp.json.Field], key: str) -> bp.json.Value {
+    match bp.json.at(o, key) {
+        .Some(v) => v.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn task_state(id: str, status: str, after: [str]) -> bp.fleet.TaskState {
+    let task: Vec<bp.json.Field> = [
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("after", bp.json.of_strs(after)),
+    ]
+    bp.fleet.TaskState { task: task, mark: "", words: "", doing: "" }
+}
+
+priv fn coordinating(cfg: Vec<bp.json.Field>, coordinators: Vec<bp.fleet.Coordinator>) -> bp.fleet.RepoState {
+    let repo = bp.repo.Repo { root: "/dev/proj", dir: "/nowhere", cfg: cfg.clone(), own: Set.new() }
+    bp.fleet.RepoState {
+        repo: repo,
+        coordinators: coordinators.clone(),
+        every: Map.new(),
+        open: [],
+        all: [],
+        counts: bp.fleet.Counts { needs: 0, ready: 0, running: 0 },
+        broken: [],
+    }
+}
+
+priv fn c1(state: str, text: str) -> bp.fleet.Coordinator {
+    bp.fleet.Coordinator {
+        id: "c1",
+        block: "blk1",
+        state: "$state",
+        text: "$text",
+        alive: .Some(true),
+    }
+}
+
+priv fn coordinator_alive(id: str, alive: bool) -> bp.fleet.Coordinator {
+    bp.fleet.Coordinator { id: "$id", block: "blk-$id", alive: .Some(alive) }
+}
+
+priv fn others_of(v: bp.json.Value, i: u64) -> bp.json.Value {
+    at(at(nth(at(v, "coordinators"), i), "handoff"), "others")
+}
+
+priv fn snap(cmd: [str], c: bp.fleet.Coordinator, file: str, when: bp.timeutil.Stamp) -> bp.json.Value
+    needs { bp.Sys } {
+    let cfg: Vec<bp.json.Field> = [
+        bp.json.of("coordinator_cmd", bp.json.of_strs(cmd)),
+        bp.json.of("coordinators", .List([.Dict([bp.json.of("id", bp.json.text("c1"))])])),
+    ]
+    let r = coordinating(cfg, [c.clone()])
+    let v: Vec<bp.json.Field> = [bp.json.of("repos", .List([repo(r, when)]))]
+    limits(mut v, file, when)
+    let r0 = nth(fields_at(v, "repos"), 0)
+    let c0 = nth(at(r0, "coordinators"), 0)
+    at(at(c0, "handoff"), "limit")
+}
+
+test "a tasks group goes by its status" {
+    let needing = ["needs", "stopped", "ready", "finished"]
+    for st in needing {
+        assert task_group(st) == "needs"
+    }
+    let active = ["working", "review", "triage", "todo"]
+    for st in active {
+        assert task_group(st) == "active"
+    }
+    let closed = ["done", "dropped"]
+    for st in closed {
+        assert task_group(st) == "done"
+    }
+}
+
+test "a coordinator at a prompt needs you" {
+    let c = bp.fleet.Coordinator { state: "blocked", alive: .Some(true) }
+    assert coordinator_group(c) == "needs"
+    c.state = "working"
+    assert coordinator_group(c) == "active"
+    c.alive = .Some(false)
+    assert coordinator_group(c) == "active"
+}
+
+test "running counts the working tasks against max running and what waits for a slot" {
+    let open: Vec<bp.fleet.TaskState> = [
+        task_state("BP-1", "working", []),
+        task_state("BP-2", "review", []),
+        task_state("BP-3", "todo", []),
+        task_state("BP-4", "todo", ["BP-1"]),
+    ]
+    let every: Map<str, bp.words.Stands> = Map.new()
+    for i in 0..open.len() {
+        let key = bp.json.s(open[i].task, "id").to_owned()
+        every.insert(key, bp.words.Stands { status: .Some(bp.json.s(open[i].task, "status").to_owned()), kept: false })
+    }
+    let repo = bp.repo.Repo {
+        root: "/dev/proj",
+        dir: "/nowhere",
+        cfg: web.object(r#"{"max_running": 2}"#),
+        own: Set.new(),
+    }
+    let r = bp.fleet.RepoState {
+        repo: repo,
+        coordinators: [],
+        every: every,
+        open: open,
+        all: [],
+        counts: bp.fleet.Counts { needs: 0, ready: 0, running: 0 },
+        broken: [],
+    }
+    assert running(r) == jv(r#"{"now": 1, "max": 2, "queued": 1}"#)
+}
+
+test "a coordinators handoff names its agent the other and the one to go back to" {
+    provide { bp.Testing } {
+        let cfg = web.object(r#"{"coordinators": [{"id": "c1", "block": "blk1"}]}"#)
+        let r = coordinating(cfg, [c1("idle", "")])
+        let v = repo(r, bp.timeutil.now())
+        let h = at(nth(at(v, "coordinators"), 0), "handoff")
+        assert h == jv(r#"{"agent":"claude","other":"agy","back":null,"last":null,"limit":null,"others":[]}"#)
+
+        let last = jv(r#"{"from":"claude","to":"agy","at":"2026-12-09T10:00:00-08:00",
+                          "how":"cold","why":"its pane is gone"}"#)
+        let cfg: Vec<bp.json.Field> = [
+            bp.json.of("coordinators", .List([
+                .Dict([
+                    bp.json.of("id", bp.json.text("c1")),
+                    bp.json.of("block", bp.json.text("blk1")),
+                    bp.json.of("agent", bp.json.text("agy")),
+                    bp.json.of("handoff", last.clone()),
+                ]),
+            ])),
+        ]
+        let r = coordinating(cfg, [c1("idle", "")])
+        let v = repo(r, bp.timeutil.now())
+        let h = at(nth(at(v, "coordinators"), 0), "handoff")
+        assert at(h, "agent") == bp.json.text("agy")
+        assert at(h, "other") == bp.json.text("claude")
+        assert at(h, "back") == bp.json.text("claude")
+        assert at(h, "last") == last
+
+        let cfg = web.object(r#"{"coordinators": [{"id": "c1", "block": "blk1", "agent": "opencode"}]}"#)
+        let r = coordinating(cfg, [c1("idle", "")])
+        let v = repo(r, bp.timeutil.now())
+        let h = at(nth(at(v, "coordinators"), 0), "handoff")
+        assert at(h, "agent") == bp.json.text("claude")
+        assert at(h, "other") == bp.json.text("agy")
+        let chat = at(nth(at(v, "coordinators"), 0), "chat")
+        assert bp.json.in_(chat, "agy") is .None
+        assert at(chat, "opencode") == bp.json.Value.Bool(true)
+    }
+}
+
+test "a coordinators handoff names the others of its repository that run for handoff refuses then" {
+    provide { bp.Testing } {
+        let cfg = web.object(r#"{"coordinators": [{"id": "c1"}, {"id": "c2"}, {"id": "c3"}]}"#)
+        let cs: Vec<bp.fleet.Coordinator> = [
+            coordinator_alive("c1", true),
+            coordinator_alive("c2", true),
+            coordinator_alive("c3", false),
+        ]
+        let r = coordinating(cfg, cs)
+        let v = repo(r, bp.timeutil.now())
+        assert others_of(v, 0) == bp.json.of_strs(["c2"])
+        assert others_of(v, 1) == bp.json.of_strs(["c1"])
+        assert others_of(v, 2) == bp.json.of_strs(["c1", "c2"])
+    }
+}
+
+test "a coordinator is at a limit its pane says or one in force for what it runs on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/fleet-limits"
+        std.sys.Fs.make_dir_all(dir)?
+        let file = std.path.join(dir, "limit.json")
+        let now = bp.timeutil.now()
+        let claude = ["claude", "--model", "fable"]
+        assert snap(claude, c1("idle", ""), file, now) == bp.json.Value.Null
+        let said = "You've hit your Fable limit · resets 3pm"
+        let l = snap(claude, c1("idle", said), file, now)
+        assert at(l, "scope") == bp.json.text("fable") && at(l, "screen") == bp.json.Value.Bool(true)
+        assert snap(claude, c1("working", said), file, now) == bp.json.Value.Null
+
+        let resets = "2099-01-01T00:00:00+00:00"
+        let text = "{\"fable\":{\"at\":\"2026-12-09T09:00:00-08:00\",\"resets\":\"$resets\",\"text\":\"$said\"}}"
+        std.sys.write_text(file, text)?
+        assert snap(claude, c1("working", ""), file, now) == bp.json.Value.Null
+        let l = snap(claude, c1("idle", ""), file, now)
+        assert at(l, "scope") == bp.json.text("fable") && at(l, "name") == bp.json.text("Fable's limit")
+        assert at(l, "resets") == bp.json.text(resets)
+        assert snap(["claude", "--model", "opus"], c1("idle", ""), file, now) == bp.json.Value.Null
+        assert snap(["agy"], c1("idle", ""), file, now) == bp.json.Value.Null
+    }
+}

@@ -1,0 +1,212 @@
+/// A task's timeline: one line of JSON per event that matters, for `bullpen stats`,
+/// in <state>/repos/<repo>/timeline/<ID>.jsonl. Nearly every entry comes from
+/// `Repo::save_task`, which compares the task as it was with the task it saves
+/// (`changes`): nothing that only reads tasks (ls, the board) writes here.
+///
+/// Each entry has `at` (an ISO stamp) and `event`:
+///
+///   added            the task was added (status: its first status)
+///   status           its status changed: from, to; stop (who stopped and how) and why
+///                    for a stopped one; ask for a question to the person; back (why it
+///                    was sent back to work: review, rebase, person, pr, limit); outcome
+///                    for a done one (accepted, closed, kept); risk (level, why) for a
+///                    ready one with a risk label
+///   turn_ended       its worker ended a turn
+///   review_started   a reviewer started: round, kind (full, light, followup, rebase,
+///                    rebased, tour)
+///   review_finished  a reviewer gave its verdict: round, kind, verdict
+///   accept_refused   an auto-accept didn't merge it: reason (conflict, checks, comments, other), why
+///
+/// accept_refused changes nothing a save sees, so the auto-accept records it itself:
+/// `record` is for an event no save shows. A step that sends a task back sets its
+/// trip-back mark with `send_back` (the cli's `hand_back` takes its reason).
+namespace bp.timeline
+
+/// The task key a caller sets before a save that sends the task back to work, saying why ("review",
+/// "rebase", "person", "pr", "limit"). The save takes it off the task.
+pub const BACK: str = "back"
+
+/// Where a task's timeline is, in a repo's state folder.
+pub fn path(dir: str, id: str) -> str {
+    std.path.join(std.path.join(dir, "timeline"), "$id.jsonl")
+}
+
+/// Mark the next save as sending the task back to work, for why.
+pub fn send_back(mut t: Vec<bp.json.Field>, why: str) {
+    bp.json.set(mut t, BACK, .Str("$why"))
+}
+
+pub fn entry(event: str, move fields: Vec<bp.json.Field>) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let e: Vec<bp.json.Field> = []
+    e.push(bp.json.of("at", .Str(bp.timeutil.iso_now())))
+    e.push(bp.json.of("event", .Str("$event")))
+    bp.json.extend(mut e, move fields)
+    e
+}
+
+/// Add entries to a task's timeline. A timeline that can't be written isn't worth
+/// failing the command over: it is left as it was.
+pub fn append(dir: str, id: str, entries: [Vec<bp.json.Field>]) needs { bp.Sys } {
+    if entries.len() == 0 || id.is_empty() { return }
+    let p = path(dir, id)
+    let text: str = ""
+    for i in 0..entries.len() {
+        text.push(bp.json.compact_obj(entries[i]))
+        text.push("\n")
+    }
+    let parent = try { std.path.parent(p)? } catch { _ => "" }
+    let _ = try {
+        if !parent.is_empty() { std.sys.Fs.make_dir_all(parent)? }
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(p), .Append, 0o666)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, text)?
+    } catch {
+        _ => ()
+    }
+}
+
+/// Record one event that no save shows.
+pub fn record(dir: str, id: str, event: str, move fields: Vec<bp.json.Field>) needs { bp.Sys } {
+    let es: Vec<Vec<bp.json.Field>> = [entry(event, move fields)]
+    append(dir, id, es)
+}
+
+/// A task's timeline, oldest first; None when it has none (a task from before
+/// timelines). A line that doesn't read is skipped.
+pub fn read(dir: str, id: str) -> Option<Vec<Vec<bp.json.Field>>> needs { bp.Sys } {
+    let p = path(dir, id)
+    let text = try { std.sys.Fs.read_text(p)? } catch { _ => return .None }
+    let out: Vec<Vec<bp.json.Field>> = []
+    for l in bp.rs.lines(text) {
+        let v = try { bp.json.parse(l)? } catch { _ => continue }
+        match move v {
+            .Dict(o) => out.push(o),
+            _ => {}
+        }
+    }
+    return .Some(out)
+}
+
+/// What a save changes, as timeline entries: old is the task as it was saved before
+/// ({} for a new one), t the one being saved. Takes the back mark off t.
+pub fn changes(old: [bp.json.Field], mut t: Vec<bp.json.Field>) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let back = bp.json.remove(mut t, BACK)
+    let out: Vec<Vec<bp.json.Field>> = []
+    if old.len() == 0 {
+        let f: Vec<bp.json.Field> = [
+            bp.json.of("status", .Str(bp.json.s(t, "status").to_owned())),
+        ]
+        out.push(entry("added", f))
+        return out
+    }
+    if turn_ended(old, t) {
+        out.push(entry("turn_ended", []))
+    }
+    let r0 = bp.json.obj(old, "review")
+    let r1 = bp.json.obj(t, "review")
+    if review_finished(r0, r1) {
+        let f: Vec<bp.json.Field> = [
+            bp.json.of("round", bp.json.cloned(r1, "round")),
+            bp.json.of("kind", bp.json.cloned(r1, "kind")),
+            bp.json.of("verdict", bp.json.cloned(r1, "verdict")),
+        ]
+        out.push(entry("review_finished", f))
+    }
+    let from = bp.json.s(old, "status")
+    let to = bp.json.s(t, "status")
+    if from != to {
+        let b: Option<bp.json.Value> = if to == "working" { back } else { .None }
+        out.push(status_entry(from, to, t, b))
+    }
+    if review_started(r0, r1) {
+        let f: Vec<bp.json.Field> = [
+            bp.json.of("round", bp.json.cloned(r1, "round")),
+            bp.json.of("kind", bp.json.cloned(r1, "kind")),
+        ]
+        out.push(entry("review_started", f))
+    }
+    out
+}
+
+priv fn status_entry(
+    from: view str,
+    to: view str,
+    t: [bp.json.Field],
+    move back: Option<bp.json.Value>,
+) -> Vec<bp.json.Field> needs { bp.Sys } {
+    let fields: Vec<bp.json.Field> = [
+        bp.json.of("from", .Str(from.to_owned())),
+        bp.json.of("to", .Str(to.to_owned())),
+    ]
+    let e = entry("status", fields)
+    let stop = bp.json.cloned(t, "stop")
+    if bp.json.truthy(stop) {
+        bp.json.set(mut e, "stop", stop)
+    }
+    if bp.json.yes(t, "ask") {
+        bp.json.set(mut e, "ask", .Bool(true))
+    }
+    let w = bp.json.s(t, "why")
+    if !w.is_empty() {
+        bp.json.set(mut e, "why", .Str(bp.task.clip(w, 160)))
+    }
+    match move back {
+        .Some(b) => if bp.json.truthy(b) { bp.json.set(mut e, "back", b) },
+        .None => {}
+    }
+    if to == "done" {
+        bp.json.set(mut e, "outcome", .Str(outcome(t)))
+    }
+    match bp.risk.shown(t) {
+        .Some((level, why)) => {
+            let r: Vec<bp.json.Field> = [
+                bp.json.of("level", .Str(level)),
+                bp.json.of("why", .Str(why)),
+            ]
+            bp.json.set(mut e, "risk", .Dict(r))
+        }
+        .None => {}
+    }
+    e
+}
+
+/// How a done task ended: "kept" (close --keep-branch), "closed" (finished, nothing
+/// to merge) or "accepted".
+pub fn outcome(t: [bp.json.Field]) -> str {
+    if bp.json.yes(t, "kept") {
+        "kept"
+    } else if bp.json.yes(t, "closed") {
+        "closed"
+    } else {
+        "accepted"
+    }
+}
+
+/// The worker's last event went from working to the end of a turn. The end of a
+/// compaction Claude Code did by itself is no end of a turn.
+priv fn turn_ended(old: [bp.json.Field], t: [bp.json.Field]) -> bool {
+    let last = bp.json.s(t, "last")
+    let ended = last.starts_with("done|") || last.starts_with("idle|")
+    bp.json.s(old, "last").starts_with("working|") && ended && !bp.json.yes(old, "compacting")
+}
+
+/// A new review: one with no verdict yet, of another round, kind or commit than the
+/// last, or after it got its verdict, or a reviewer in a pane where there was none.
+/// (Finding a running reviewer's pane again after a Rex restart is no new review.)
+priv fn review_started(r0: [bp.json.Field], r1: [bp.json.Field]) -> bool {
+    if r1.len() == 0 || bp.json.yes(r1, "verdict") || !bp.json.yes(r1, "block") {
+        return false
+    }
+    let other = bp.json.at(r0, "round") != bp.json.at(r1, "round")
+        || bp.json.at(r0, "kind") != bp.json.at(r1, "kind")
+        || bp.json.at(r0, "commit") != bp.json.at(r1, "commit")
+    other || bp.json.yes(r0, "verdict") || !bp.json.yes(r0, "block")
+}
+
+/// The review got its verdict.
+priv fn review_finished(r0: [bp.json.Field], r1: [bp.json.Field]) -> bool {
+    bp.json.yes(r1, "verdict")
+        && (bp.json.at(r0, "verdict") != bp.json.at(r1, "verdict")
+            || bp.json.at(r0, "round") != bp.json.at(r1, "round")
+            || bp.json.at(r0, "kind") != bp.json.at(r1, "kind"))
+}

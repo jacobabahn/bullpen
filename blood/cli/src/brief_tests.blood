@@ -1,0 +1,53 @@
+namespace cmd.brief
+
+priv fn o(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(fields)) => fields.clone(),
+        _ => [],
+    }
+}
+
+test "an_added_section_is_dated_and_ends_the_brief" {
+    let c = added("Make it work.\n", "  Also cover logout.\n", "2026-11-16 09:30")
+    assert c.what == "## Added 2026-11-16 09:30\n\nAlso cover logout."
+    assert c.brief == "Make it work.\n\n## Added 2026-11-16 09:30\n\nAlso cover logout.\n"
+    assert c.how == "added"
+}
+
+test "a_replaced_brief_keeps_its_diff_and_the_same_text_is_no_change" {
+    assert replaced("a\nb\n", "a\nb\n\n\n") is .None
+    let .Some(c) = replaced("a\nb\nc\n", "a\nB\nc") else { assert false; return }
+    assert c.brief == "a\nB\nc\n"
+    assert c.what == "--- brief (before)\n+++ brief (now)\n@@ -1,3 +1,3 @@\n a\n-b\n+B\n c"
+}
+
+test "a_short_change_is_typed_and_a_long_one_is_pointed_at" {
+    let full = "/s/BP-1.full.md"
+    let kept = "/s/BP-1.brief-1.md"
+    let short = added("x\n", "Also y.", "2026-11-16 09:30")
+    let msg = message(short, full, kept)
+    assert msg.starts_with("Your brief changed: follow it as it is now. This was added to it")
+    assert msg.ends_with("\n\n## Added 2026-11-16 09:30\n\nAlso y.")
+    assert msg.contains("/s/BP-1.full.md") && !msg.contains("brief-1")
+    let many = std.text.repeat("line\n", 60)
+    let long = added("x\n", many, "2026-11-16 09:30")
+    let msg = message(long, full, kept)
+    assert !msg.contains("\n")
+    assert msg.contains("What changed is in /s/BP-1.brief-1.md")
+}
+
+test "a_follow_up_round_hears_of_changes_the_last_round_didnt_see" {
+    let t = o(r#"{"brief_changes": [{"n": 1, "file": "/s/a.md"}, {"n": 2, "file": "/s/b.md"}]}"#)
+    assert changed_since(t, .None) == ""
+    let prev2 = o(r#"{"round": 1, "brief": 2}"#)
+    assert changed_since(t, .Some(prev2)) == ""
+    let prev1 = o(r#"{"round": 1, "brief": 1}"#)
+    let said = changed_since(t, .Some(prev1))
+    assert said.starts_with("\n\nThe brief changed since round 1 looked (what changed: `/s/b.md`).")
+    let prev = o(r#"{"round": 2}"#) // a round from before bullpen counted
+    let said = changed_since(t, .Some(prev))
+    assert said.contains("`/s/a.md`, `/s/b.md`")
+    let none = o("{}")
+    let prev = o(r#"{"round": 1}"#)
+    assert changed_since(none, .Some(prev)) == ""
+}

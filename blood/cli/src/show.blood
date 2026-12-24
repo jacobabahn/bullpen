@@ -1,0 +1,405 @@
+/// `ls` and `show`.
+namespace cmd.show
+
+const LS: [cmd.args.Arg; 3] = [
+    cmd.args.flag("--all", "closed tasks too (done and dropped)"),
+    cmd.args.flag(
+        "--all-repos",
+        "every repository bullpen knows, by repository (those with nothing open left out)",
+    ),
+    cmd.args.flag(
+        "--json",
+        "the task records as JSON, with their raw status (with --all-repos: a list of {repo, tasks})",
+    ),
+]
+
+const SHOW: [cmd.args.Arg; 2] = [
+    cmd.args.pos("id", .One, "the task, like BP-3"),
+    cmd.args.flag("--json", "its task record as JSON"),
+]
+
+/// Print lines to stdout. A closed pipe ends the program quietly (SIGPIPE), as Python's
+/// print does; another failed write is a Fail.
+pub fn print_all(lines: [str]) needs { bp.Sys } fails { bp.Fail } {
+    let out: std.bytes.Bytes = std.bytes.Bytes.new()
+    for l in lines {
+        out.push_str(l)
+        out.push_byte('\n')
+    }
+    try { std.sys.Stdio.write_out(out)? } catch { e => fail bp.io(e) }
+}
+
+priv fn tasks_json(move tasks: Vec<Vec<bp.json.Field>>) -> bp.json.Value {
+    let out: Vec<bp.json.Value> = Vec.with_capacity(tasks.len())
+    for t in move tasks { out.push(.Dict(t)) }
+    .List(out)
+}
+
+/// `ls`: the repo's open tasks (all with --all) in the board's order, as the board says them.
+pub fn cmd_ls(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("ls", argv, LS)?
+    let all = a.flag("--all")
+    if a.flag("--all-repos") { return ls_repos(all, a.flag("--json"))? }
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let tasks = if all { repo.tasks()? } else { repo.open_tasks()? }
+    if a.flag("--json") {
+        print_all([bp.json.dumps(tasks_json(bp.task.listed(move tasks, all)))])?
+        return 0
+    }
+    let every = bp.words.every(tasks)
+    let shown = bp.task.listed(move tasks, all)
+    let out: Vec<str> = []
+    if shown.is_empty() {
+        out.push(if all { "no open tasks" } else { "no open tasks (--all shows finished ones)" })
+    }
+    out.append_move(ls_lines(repo, move shown, cmd.task_line.term_width(), cmd.task_line.colored(), every)?)
+    print_all(out)?
+    0
+}
+
+/// Columns a cut line must leave for the board's sentence, or ls takes two rows.
+const SENTENCE_ROOM: i64 = 24
+
+/// `ls`'s lines, in the board's order: one task_line each, whole when piped (cols None),
+/// cut to the width on a terminal. When a line would leave under SENTENCE_ROOM columns
+/// for some task's sentence (a narrow terminal, a long title), the board's two rows
+/// each instead.
+pub fn ls_lines(
+    repo: bp.repo.Repo,
+    move tasks: Vec<Vec<bp.json.Field>>,
+    cols: Option<i64>,
+    color: bool,
+    every: Map<str, bp.words.Stands>,
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let idw: u64 = 0
+    for t in tasks { idw = std.num.max(idw, bp.text.len(bp.json.s(t, "id"))) }
+    let tasks = bp.words.board_order(move tasks)
+    let out: Vec<str> = Vec.with_capacity(tasks.len())
+    let .Some(w) = cols else {
+        for t in tasks { out.push(cmd.task_line.task_line(repo, t, every, idw, .None, color)?) }
+        return out
+    }
+    if fits(repo, tasks, w, idw, every)? {
+        for t in tasks { out.push(cmd.task_line.task_line(repo, t, every, idw, .Some(w - 1), color)?) }
+        return out
+    }
+    for t in tasks { out.append_move(cmd.task_line.task_rows(repo, t, every, idw, w, color, .None)?) }
+    out
+}
+
+/// Has each task's line room for its sentence, in w columns?
+priv fn fits(
+    repo: bp.repo.Repo,
+    tasks: Vec<Vec<bp.json.Field>>,
+    w: i64,
+    idw: u64,
+    every: Map<str, bp.words.Stands>,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
+    for t in tasks {
+        let when = bp.words.ago(t, .None)
+        let age_room: i64 = if when.is_empty() { 0 } else { bp.text.len(when).to_i64() + 2 }
+        let room = w - 1 - (4 + idw.to_i64()) - bp.text.width(bp.json.s(t, "title")).to_i64() - age_room - 2
+        if room < SENTENCE_ROOM {
+            let line = cmd.task_line.task_line(repo, t, every, idw, .None, false)?
+            if bp.text.width(line).to_i64() >= w { return false }
+        }
+    }
+    true
+}
+
+/// `ls --all-repos`: the open tasks of every repository bullpen knows, by repository.
+/// One with nothing open, or whose checkout is gone, is left out.
+priv fn ls_repos(all: bool, as_json: bool) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let fleet = if all { bp.fleet.read()? } else { bp.fleet.read_open()? }
+    let json: Vec<bp.json.Value> = []
+    let out: Vec<str> = []
+    let cols = cmd.task_line.term_width()
+    let color = cmd.task_line.colored()
+    for r in fleet.repos {
+        if !r.broken.is_empty() { fail bp.said(r.broken[0]) }
+    }
+    for r in fleet.repos {
+        let ts = bp.task.listed(r.all.clone(), all)
+        if ts.is_empty() { continue }
+        if as_json {
+            json.push(.Dict([
+                bp.json.Field { key: "repo", value: .Str(r.repo.root.clone()) },
+                bp.json.Field { key: "tasks", value: tasks_json(move ts) },
+            ]))
+            continue
+        }
+        if !out.is_empty() { out.push("") }
+        out.push("${r.repo.name()}  (${r.repo.root})")
+        let w: Option<i64> = if cols is .Some(c) && c != 0 { .Some(c - 2) } else { .None }
+        for line in ls_lines(r.repo, move ts, w, color, r.every)? { out.push("  $line") }
+    }
+    if as_json {
+        print_all([bp.json.dumps(.List(json))])?
+        return 0
+    }
+    if out.is_empty() {
+        out.push(if all { "no open tasks in any repository" }
+            else { "no open tasks in any repository (--all shows finished ones)" })
+    }
+    print_all(out)?
+    0
+}
+
+/// "opus (its own, over the config's sonnet)", and what runs now if that's another.
+priv fn model_line(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } fails { bp.Fail } {
+    let own: str = if bp.task.own_model(repo.cfg, t) is .Some(m) { m.to_owned() } else { "" }
+    let line = "$own (its own, over the config's"
+    if bp.json.yes(repo.cfg, "worker_model") {
+        line.push(" ")
+        line.push(py_at(repo.cfg, "worker_model"))
+    }
+    line.push(")")
+    if cmd.host.Agent.of(t).alive()? && bp.json.yes(t, "model") {
+        let now_on = py_at(t, "model")
+        if now_on != own { line.push("; running $now_on until its next start or resume") }
+    }
+    line
+}
+
+/// The value at key as Python's str() says it: "None" when there is none.
+priv fn py_at(o: [bp.json.Field], key: str) -> str {
+    if bp.json.at(o, key) is .Some(v) { bp.json.py_str(v) } else { "None" }
+}
+
+/// review.review_kind: "full review", "light review (docs only)", "follow-up review".
+priv fn review_kind(r: [bp.json.Field]) -> str {
+    if !bp.json.yes(r, "kind") { return "review" }
+    let kind = py_at(r, "kind")
+    let word: str = match kind {
+        "full" => "full review",
+        "light" => "light review",
+        "followup" => "follow-up review",
+        "tour" => "review of the person's comments",
+        "rebase" => "rebase check",
+        "rebased" => "review after a rebase",
+        _ => kind.clone(),
+    }
+    if bp.json.yes(r, "why") { "$word (${py_at(r, "why")})" } else { word }
+}
+
+/// "      why: ..." for a value that may run over lines: each after the first under it.
+priv fn field(name: str, body: str) -> str {
+    let text: str = ""
+    for l in bp.text.splitlines(bp.text.strip(body)) {
+        if !text.is_empty() { text.push("\n") }
+        if !l.is_empty() {
+            if !text.is_empty() { text.push(PAD) }
+            text.push(l)
+        }
+    }
+    "${bp.text.rjust(name, 9)}: $text"
+}
+
+const FIELDS: [str; 9] = ["why", "base", "branch", "worktree", "block", "model", "pr", "diffstat", "summary"]
+
+/// `show`: one task, as the board says it, then what's known about it and what you can do now.
+pub fn cmd_show(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("show", argv, SHOW)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    if a.flag("--json") {
+        print_all([bp.json.dumps_obj(t)])?
+        return 0
+    }
+    let all = repo.open_tasks()?
+    let every = bp.words.every(all)
+    let detail = bp.words.board_detail(repo.cfg, t, every, .None)?
+    let cols = cmd.task_line.term_width()
+    let color = cmd.task_line.colored()
+    let out: Vec<str> = []
+    let line = cmd.task_line.task_line(repo, t, every, 0, .None, false)?
+    if cols is .Some(w) && bp.text.width(line).to_i64() >= w {
+        out.push(std.text.join(cmd.task_line.task_rows(repo, t, every, 0, w, color, .Some(99))?, "\n"))
+    } else {
+        out.push(if color { cmd.task_line.task_line(repo, t, every, 0, .None, true)? } else { line })
+    }
+    for k in FIELDS {
+        if k == "model" && bp.task.own_model(repo.cfg, t) is .Some(_) {
+            out.push("    model: ${model_line(repo, t)?}")
+        } else if bp.json.yes(t, k) {
+            let body = py_at(t, k)
+            // the first line may say why
+            if k != "why" || !detail.contains(body) { out.push(field(k, body)) }
+        } else if k == "pr" && bp.json.yes(t, "local") {
+            out.push("       pr: none; local branch, merged into ${py_at(t, "base")} by accept")
+        }
+    }
+    out.append_move(owner_lines(repo, t, all))
+    out.append_move(state_lines(t, every, detail))
+    for o in cmd.overlap.overlaps_of(repo, bp.json.s(t, "id"), all) {
+        out.push("  overlap: ${o.id} changed ${cmd.git_names.listed(o.files)} too")
+    }
+    if cmd.accept.rebase.stale_conflicts(repo, t)? is .Some(files) { out.push(cmd.accept.rebase.stale_line(t, files)) }
+    if review_line(t) is .Some(line) { out.push(line) }
+    if cmd.notes.review_notes(t) is .Some(notes) { out.push(notes_lines(notes)) }
+    if risk_line(t) is .Some(line) { out.push(line) }
+    let briefs = std.path.join(repo.dir, "briefs")
+    let tid = bp.json.s(t, "id")
+    for name in ["setup", "teardown"] {
+        let log = std.path.join(briefs, "$tid.$name.log")
+        if !bp.files.exists(log) { continue }
+        let failed = if name == "setup" && bp.json.yes(t, "needs_setup") { " (failed: the worker didn't start)" } else { "" }
+        out.push("${bp.text.rjust(name, 9)}: $log$failed")
+    }
+    let changed: str = match cmd.brief.count(t) {
+        0 => "",
+        1 => " (changed once since it was added)",
+        n => " (changed $n times since it was added)",
+    }
+    out.push("    brief: ${std.path.join(briefs, "$tid.md")}$changed")
+    let next = next_steps(t, every)
+    if cols is .Some(w) && w != 0 { next = std.text.join(bp.text.wrap(next, w - 12, 99), "\n$PAD") }
+    out.push("     next: $next")
+    print_all(out)?
+    0
+}
+
+/// What the task waits on and came from, and the coordinator it's with, when that isn't plain.
+priv fn owner_lines(repo: bp.repo.Repo, t: [bp.json.Field], all: [Vec<bp.json.Field>]) -> Vec<str> {
+    let out: Vec<str> = []
+    if bp.json.yes(t, "after") {
+        let after: Vec<str> = []
+        for v in bp.json.list(t, "after") ?? [] { after.push(bp.json.py_str(v)) }
+        out.push("    after: ${std.text.join(after, ", ")}")
+    }
+    if cmd.backlog.from_line(t) is .Some(line) { out.push(line) }
+    out.append_move(cmd.revert.show_lines(t, all))
+    let named = bp.json.yes(t, "coordinator")
+    if cmd.coordinators.owner(repo, t) is .Some(c) {
+        if cmd.coordinators.coordinators(repo).len() > 1 { out.push("    coord: ${py_at(c, "id")} (${py_at(c, "block")})") }
+    } else if named || cmd.coordinators.coordinators(repo).len() > 1 {
+        let who = if named { py_at(t, "coordinator") } else { "none" }
+        out.push("    coord: $who, gone: every running coordinator sees to it")
+    }
+    out
+}
+
+/// What's special about where the task stands, or how it goes.
+priv fn state_lines(t: [bp.json.Field], every: Map<str, bp.words.Stands>, detail: str) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    if bp.task.from_untrusted_issue(t) {
+        out.push("     auto: kept for you (from an issue whose author isn't trusted)")
+    } else if bp.json.get(t, "auto_accept") is .Some(on) {
+        let says = if bp.json.truthy(on) { "accepts by itself once approved" } else { "kept for you (--no-auto-accept)" }
+        out.push("     auto: $says")
+    }
+    let waits = bp.words.waits_phrase(t, every)
+    if !waits.is_empty() { out.push("    waits: $waits") }
+    let gh = bp.words.pr_phrase(t)
+    if !gh.is_empty() && !detail.lower().contains(gh.lower()) { out.push("   github: $gh") }
+    if bp.words.is_stuck(t) {
+        let who = bp.json.s(bp.json.obj(t, "stuck"), "who")
+        out.push("    quiet: its $who has shown ${bp.words.stuck_phrase(t, .None)}")
+    }
+    if bp.json.yes(t, "placement") {
+        out.push("     pane: ${py_at(t, "placement")} (its own, over config --workers)")
+    }
+    if bp.json.yes(t, "review_mode") { out.push("     mode: ${py_at(t, "review_mode")} first review (its own)") }
+    out
+}
+
+/// "   review: round 2 (full review on opus), approved, kept 2 times as ...", for a task with a review.
+priv fn review_line(t: [bp.json.Field]) -> Option<str> {
+    let r = bp.json.obj(t, "review")
+    if r.is_empty() { return .None }
+    let state: str = if bp.json.yes(r, "verdict") { py_at(r, "verdict") } else { "in progress" }
+    if bp.json.yes(r, "void") { state = "stopped: the brief changed" }
+    if bp.json.s(r, "verdict") == "approved" && bp.json.yes(r, "kept") {
+        let one = match bp.json.at(r, "kept") {
+            .Some(.Int(n)) => n == 1,
+            .Some(.Float(f)) => f == 1.0,
+            .Some(.Bool(b)) => b,
+            _ => false,
+        }
+        state.push(", kept ${py_at(r, "kept")} time${if one { "" } else { "s" }} as the code didn't change")
+    }
+    let model: str = if bp.json.yes(r, "model") { " on ${py_at(r, "model")}" } else { "" }
+    let findings: str = if bp.json.yes(r, "findings") { "; findings: ${py_at(r, "findings")}" } else { "" }
+    .Some("   review: round ${py_at(r, "round")} (${review_kind(r)}$model), $state$findings")
+}
+
+/// The label of a level and its why, without its "risk: ".
+priv fn bare_label(level: str, why: str) -> str {
+    let l = bp.risk.label(level, why)
+    if l.starts_with("risk: ") { l["risk: ".len()..].clone() } else { l }
+}
+
+/// "     risk: high · changes how accept merges (rules: high · ...; review: low · ...)",
+/// for a task with a risk label: the label, then the parts it came from.
+priv fn risk_line(t: [bp.json.Field]) -> Option<str> {
+    let .Some(l) = bp.risk.stored(t) else { return .None }
+    let r = bp.json.obj(t, "risk")
+    let parts: Vec<str> = []
+    for (k, name) in [("rules", "rules"), ("review", "review"), ("floor", "light review")] {
+        let p = bp.json.obj(r, k)
+        let level = bp.json.s(p, "level")
+        if !level.is_empty() { parts.push("$name: ${bare_label(level, bp.json.s(p, "why"))}") }
+    }
+    .Some("     risk: ${bare_label(l.0, l.1)} (${std.text.join(parts, "; ")})")
+}
+
+/// "    notes: - ..." with the reviewer's notes under it, indented to the column.
+priv fn notes_lines(notes: str) -> str {
+    let out: str = ""
+    let first = true
+    for l in bp.rs.lines(notes) {
+        if first {
+            out.push("    notes: ")
+            out.push(l)
+            first = false
+            continue
+        }
+        out.push("\n")
+        if !bp.rs.trim(l).is_empty() {
+            out.push(PAD)
+            out.push(l)
+        }
+    }
+    out
+}
+
+/// Eleven spaces: under a field's text.
+const PAD: str = "           "
+
+/// What you can do with the task now: the commands, with the board's keys.
+pub fn next_steps(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> str {
+    let tid = bp.json.s(t, "id")
+    match bp.json.s(t, "status") {
+        "needs" => {
+            if bp.json.yes(t, "ask") { return "`bullpen reply $tid <answer>`, or i on the board" }
+            if bp.json.s(bp.json.obj(t, "stop"), "kind") == "prompt" {
+                return "`bullpen answer $tid <option>` (`bullpen peek $tid` shows the prompt), or i on the board"
+            }
+            "`bullpen go $tid` opens it (⏎ on the board), or `bullpen tell $tid <message>` (t)"
+        },
+        "stopped" => "`bullpen resume $tid` (r on the board), or `bullpen drop $tid` (d)",
+        "triage" => "nothing: its coordinator is on it. `bullpen go $tid` opens it (⏎ on the board)",
+        "ready" => "`bullpen accept $tid` (a on the board); `bullpen diff $tid` shows the change (v)",
+        "finished" => {
+            if bp.task.keeps_branch(t) {
+                return "`bullpen close $tid --keep-branch` keeps its branch (`--as NAME` names it; a on the board), or `bullpen drop $tid` (d)"
+            }
+            "`bullpen close $tid` (a on the board), or `bullpen drop $tid` (d)"
+        },
+        "review" => "nothing until its review is done; `bullpen go $tid --review` opens the reviewer (⏎ on the board)",
+        "working" => {
+            let limited_unknown = bp.task.is_limited(t) && !bp.json.yes(bp.json.obj(t, "limit"), "resets")
+            if bp.words.is_stuck(t) || limited_unknown {
+                return "`bullpen peek $tid` shows its screen (p on the board), `bullpen tell $tid <message>` (t)"
+            }
+            "nothing until it's ready; `bullpen tell $tid <message>` steers it (t on the board)"
+        },
+        "todo" => {
+            if !bp.words.waits_phrase(t, every).is_empty() {
+                return "nothing: it starts by itself once what it waits on is accepted; `bullpen start $tid --force` starts it now"
+            }
+            "`bullpen start $tid` (s on the board), or `bullpen drop $tid` (d)"
+        },
+        _ => "nothing: it's closed",
+    }
+}

@@ -1,0 +1,77 @@
+namespace cmd.claude_tmp
+
+test "the name is the path with each other character a dash" {
+    assert folder_name("/home/me/dev/bullpen-bullpen/BP-12") == "-home-me-dev-bullpen-bullpen-BP-12"
+    assert folder_name("/home/me/.cache/x_y") == "-home-me--cache-x-y"
+}
+
+test "forget removes the exact folder and leaves a near miss and a link" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let base = std.path.join(env.dir, "forget")
+        std.sys.Fs.make_dir_all(base)?
+        let root = std.path.join(base, "claude-1")
+        let outside = std.path.join(base, "outside")
+        std.sys.Fs.make_dir_all(std.path.join(std.path.join(root, "-wt-BP-1"), "session"))?
+        let f = std.path.join(std.path.join(std.path.join(root, "-wt-BP-1"), "session"), "f")
+        std.sys.Fs.write(f, std.bytes.of_str("x"))?
+        std.sys.Fs.make_dir_all(std.path.join(root, "-wt-BP-12"))?
+        std.sys.Fs.make_dir_all(std.path.join(outside, "keep"))?
+        std.sys.Fs.symlink(outside, std.path.join(root, "-wt-BP-2"))?
+        std.sys.Fs.symlink(outside, std.path.join(std.path.join(root, "-wt-BP-1"), "link"))?
+        let names: Vec<str> = ["-wt-BP-1", "-wt-BP-2", "../outside", ""]
+        let gone = forget_in([root.clone()], names)
+        let removed_path = std.path.join(root, "-wt-BP-1")
+        assert gone.len() == 1 && gone[0] == removed_path
+        let gone_got = try std.sys.Fs.stat(removed_path)
+        let still = match gone_got {
+            .Ok(_) => true,
+            .Err(_) => false,
+        }
+        assert !still
+        assert bp.files.is_dir(std.path.join(root, "-wt-BP-12"))
+        let link = std.path.join(root, "-wt-BP-2")
+        let link_got = try std.sys.Fs.stat(link)
+        match link_got {
+            .Ok(st) => assert st.kind is .Symlink,
+            .Err(_) => assert false,
+        }
+        assert bp.files.is_dir(std.path.join(outside, "keep"))
+    }
+}
+
+test "a root that is a link is never entered" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let base = std.path.join(env.dir, "linked-root")
+        std.sys.Fs.make_dir_all(base)?
+        let real = std.path.join(base, "real")
+        std.sys.Fs.make_dir_all(std.path.join(real, "-wt-BP-1"))?
+        std.sys.Fs.symlink(real, std.path.join(base, "claude-1"))?
+        let linked = std.path.join(base, "claude-1")
+        let names: Vec<str> = ["-wt-BP-1"]
+        assert forget_in([linked], names).is_empty()
+        assert bp.files.is_dir(std.path.join(real, "-wt-BP-1"))
+    }
+}
+
+test "sizes as people read them" {
+    assert human(0) == "0 bytes"
+    assert human(4096) == "4.1 KB"
+    assert human(120_000_000) == "120 MB"
+    assert human(9_800_000_000) == "9.8 GB"
+}
+
+test "fullness reads the filesystem" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        match fullness("/") {
+            .Some((pct, _)) => assert pct <= 100,
+            .None => assert false,
+        }
+        assert fullness("/no/such/folder") is .None
+    }
+}

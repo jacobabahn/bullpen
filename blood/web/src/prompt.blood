@@ -1,0 +1,186 @@
+/// The prompt a watched agent is blocked at, as the page's card has it
+/// (`GET /api/prompt/{repo}/{id}`, the `prompt` event): `bullpen prompt`'s question, its
+/// options and the prompt's ID, with what it asks about (the lines above the question:
+/// "Bash command", the command, its description; core's asked.blood) and whether it's an AskUserQuestion's
+/// last step ("Review your answers"). Never the screen itself: `>_` has that. Permission
+/// prompts aren't in the transcript, and bullpen hears nothing when a screen changes, so
+/// while the agent is blocked it's read every second.
+namespace web.prompt
+
+/// The arguments of `bullpen prompt` for it.
+pub fn args(w: web.act.Whose) -> Vec<str> {
+    let out: Vec<str> = ["prompt", "--json"]
+    if w.is_chief() {
+        out.push("--chief")
+        return out
+    }
+    if w.coordinator is .Some(_) { out.push("--coordinator") }
+    out.push(w.id.clone())
+    out
+}
+
+/// The card from what `bullpen prompt` printed: `{who, question, options: [{key, label}], id, asked,
+/// review, draft, several, checked}` (docs/web.md, Prompts), or null when the screen shows no question.
+pub fn card(printed: bp.json.Value) -> bp.json.Value {
+    let o = match bp.json.as_obj(printed) {
+        .Some(o) => o,
+        .None => return .Null,
+    }
+    let question = match text_in(o, "question") {
+        .Some(q) => q,
+        .None => return .Null,
+    }
+    let screen: Vec<str> = []
+    if bp.json.list(o, "screen") is .Some(items) {
+        for item in items {
+            match item {
+                .Str(s) => {
+                    let bare = bp.asked.plain(s)
+                    screen.push(bp.asked.unboxed(bare))
+                },
+                _ => (),
+            }
+        }
+    }
+    let options: Vec<bp.json.Value> = []
+    if bp.json.list(o, "options") is .Some(items) {
+        for item in items {
+            if bp.json.as_list(item) is .Some(pair) && pair.len() >= 2 {
+                match (text_of(pair[0]), text_of(pair[1])) {
+                    (.Some(k), .Some(l)) => options.push(.Dict([
+                        bp.json.of("key", .Str(k)),
+                        bp.json.of("label", .Str(l)),
+                    ])),
+                    _ => (),
+                }
+            }
+        }
+    }
+    let asked_lines: Vec<str> = match bp.asked.asked(screen, question) {
+        .Some(a) => a.lines,
+        .None => [],
+    }
+    let review = for l in screen {
+        if bp.rs.trim(l) == "Review your answers" { break true }
+    } else { false }
+    let checked: Vec<bp.json.Value> = []
+    if bp.json.list(o, "checked") is .Some(items) {
+        for item in items {
+            match item {
+                .Str(s) => checked.push(.Str(s.clone())),
+                _ => (),
+            }
+        }
+    }
+    .Dict([
+        bp.json.of("who", bp.json.cloned(o, "who")),
+        bp.json.of("question", .Str(question.clone())),
+        bp.json.of("options", .List(options)),
+        bp.json.of("id", bp.json.cloned(o, "id")),
+        bp.json.of("asked", bp.json.of_strs(asked_lines)),
+        bp.json.of("review", .Bool(review)),
+        bp.json.of("draft", .Bool(bool_in(o, "draft"))),
+        bp.json.of("several", .Bool(bool_in(o, "several"))),
+        bp.json.of("checked", .List(checked)),
+    ])
+}
+
+/// Whether the watched agent is blocked at a prompt now, by the snapshot: a task
+/// stopped at one (its worker's or its reviewer's), or a coordinator (or the chief) blocked.
+pub fn blocked(snapshot: [bp.json.Field], w: web.act.Whose) -> bool {
+    if w.is_chief() {
+        return says(bp.json.obj(snapshot, "chief"), "state", "blocked")
+    }
+    if bp.json.list(snapshot, "repos") is .Some(repos) {
+        for i in 0..repos.len() {
+            if bp.json.as_obj(repos[i]) is .Some(r) && says(r, "name", w.repo) {
+                if w.coordinator is .Some(_) {
+                    if bp.json.list(r, "coordinators") is .Some(cs) {
+                        for j in 0..cs.len() {
+                            if bp.json.as_obj(cs[j]) is .Some(c)
+                                && says(c, "id", w.id) && says(c, "word", "blocked") {
+                                return true
+                            }
+                        }
+                    }
+                    return false
+                }
+                if bp.json.list(r, "tasks") is .Some(tasks) {
+                    for j in 0..tasks.len() {
+                        if bp.json.as_obj(tasks[j]) is .Some(e) {
+                            let t = bp.json.obj(e, "task")
+                            if says(t, "id", w.id) && says(t, "status", "needs")
+                                && says(bp.json.obj(t, "stop"), "kind", "prompt") {
+                                return true
+                            }
+                        }
+                    }
+                }
+                return false
+            }
+        }
+    }
+    false
+}
+
+/// Read its prompt now: the card, or null.
+pub fn read(w: web.act.Whose) -> bp.json.Value needs { web.Web } {
+    let said = web.act.run(w.root, args(w))
+    if !said.ok { return .Null }
+    match (try bp.json.parse(said.out)) {
+        .Ok(v) => card(v),
+        .Err(_) => .Null,
+    }
+}
+
+/// What its poll reads: its card while it's blocked, null once it isn't; None while the snapshot
+/// has never had it (`was`: what was last read), so nothing is sent of it.
+pub fn polled(t: web.chat.Target, was: Option<bp.json.Value>) -> Option<bp.json.Value> needs { web.Web } {
+    let snapshot = web.fleet.parsed()
+    match web.act.whose(snapshot, t.repo, t.id) {
+        .Some(w) => {
+            if blocked(snapshot, w) {
+                .Some(read(w))
+            } else {
+                .Some(.Null)
+            }
+        },
+        .None => match was {
+            .Some(_) => .Some(.Null),
+            .None => .None,
+        },
+    }
+}
+
+priv fn text_of(v: bp.json.Value) -> Option<str> {
+    match v {
+        .Str(s) => .Some(s.clone()),
+        _ => .None,
+    }
+}
+
+priv fn text_in(o: [bp.json.Field], key: str) -> Option<str> {
+    let i = bp.json.index(o, key)
+    if i < o.len() {
+        if o[i].value is .Str(s) { return .Some(s.clone()) }
+    }
+    .None
+}
+
+priv fn bool_in(o: [bp.json.Field], key: str) -> bool {
+    let i = bp.json.index(o, key)
+    if i == o.len() { return false }
+    match o[i].value {
+        .Bool(b) => b,
+        _ => false,
+    }
+}
+
+priv fn says(o: [bp.json.Field], key: str, want: str) -> bool {
+    let i = bp.json.index(o, key)
+    if i == o.len() { return false }
+    match o[i].value {
+        .Str(s) => s == want,
+        _ => false,
+    }
+}

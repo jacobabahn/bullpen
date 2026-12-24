@@ -1,0 +1,78 @@
+namespace board.model
+
+priv fn config_test_from(v: bp.json.Value) -> Config {
+    let obj = bp.settings.defaults()
+    if bp.json.as_obj(v) is .Some(m) {
+        let fields: Vec<bp.json.Field> = m.to_vec()
+        bp.json.extend(mut obj, fields)
+    }
+    Config.from_obj(obj)
+}
+
+test "the board reads the settings bullpen core layers" {
+    let text = r#"{"merge": "merge", "board_layout": "compact", "coordinators": [{"id": "c1"}, "#
+    text.push(r#"{"id": "c2", "board_others": true}]}"#)
+    let c = config_test_from(board.model.testing.json(text))
+    assert c.merge == "merge"
+    assert c.layout == Layout.Compact
+    assert c.coordinators == ["c1", "c2"]
+    assert c.board_others == ["c2"]
+    assert bp.json.cloned(c.obj, "review_rounds") == .Int(2)
+    // a value of the wrong shape counts as the default
+    let c = config_test_from(board.model.testing.json(
+        r#"{"merge": 3, "review": "yes", "triage_minutes": -1, "coordinators": "c1"}"#))
+    assert c.merge == "rebase"
+    assert c.review == true
+    assert c.triage_minutes == 10
+    assert c.coordinators.is_empty()
+}
+
+test "the bottom gap is a row only while something floats" {
+    assert config_test_from(board.model.testing.json(r#"{}"#)).bottom_gap == 1
+    assert config_test_from(board.model.testing.json(r#"{"workers": "background"}"#)).bottom_gap == 0
+    assert config_test_from(board.model.testing.json(
+        r#"{"workers": "tabs", "reviewers": "float"}"#)).bottom_gap == 1
+    assert config_test_from(board.model.testing.json(
+        r#"{"workers": "tabs", "reviewers": "same"}"#)).bottom_gap == 0
+    assert config_test_from(board.model.testing.json(
+        r#"{"workers": "tabs", "board_bottom_gap": 2}"#)).bottom_gap == 2
+    assert config_test_from(board.model.testing.json(r#"{"board_bottom_gap": 0}"#)).bottom_gap == 0
+}
+
+test "the look is text unless the setting says image and the font is a path when set" {
+    let c = config_test_from(board.model.testing.json(r#"{}"#))
+    assert c.look == Look.Text && c.font.is_none()
+    let c = config_test_from(board.model.testing.json(
+        r#"{"board_look": "image", "board_font": "/fonts/A.ttf"}"#))
+    assert c.look == Look.Image && c.font == .Some("/fonts/A.ttf")
+    assert config_test_from(board.model.testing.json(
+        r#"{"board_look": "pictures", "board_font": ""}"#)).font.is_none()
+    assert config_test_from(board.model.testing.json(r#"{"board_look": "pictures"}"#)).look == Look.Text
+}
+
+test "the text size is the settings and medium when unset or unknown" {
+    assert config_test_from(board.model.testing.json(r#"{}"#)).text_size == TextSize.Medium
+    assert config_test_from(board.model.testing.json(
+        r#"{"board_text_size": "small"}"#)).text_size == TextSize.Small
+    assert config_test_from(board.model.testing.json(
+        r#"{"board_text_size": "large"}"#)).text_size == TextSize.Large
+    assert config_test_from(board.model.testing.json(
+        r#"{"board_text_size": "huge"}"#)).text_size == TextSize.Medium
+}
+
+test "motion is on unless the setting turns it off" {
+    assert config_test_from(board.model.testing.json(r#"{}"#)).motion
+    assert !config_test_from(board.model.testing.json(r#"{"board_motion": false}"#)).motion
+    // the wrong shape: the default
+    assert config_test_from(board.model.testing.json(r#"{"board_motion": "off"}"#)).motion
+}
+
+test "the board's tests read no settings of this machine's" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let c = Config.load("/nonexistent/bullpen-board-test")
+        assert c.obj == bp.settings.defaults()
+        assert c.look == Look.Text && c.layout == Layout.Grouped && c.text_size == TextSize.Medium
+    }
+}

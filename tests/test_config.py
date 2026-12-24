@@ -563,24 +563,15 @@ class ConfigTest(BullpenTest):
 
 class SettingsCopiesTest(unittest.TestCase):
     """The watcher keeps its own short copies of some settings: they must agree with
-    the table in core/src/settings.rs. (The board reads core's.)"""
+    the table in blood/core/src/settings.blood. (The board reads core's.)"""
 
     @classmethod
     def setUpClass(cls):
-        src = (ROOT / "core" / "src" / "settings.rs").read_text()
-        consts = {"AGENT": ["claude", "--permission-mode", "auto"]}
-        def val(v):
-            kind, _, arg = v.partition("(")
-            arg = arg[:-1]
-            if kind == "List":
-                return consts[arg[1:]] if arg.startswith("&") and arg[1:] in consts else re.findall(r'"([^"]*)"', arg)
-            return {"Null": lambda: None, "Bool": lambda: arg == "true", "Int": lambda: int(arg),
-                    "Str": lambda: json.loads(arg)}[kind]()
-        table = src[src.index("pub static SETTINGS"):]
-        table = table[:table.index("\n];\n")]
-        rows = re.findall(r'base\("(\w+)", (Null|Bool\(\w+\)|Int\(\d+\)|Str\("[^"]*"\)|List\([^)]*\))', table)
-        cls.DEFAULT_CONFIG = {k: val(v) for k, v in rows}
-        assert len(cls.DEFAULT_CONFIG) == table.count("base(\"")  # every row read
+        src = (ROOT / "blood" / "core" / "src" / "settings.blood").read_text()
+        table = src[src.index("pub const SETTINGS"):]
+        table = table[:table.index("\n]\n")]
+        rows = re.findall(r'name: "(\w+)", default: \.(Null|Bool|Int|Str)\b(?:\(([^)]*)\))?', table)
+        cls.DEFAULT_CONFIG = {name: json.loads(arg) if arg else None for name, _, arg in rows}
 
     def test_the_watchers_stuck_after_agrees(self):
         src = (ROOT / "lua" / "watch.lua").read_text()

@@ -1,0 +1,9 @@
+/// Tests of read.blood.
+namespace cmd.news.read
+
+test "cursors as Python reads them" {
+    assert py_int(" 12\n") == .Some(12)
+    assert py_int("+1_000") == .Some(1000)
+    assert py_int("-5") == .Some(-5)
+    for bad in ["junk", "", "1__0", "_1", "1.5", "1 2"] { assert py_int(bad) is .None }
+}

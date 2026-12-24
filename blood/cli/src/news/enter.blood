@@ -1,0 +1,65 @@
+/// A line of news typed into a coordinator's input whose Enter failed (Rex types the text and
+/// presses Enter in two steps). It is never typed again: it waits at the head of the
+/// coordinator's outbox, marked, and the next delivery presses Enter if the input box holds
+/// that line and nothing else, or else leaves the box alone and drops it (docs/news.md).
+namespace cmd.news.enter
+
+priv const WAITS_ON_ENTER: str = "\x15"
+
+pub fn mark(line: str) -> str { "$WAITS_ON_ENTER$line" }
+
+pub fn unentered(line: str) -> Option<str> {
+    if line.starts_with(WAITS_ON_ENTER) {
+        let rest: view str = line[WAITS_ON_ENTER.len()..]
+        .Some(rest.to_owned())
+    } else {
+        .None
+    }
+}
+
+priv fn bare(t: str) -> str {
+    let parts: Vec<str> = []
+    for w in bp.rs.words(t) { parts.push(w.to_owned()) }
+    std.text.join(parts, "")
+}
+
+pub fn box_holds_just(typed: str, line: str) -> bool {
+    let clean = bare(line)
+    !clean.is_empty() && bare(typed) == bare(std.text.replace(line, cmd.news.LINE_BREAK, "\n"))
+}
+
+pub fn line_still_waits_on_enter(agent: cmd.host.Agent, outbox: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let raw = try { std.sys.Fs.read(outbox)? } catch {
+        std.sys.IoError { kind: .NotFound, .. } => return false,
+        e => fail bp.io(e),
+    }
+    let text = try { std.text.from_utf8(raw)? } catch {
+        std.Malformed { .. } => fail bp.said("stream did not contain valid UTF-8"),
+    }
+    let line: str = ""
+    let waiting = false
+    for l in bp.text.splitlines(text) {
+        if unentered(l) is .Some(u) {
+            line = u
+            waiting = true
+            break
+        }
+    }
+    if !waiting { return false }
+    let typed = agent.typed_in_box()?
+    let holds = match typed {
+        .Some(t) => box_holds_just(t, line),
+        .None => false,
+    }
+    if holds {
+        let entered: Result<(), bp.Fail> = try { agent.enter()? }
+        if entered is .Err(_) { return true }
+    }
+    let taken = cmd.news.take_lines(outbox)?
+    let rest: Vec<str> = []
+    for l in taken {
+        if unentered(l) is .None { rest.push(l.clone()) }
+    }
+    cmd.news.add_lines(outbox, rest)?
+    false
+}

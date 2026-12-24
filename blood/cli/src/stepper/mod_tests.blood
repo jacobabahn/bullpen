@@ -1,0 +1,40 @@
+/// Tests of mod.blood: the board's g on a tour being written.
+namespace cmd.stepper
+
+priv fn obj(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    if bp.json.parse(text)? is .Dict(o) { o.clone() } else { [] }
+}
+
+test "g on a tour whose writer has just finished leaves it written" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let written = r#"{"id": "BP-1", "status": "ready", "tour": {"state": "written", "commit": "c1"}}"#
+        let repo = cmd.tours.repo_with("pane-written", bp.json.parse(written)?)?
+        // read while the writer still ran: it has since written the tour and ended
+        let pid = cmd.tours.dead_pid()?
+        let old = obj("{\"id\": \"BP-1\", \"status\": \"ready\", \"tour\": {\"state\": \"writing\", \"pid\": $pid}}")?
+        let opener = bp.json.parse(r#"{"session": "s1", "from": "blk1"}"#)?
+        assert !open_once_written(repo, mut old, opener)?
+        assert repo.task("BP-1")? == obj(written)?
+        assert old == obj(written)? // the task as it is, for opening the tour now
+        let _ = try std.sys.Fs.remove_tree(repo.dir)
+    }
+}
+
+test "g on a tour being written asks its writer to open it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let writing = r#"{"id": "BP-1", "status": "ready", "note": "n", "tour": {"state": "writing", "pid": 7}}"#
+        let repo = cmd.tours.repo_with("pane-writing", bp.json.parse(writing)?)?
+        let old = obj(r#"{"id": "BP-1", "status": "review", "tour": {"state": "writing"}}"#)?
+        let opener = bp.json.parse(r#"{"session": "s1", "from": "blk1"}"#)?
+        assert open_once_written(repo, mut old, opener)?
+        let t = repo.task("BP-1")?
+        assert bp.json.compact(bp.json.cloned(t, "tour")) ==
+            r#"{"state":"writing","pid":7,"open":{"session":"s1","from":"blk1"}}"#
+        assert bp.json.s(t, "status") == "ready" && bp.json.s(t, "note") == "n" // not the old copy's
+        let _ = try std.sys.Fs.remove_tree(repo.dir)
+    }
+}

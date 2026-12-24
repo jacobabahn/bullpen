@@ -1,0 +1,80 @@
+namespace bp.text
+
+test "widths as Python" {
+    assert width("幅の広い") == 8
+    assert width("ünïcödé") == 7
+    assert width("e\u{301}") == 1
+    // where unicode-width and Python's unicodedata differ: a zero-width character takes no column
+    assert width("a\u{200b}b") == 2
+    assert char_width(0x200b) == 0
+}
+
+test "splitlines as Python" {
+    assert splitlines("a\r\nb\rc\n\nd\u{2028}e\n") == ["a", "b", "c", "", "d", "e"]
+    assert splitlines("").is_empty()
+    assert splitlines("a\u{b}b\u{c}c\u{1c}d\u{1d}e\u{1e}f\u{85}g\u{2029}\r") == ["a", "b", "c", "d", "e", "f", "g", ""]
+}
+
+test "textwrap as Python" {
+    assert textwrap("one two three four", 9) == ["one two", "three", "four"]
+    assert textwrap("abcdefghijkl xy", 5) == ["abcde", "fghij", "kl xy"]
+    assert textwrap("  lead\tand  more", 6) == ["  lead", "and", "more"]
+    assert textwrap("   ", 4).is_empty()
+}
+
+test "textwrap breaks long words and folds whitespace" {
+    assert textwrap("a-very-long-hyphenated-word here", 10) == ["a-very-lon", "g-hyphenat", "ed-word", "here"]
+    assert textwrap("x   y", 2) == ["x", "y"]
+    assert textwrap("word\n\nnext  line", 20) == ["word  next  line"]
+    assert textwrap("ééééé ü", 3) == ["ééé", "éé", "ü"]
+}
+
+test "fit cuts by columns with an ellipsis" {
+    assert fit("abc", 3) == "abc"
+    assert fit("abcdef", 3) == "ab…"
+    assert fit("幅の広い", 5) == "幅の…"
+    assert fit("abc", 0) == ""
+    assert fit("abc", -2) == ""
+    assert wrap("one two three four", 9, 2) == ["one two", "three …"]
+    assert wrap("", 9, 2) == [""]
+}
+
+test "strip and split use Python's whitespace" {
+    assert strip("\u{1c} a\u{3000}\u{85} ") == "a"
+    assert strip(" \u{1f}") == ""
+    assert split("\u{1f}a b\u{2028}c") == ["a", "b", "c"]
+    assert squash("  a \n\t b ") == "a b"
+    assert lstrip(" a ") == "a "
+    assert rstrip(" a ") == " a"
+    assert upper_first("éa") == "Éa"
+    assert upper_first("ßa") == "SSa"
+    assert upper_first("") == ""
+    assert ljust("é", 3) == "é  "
+    assert rjust("é", 3) == "  é"
+    assert rjust("long", 3) == "long"
+}
+
+test "quote is shlex's" {
+    assert quote("") == "''"
+    assert quote("a-b/c.d_e@f%g+h=i:j,k") == "a-b/c.d_e@f%g+h=i:j,k"
+    assert quote("it's here") == "'it'\"'\"'s here'"
+    assert quote("é") == "'é'"
+    for bad in ["*", ";", "<", "?", "[", "~", "$$", "&", "(", "!", "#"] { assert quote("a$bad") == "'a$bad'" }
+    assert shell_join(["env", "A=b c", "x"]) == "env 'A=b c' x"
+}
+
+test "printable is Python's" {
+    assert printable("abc 宽 é")
+    assert printable("")
+    for c in [0x7u32, 0x9, 0xa, 0x7f, 0xa0, 0xad, 0x200b, 0x2028, 0xe000, 0x378] { assert !is_printable(c) }
+}
+
+test "textwrap indents as Python" {
+    // textwrap.wrap("one two three four five", 12, initial_indent="> ", subsequent_indent="    ")
+    assert textwrap_indent("one two three four five", 12, "> ", "    ") ==
+        ["> one two", "    three", "    four", "    five"]
+    // a word longer than the room left by a wide indent is broken
+    assert textwrap_indent("abcdefgh", 6, "    ", "    ") == ["    ab", "    cd", "    ef", "    gh"]
+    assert textwrap_indent("", 10, "  ", "  ").is_empty()
+    assert textwrap_indent("ab cd", 2, "    ", "    ") == ["    a", "    b", "    c", "    d"]
+}

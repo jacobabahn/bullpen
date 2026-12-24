@@ -1,0 +1,153 @@
+/// Tests of agents.blood: a working task's sub-agents, their badge and their lines.
+namespace board.image.render
+
+priv fn on() -> Canvas { Canvas.new(Grid { cols: 40, cell_w: 10, cell_h: 20 }, .Medium, draw.theme.Theme.dark()) }
+
+priv fn working_row(agents: u64) -> board.ui.rows.TaskRow {
+    board.ui.rows.TaskRow {
+        id: "BP-1", title: "A title long enough to wrap to a second line in this list", mark: .Working, age: "18m",
+        agents: .Some(agents),
+    }
+}
+
+priv fn agent_line(role: str, doing: str) -> board.ui.rows.Row {
+    .Agent(board.ui.rows.AgentRow { role: "$role", doing: "$doing", age: "4m", selected: true })
+}
+
+priv fn sheet(move rows: Vec<board.ui.rows.Row>) -> (Laid, Sheet) needs { bp.Sys } fails { bp.Fail } {
+    let (c, f) = (on(), draw.font.Fonts.builtin())
+    let r = board.ui.rows.Rows { rows, idw: 4 }
+    let laid = lay(r, c, f)
+    let n = r.rows.len()
+    let s = render(r, laid, Cut.rows(0, n, laid.tall(0, n)), c, mut f)?
+    (laid, s)
+}
+
+/// How many pixels are drawn in columns [x0, x1) of row i.
+priv fn inked(s: Sheet, x0: u32, x1: u32, i: u64) -> u64 {
+    let n: u64 = 0
+    for y in s.places[i].y..s.places[i].y + s.places[i].h {
+        for x in x0..x1 { if s.pixmap.pixel(x, y)[3] > 0 { n += 1 } }
+    }
+    n
+}
+
+test "a working tasks title wraps the same with its badge in its ages place or without" {
+    provide { bp.Sys } {
+        let (none, without) = sheet([.Task(working_row(0))])?
+        let (two, with) = sheet([.Task(working_row(2))])?
+        assert none.heights == two.heights && none.lines == two.lines
+        let (w, line) = (without.pixmap.w, on().m.line.to_u32())
+        let right = false
+        for y in 0..line {
+            for x in 0..w {
+                let same = without.pixmap.pixel(x, y)[3] == with.pixmap.pixel(x, y)[3]
+                if x < w * 3 / 4 { assert same } else if x >= w * 7 / 8 && !same { right = true }
+            }
+        }
+        assert right
+    }
+}
+
+test "the selected tasks sub agents are a line each one body line high" {
+    provide { bp.Sys } {
+        let t = board.ui.rows.TaskRow { selected: true, ..working_row(2) }
+        let (laid, s) = sheet(
+            [.Task(t), agent_line("Read the code", "reading render.rs"), agent_line("Write the docs", "")]
+        )?
+        let c = on()
+        assert laid.heights[1] == c.m.body_line.round().to_u32()
+        let right = c.right().to_u32()
+        assert inked(s, c.left().to_u32() + 60, right - 40, 1) > 0
+        assert inked(s, right - 30, right, 2) > 0
+        // a line that's only room draws nothing
+        let (_, room) = sheet([.Task(working_row(1)), .Agent(board.ui.rows.AgentRow {})])?
+        assert inked(room, 0, room.pixmap.w, 1) == 0
+    }
+}
+
+priv fn a_board() -> board.app.App needs { bp.Sys } {
+    let at = bp.timeutil.iso_now()
+    let one = board.model.testing.task("BP-1", "working").with(
+        board.model.testing.json("{\"title\": \"Port the keeper\"}")
+    )
+    one.agents = [
+        board.model.testing.sub("Read the code", "Reading render.rs", at),
+        board.model.testing.sub("Write the docs", "", at)
+    ]
+    let two = board.model.testing.task("BP-2", "working").with(
+        board.model.testing.json("{\"title\": \"Fix the watcher\"}")
+    )
+    let a = board.app.testing.board_of([one, two])
+    a.cfg = board.model.testing.config("{\"board_bottom_gap\": 0}")
+    a.look = .Image
+    a.image = true
+    a
+}
+
+priv fn laid_out(mut a: board.app.App, sel: str) -> board.image.View needs { bp.Sys } {
+    a.sel = .Some("$sel")
+    let _ = board.ui.testing.screen(mut a, 40, 24)
+    a.r#view.clone() ?? bp.never("a view")
+}
+
+/// The sub-agents' lines' roles.
+priv fn roles(rows: board.ui.rows.Rows) -> Vec<str> {
+    let out: Vec<str> = []
+    for r in rows.rows { if r is .Agent(a) { out.push(a.role.clone()) } }
+    out
+}
+
+test "the list under the selected block has its lines room so moving on draws the block alone" {
+    provide { bp.Testing } {
+        let a = a_board()
+        let v = laid_out(mut a, "BP-1")
+        assert roles(v.rows) == ["Read the code", "Write the docs"]
+        assert roles(v.base) == ["", ""]
+        for r in v.base.rows { if r is .Agent(one) { assert one.is_room() } }
+        assert !board.image.pieces.plan(v, on(), draw.font.Fonts.builtin(), .None).whole
+        a.tasks[0].agents[0].doing = "Editing keeper.rs"
+        let changed = laid_out(mut a, "BP-1")
+        assert changed.base == v.base
+        assert changed.rows != v.rows
+        let v = laid_out(mut a, "BP-2")
+        assert roles(v.rows).is_empty() && roles(v.base).is_empty()
+        assert v.rows.rows[1] is .Task(t) && t.id == "BP-1" && t.agents == .Some(2)
+    }
+}
+
+/// A board that has read its one working task, whose worker started these sub-agents.
+priv fn read_board(dir: str, roles: [str]) -> board.app.App needs { bp.Sys } fails { std.sys.IoError } {
+    let (repo, projects) = ("$dir/repo", "$dir/projects")
+    std.sys.Fs.make_dir_all("$repo/tasks")?
+    std.sys.write_text("$repo/tasks/BP-1.json", bp.json.compact_obj(board.model.testing.working("BP-1").obj))?
+    board.model.testing.transcript(projects, roles, bp.timeutil.iso_now())?
+    let a = board.app.App.for_repo(repo, repo, "/nonexistent")
+    a.keeper = bp.chat.keeper.Keeper.new(projects, "$projects/brain")
+    a.read()
+    a
+}
+
+test "render draws the selected tasks sub agents read from its workers transcript" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = bp.Env.var("HOME") ?? ""
+        let none = read_board(dir, [])?
+        assert none.tasks[0].agents.is_empty()
+        let two = read_board(dir, ["Read the code", "Write the docs"])?
+        assert two.tasks[0].agents.len() == 2
+        let body = board.image.metrics.Metrics.of(.Medium, 34).body_line.round().to_u32()
+        for theme in [draw.theme.Theme.dark(), draw.theme.Theme.light()] {
+            board.image.render_board(mut none, 60, theme, "$dir/none.png")?
+            board.image.render_board(mut two, 60, theme, "$dir/two.png")?
+            let more = png_height("$dir/two.png")? - png_height("$dir/none.png")?
+            assert more >= 2 * body && more < 3 * body
+        }
+    }
+}
+
+priv fn png_height(path: str) -> u32 needs { bp.Sys } fails { std.sys.IoError } {
+    let b = std.sys.Fs.read(path)?
+    b[20].to_u32() << 24 | b[21].to_u32() << 16 | b[22].to_u32() << 8 | b[23].to_u32()
+}

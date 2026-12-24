@@ -1,0 +1,317 @@
+namespace cmd.acp.chief
+
+/// A session attached to the chief.
+priv fn attached(w: cmd.acp.fake.World, mut t3: cmd.acp.fake.Client) -> str needs { bp.Sys } {
+    let sid = t3.session_in(w.chief.root)
+    let id = t3.prompt(sid, cmd.acp.marker.attach(ID, w.chief.root))
+    let _ = t3.answer(id)
+    sid
+}
+
+priv fn make_ask(w: cmd.acp.fake.World, id: str) needs { bp.Sys } {
+    let dir = asks_dir(w.chief)
+    assert (try std.sys.Fs.make_dir_all(dir)) is .Ok(_)
+    let a = "{\"id\": \"$id\", \"act\": \"limit\", \"argv\": [\"--clear\"], "
+    a.push("\"command\": \"bullpen limit --clear\", \"repo\": \"proj\", \"folder\": \"/nowhere\", ")
+    a.push("\"task\": \"\", \"coordinator\": \"\", \"status\": \"\", \"rule\": \"clear-limit\", ")
+    a.push("\"why\": \"the limit is over\", \"answer\": null}")
+    assert (try bp.json.write_obj("$dir/$id.json", cmd.acp.fake.o(a))) is .Ok(_)
+}
+
+priv fn answer_elsewhere(w: cmd.acp.fake.World, id: str, said: str) needs { bp.Sys } {
+    let none: Vec<bp.json.Field> = []
+    let a = ask(w.chief, id) ?? none
+    assert !a.is_empty()
+    bp.json.set(mut a, "answer", bp.json.text(said))
+    assert (try bp.json.write_obj("${asks_dir(w.chief)}/$id.json", a)) is .Ok(_)
+}
+
+/// The names of the choices a question gives.
+priv fn options(question: bp.json.Value) -> Vec<str> {
+    let out: Vec<str> = []
+    let one_of = cmd.acp.fake.at(question, "params.requestedSchema.properties.decision.oneOf")
+    if one_of is .List(all) {
+        for o in all { out.push(cmd.acp.fake.text_at(o, "title")) }
+    }
+    out
+}
+
+priv fn chose(choice: str) -> str { "{\"action\": \"accept\", \"content\": {\"decision\": \"$choice\"}}" }
+
+priv fn last_text(a: cmd.acp.fake.Answer) -> str {
+    let all = a.texts()
+    if all.is_empty() { "" } else { all[all.len() - 1].clone() }
+}
+
+/// The bullpen commands the run ran, a line each.
+priv fn ran() -> Vec<str> needs { cmd.acp.fake.Stage } {
+    let out: Vec<str> = []
+    for args in cmd.acp.fake.Stage.ran() { out.push(std.text.join(args.clone(), " ")) }
+    out
+}
+
+/// What was done in the panes, a line each.
+priv fn did() -> Vec<str> needs { cmd.acp.fake.Stage } {
+    let out: Vec<str> = []
+    for d in cmd.acp.fake.Stage.done() { out.push("${d.what} ${d.pane} ${d.words}") }
+    out
+}
+
+/// Attach the chief and start this ask's run: its session, the run's ID, and its question with what
+/// it showed before.
+priv fn asked(w: cmd.acp.fake.World, mut t3: cmd.acp.fake.Client, id: str)
+    -> (str, i64, cmd.acp.fake.Answer) needs { bp.Sys } {
+    let sid = attached(w, mut t3)
+    let run = t3.prompt(sid, cmd.acp.marker.ask(ID, id))
+    let shown = t3.asked()
+    cmd.acp.fake.same(cmd.acp.fake.text_at(shown.it, "method"), "elicitation/create")
+    (sid, run, shown)
+}
+
+/// Note A5 as sent.
+priv fn set_sent(w: cmd.acp.fake.World) needs { bp.Sys } {
+    cmd.acp.map.change(w.chief, ID, { mut e => bp.json.set(mut e, "asks_sent", bp.json.of_strs(["A5"])) })
+}
+
+test "the chief is an agent, its ask a marker of its own" {
+    assert cmd.acp.marker.read("[bullpen ask chief: A3]") == .Ask("A3")
+    assert cmd.acp.marker.read("[bullpen chief] you, in Rex: hi") == .Mirror("chief")
+    assert cmd.acp.marker.read("[bullpen ask BP-1: A3]") == .Typed
+    assert cmd.acp.marker.read("[bullpen ask chief: 3]") == .Typed
+    assert cmd.acp.marker.ask(ID, "A3") == "[bullpen ask chief: A3]"
+}
+
+test "its target is its folder, and its agent is read from its record" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        assert is_it(w.chief) && !is_it(w.repo)
+        if cmd.acp.agent.named(w.chief, ID) is .Some(a) {
+            assert a.title == TITLE && a.whose == .Chief && a.cwd == w.chief.dir && a.agent == .Claude
+            assert a.pane(w.chief) is .Some(pane) && pane.id == "blk-h"
+        } else {
+            assert false
+        }
+        assert cmd.acp.agent.named(w.chief, "BP-1") is .None
+        assert cmd.acp.agent.named(w.repo, ID) is .None
+    }
+}
+
+test "a Claude chief's turn and news reach its thread, and a catch-up shows what T3 missed" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("chief", cmd.acp.fake.turn(1, "what's waiting everywhere?"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = attached(w, mut t3)
+            w.write("chief", cmd.acp.fake.opening(2, "bullpen · BP-1 is ready"))
+            let id = t3.prompt(sid, "[bullpen chief] bullpen: BP-1 is ready")
+            let path = w.transcript("chief")
+            let last = [cmd.acp.fake.stop("t2-stop")]
+            scope {
+                let writer = fork { cmd.acp.fake.append_slowly(path, last, std.time.millis(30)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.all_same(a.commands(), ["make test-2"])
+                cmd.acp.fake.all_same(a.texts(), ["Turn 2 done."])
+            }
+            w.write("chief", cmd.acp.fake.turn(3, "three"))
+            let id = t3.prompt(sid, "[bullpen catch-up chief: 1 turn since 10:00 AM]")
+            let said = std.text.join(t3.answer(id).texts(), "\n")
+            cmd.acp.fake.holds(said.contains("Caught up: 1 turn ran in Rex"))
+            cmd.acp.fake.holds(said.contains("Turn 3 done."))
+            cmd.acp.fake.holds(cmd.acp.map.by_session(w.chief, sid) == .Some(ID))
+        })
+    }
+}
+
+test "an Antigravity chief's turn reaches its thread from its conversation" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.agy("chief")
+        w.write_agy("chief", cmd.acp.fake.agy_turn(1, "what's waiting?"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = attached(w, mut t3)
+            w.write_agy("chief", cmd.acp.fake.agy_opening(2, "bullpen · BP-1 is ready"))
+            let id = t3.prompt(sid, "[bullpen chief] bullpen: BP-1 is ready")
+            let path = w.agy_transcript("chief")
+            let last = [cmd.acp.fake.agy_said(23, "Turn 2 done.")]
+            scope {
+                let writer = fork { cmd.acp.fake.append_slowly(path, last, std.time.millis(40)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.all_same(a.commands(), ["make test-2"])
+                cmd.acp.fake.holds(a.texts().contains("Turn 2 done."))
+            }
+        })
+    }
+}
+
+test "what the person types goes through `chief tell`, and its turn is the run" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("chief", cmd.acp.fake.turn(1, "hi"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = attached(w, mut t3)
+            let id = t3.types(sid, "what's left?")
+            let path = w.transcript("chief")
+            let records = cmd.acp.fake.opening(2, "what's left?")
+            records.push(cmd.acp.fake.stop("t2-stop"))
+            scope {
+                let writer = fork { cmd.acp.fake.append_slowly(path, records, std.time.millis(30)) }
+                let a = t3.answer(id)
+                writer.join_ok()
+                cmd.acp.fake.same(a.stop(), "end_turn")
+                cmd.acp.fake.all_same(ran(), ["chief tell -- what's left?"])
+                // Typed by `chief tell`, not straight into its pane.
+                cmd.acp.fake.holds(did().is_empty())
+                cmd.acp.fake.all_same(a.texts(), ["Turn 2 done."])
+            }
+        })
+    }
+}
+
+test "what `chief tell` refuses isn't sent, and the run says why" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = attached(w, mut t3)
+            let why = "something is half-typed in the chief's input: nothing was typed; try again once it's empty"
+            cmd.acp.fake.Stage.says("chief", false, "bullpen: $why\n")
+            let id = t3.types(sid, "hello")
+            cmd.acp.fake.same(last_text(t3.answer(id)), "_Not sent to chief: $why._")
+        })
+    }
+}
+
+test "a stop in T3 presses Escape in the chief's pane" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        w.write("chief", cmd.acp.fake.turn(1, "go"))
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let sid = attached(w, mut t3)
+            w.write("chief", cmd.acp.fake.opening(2, "two"))
+            let id = t3.prompt(sid, "[bullpen chief] you, in Rex: two")
+            cmd.acp.fake.same(cmd.acp.fake.text_at(t3.next_update(), "sessionUpdate"), "tool_call")
+            t3.cancel(sid)
+            while did().is_empty() { std.time.sleep(std.time.millis(10)) }
+            w.write("chief", [cmd.acp.fake.interrupted("t2-esc")])
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "cancelled")
+            cmd.acp.fake.holds(a.texts().contains("_Interrupted._"))
+            cmd.acp.fake.all_same(did(), ["interrupt blk-h "])
+        })
+    }
+}
+
+test "an ask shows what the chief would do, and yes runs `chief yes`" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        make_ask(w, "A3")
+        cmd.acp.fake.Stage.says("chief", true, "the usage limit is cleared\n")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (_, id, shown) = asked(w, mut t3, "A3")
+            let said = std.text.join(shown.texts(), "")
+            cmd.acp.fake.holds(said.contains("**The chief asks you (A3)**: limit proj"))
+            cmd.acp.fake.holds(said.contains("`bullpen limit --clear`"))
+            cmd.acp.fake.holds(said.contains("Its reason: the limit is over"))
+            cmd.acp.fake.holds(said.contains("Asked under its rule `clear-limit`."))
+            cmd.acp.fake.all_same(options(shown.it), ["Yes", "No"])
+            t3.reply(shown.it, chose("yes"))
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.all_same(ran(), ["chief yes A3"])
+            cmd.acp.fake.same(last_text(a), "**Done.** the usage limit is cleared")
+        })
+    }
+}
+
+test "no runs `chief no`, and dismissing it leaves the ask waiting" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        make_ask(w, "A1")
+        make_ask(w, "A2")
+        cmd.acp.fake.Stage.says("chief", true, "told the chief no to A1\n")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, id, shown) = asked(w, mut t3, "A1")
+            t3.reply(shown.it, chose("no"))
+            let a = t3.answer(id)
+            cmd.acp.fake.all_same(ran(), ["chief no A1"])
+            cmd.acp.fake.same(last_text(a), "**Said no.** told the chief no to A1")
+            let id = t3.prompt(sid, cmd.acp.marker.ask(ID, "A2"))
+            let shown = t3.asked()
+            t3.reply(shown.it, "{\"action\": \"decline\"}")
+            let a = t3.answer(id)
+            // Nothing ran.
+            cmd.acp.fake.holds(ran().len() == 1)
+            cmd.acp.fake.holds(last_text(a).starts_with("A2 still waits"))
+        })
+    }
+}
+
+test "an ask answered elsewhere takes the question away" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        make_ask(w, "A4")
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, id, _) = asked(w, mut t3, "A4")
+            answer_elsewhere(w, "A4", "yes")
+            let a = t3.answer(id)
+            cmd.acp.fake.same(a.stop(), "end_turn")
+            cmd.acp.fake.same(last_text(a), "_A4 was answered elsewhere (yes): this question is gone._")
+            cmd.acp.fake.holds(ran().is_empty())
+            let id = t3.prompt(sid, cmd.acp.marker.ask(ID, "A4"))
+            cmd.acp.fake.same(last_text(t3.answer(id)), "_Not asked: A4 was answered already (yes)._")
+        })
+    }
+}
+
+test "an ask T3 cut off is asked again, and one the person stopped isn't" {
+    provide { cmd.acp.fake.Staged } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let w = cmd.acp.fake.World.new(env)?
+        make_ask(w, "A5")
+        set_sent(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let _ = asked(w, mut t3, "A5")
+        })
+        // T3 went away: asked again once it's back.
+        assert bp.json.strs(cmd.acp.map.entry(w.chief, ID), "asks_sent").is_empty()
+        set_sent(w)
+        let t3 = cmd.acp.fake.Client.new()?
+        let _ = cmd.acp.fake.serving(w, mut t3, cmd.acp.reload.Carry.none(), { mut t3 =>
+            let (sid, id, _) = asked(w, mut t3, "A5")
+            t3.cancel(sid)
+            cmd.acp.fake.same(t3.answer(id).stop(), "cancelled")
+            cmd.acp.fake.all_same(bp.json.strs(cmd.acp.map.entry(w.chief, ID), "asks_sent"), ["A5"])
+        })
+    }
+}

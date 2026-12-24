@@ -3,8 +3,10 @@
 //! off, cli/src/saves.rs);
 //! finding the repo a command is about; and the panes bullpen knows (<state>/blocks).
 
+use crate::closed;
 use crate::config::{self, inherited_config, load_config, read_own};
 use crate::fail::{fail, Res};
+use crate::git_files;
 use crate::json::{self, s, truthy, Obj};
 use crate::paths::{home_path, safe, state};
 use crate::proc::{git, run};
@@ -204,6 +206,12 @@ impl Repo {
         Ok(out)
     }
 
+    pub fn open_tasks(&self) -> Res<Vec<Obj>> {
+        let mut out = closed::tasks(&self.dir).into_iter().collect::<Res<Vec<Obj>>>()?;
+        out.sort_by_key(task_num);
+        Ok(out)
+    }
+
     /// Write the task, stamped with when it was updated and, when its
     /// status changed (or it has no since), when it entered it; a new status drops
     /// its note, stuck and auto_wait. Returns the task as it was saved before ({} for
@@ -251,6 +259,9 @@ pub fn repo_root() -> Res<PathBuf> {
 
 /// repo_root, for the git repo around path.
 pub fn repo_root_of(path: &Path) -> Res<PathBuf> {
+    if let Some(common) = git_files::common_dir(path) {
+        return Ok(root_of(common));
+    }
     let path = path.display().to_string();
     let p = run(
         &[
@@ -266,12 +277,15 @@ pub fn repo_root_of(path: &Path) -> Res<PathBuf> {
     if !p.ok() {
         return fail("not in a git repository");
     }
-    let common = PathBuf::from(strip(&p.stdout));
+    Ok(root_of(PathBuf::from(strip(&p.stdout))))
+}
+
+fn root_of(common: PathBuf) -> PathBuf {
     let is_git = common.file_name().is_some_and(|n| n == ".git");
-    Ok(match common.parent() {
+    match common.parent() {
         Some(parent) if is_git => parent.to_path_buf(),
         _ => common,
-    })
+    }
 }
 
 fn block_path(block: &str) -> PathBuf {

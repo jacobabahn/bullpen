@@ -1,0 +1,460 @@
+/// Idle pickup (docs/backlog.md): with `pickup` on, bullpen starts the backlog's next
+/// kept item by itself when there's room, under caps. It runs after a save that frees
+/// a slot (after the run queue, saves.blood), after `later` changes the list, and from the
+/// watcher's timer (`_pickup`, while <state>/pickup exists). One start a run at most.
+///
+/// An item with a brief starts as a task `started_by: itself`, kept for the person to
+/// accept (unless pickup_auto_accept), with pickup_model if set. One without a brief
+/// asks the coordinators for one, once a room; with none running, the next item that
+/// has a brief starts instead. An ask nobody answers in BRIEF_WAIT is told to the person,
+/// once; the list's order still holds. pickup.json in the repo's state folder holds what
+/// a room has asked for (and when), what pickup waits for, whether the person was told
+/// and whether pickup is paused, so each is said once.
+namespace cmd.backlog.pickup
+
+/// What `started_by` says on a task pickup started.
+pub const ITSELF: str = "itself"
+
+/// A self-started task waiting for the person: pickup pauses at pickup_waiting of them.
+priv const WAITS_FOR_YOU: [str; 4] = ["ready", "finished", "needs", "stopped"]
+
+/// How long pickup waits for a coordinator's brief before it tells the person: long
+/// enough to read the item and write one, short of a forgotten afternoon.
+priv const BRIEF_WAIT: f64 = 30.0 * 60.0
+
+/// <state>/pickup: exists while some repo has pickup on and a kept item, so the
+/// watcher's timer only calls `_pickup` then.
+pub fn flag() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "pickup") }
+
+priv fn state_path(repo: bp.repo.Repo) -> str { std.path.join(repo.dir, "pickup.json") }
+
+priv fn on(repo: bp.repo.Repo) -> bool { bp.json.yes(repo.cfg, "pickup") }
+
+priv fn num(repo: bp.repo.Repo, key: str) -> i64 {
+    let d: Option<i64> = match bp.settings.setting(key) {
+        .Some(s) => bp.json.as_i64(bp.settings.Setting.default_value(s)),
+        .None => .None,
+    }
+    let given: Option<i64> = if bp.json.at(repo.cfg, key) is .Some(v) {
+        bp.json.as_i64(v)
+    } else {
+        .None
+    }
+    if given is .Some(n) { return n }
+    if d is .Some(n) { return n }
+    0
+}
+
+/// The kept items pickup may start, in list order.
+priv fn kept(b: bp.backlog.Backlog) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    for i in b.open() {
+        if bp.json.s(i, "state") == "kept" { out.push(i.to_vec()) }
+    }
+    out
+}
+
+priv fn self_started(tasks: [Vec<bp.json.Field>]) -> Vec<[bp.json.Field]> from { tasks } {
+    let out: Vec<[bp.json.Field]> = []
+    for i in 0..tasks.len() {
+        if bp.json.s(tasks[i], "started_by") == ITSELF && !bp.task.is_closed(bp.json.s(tasks[i], "status")) {
+            out.push(tasks[i].view_of())
+        }
+    }
+    out
+}
+
+/// How many tasks pickup made on day (local, "2026-12-08"), closed ones too: the budget counts
+/// them all.
+pub fn started_on(tasks: [Vec<bp.json.Field>], day: str) -> i64 needs { bp.Sys } {
+    let count: i64 = 0
+    for t in tasks {
+        if bp.json.s(t, "started_by") != ITSELF { continue }
+        if bp.timeutil.parse(bp.json.s(t, "created")) is .Some(c) && bp.timeutil.day(c) == day {
+            count += 1
+        }
+    }
+    count
+}
+
+@derive(Eq)
+pub enum Held {
+    /// a task needs the person (needs or stopped): new work waits for their answer
+    Needed
+    /// pickup_waiting self-started tasks wait for the person (their IDs)
+    Paused { ids: Vec<str> }
+    /// no room: max_running tasks work, or pickup_running self-started ones work or are in review
+    NoRoom
+    /// pickup_per_day tasks were started today
+    Spent
+}
+
+/// What holds pickup back: the settings max_running, pickup_running, pickup_waiting and
+/// pickup_per_day.
+pub struct Caps {
+    pub max_running: i64
+    pub running: i64
+    pub waiting: i64
+    pub per_day: i64
+}
+
+/// The caps, from the tasks as they are: what holds pickup back, or None (it may start one).
+pub fn held(tasks: [Vec<bp.json.Field>], caps: Caps, today: str) -> Option<Held> needs { bp.Sys } {
+    for t in tasks {
+        if bp.task.needs_you(bp.json.s(t, "status")) { return .Some(.Needed) }
+    }
+    let paused = pile(tasks, caps.waiting)
+    if (move paused) is .Some(ids) {
+        return .Some(.Paused { ids })
+    }
+    let working: i64 = 0
+    for t in tasks {
+        if bp.json.s(t, "status") == "working" { working += 1 }
+    }
+    let busy: i64 = 0
+    for t in self_started(tasks) {
+        let st = bp.json.s(t, "status")
+        if st == "working" || st == "review" { busy += 1 }
+    }
+    if working >= caps.max_running || busy >= caps.running {
+        return .Some(.NoRoom)
+    }
+    if started_on(tasks, today) >= caps.per_day {
+        return .Some(.Spent)
+    }
+    .None
+}
+
+/// The self-started tasks that wait for the person, if there are pickup_waiting of them:
+/// whatever else holds pickup back, the pause lasts until this pile is gone.
+priv fn pile(tasks: [Vec<bp.json.Field>], waiting: i64) -> Option<Vec<str>> {
+    let waits: Vec<str> = []
+    for t in self_started(tasks) {
+        let st = bp.json.s(t, "status")
+        let waits_for = false
+        for w in WAITS_FOR_YOU {
+            if w == st { waits_for = true }
+        }
+        if waits_for { waits.push(bp.json.s(t, "id").to_owned()) }
+    }
+    if waits.len().to_i64() >= waiting { .Some(waits) } else { .None }
+}
+
+priv fn caps(repo: bp.repo.Repo) -> Caps {
+    Caps {
+        max_running: num(repo, "max_running"),
+        running: num(repo, "pickup_running"),
+        waiting: num(repo, "pickup_waiting"),
+        per_day: num(repo, "pickup_per_day"),
+    }
+}
+
+/// "BP-1", "BP-1 and BP-2", "BP-1, BP-2 and BP-3".
+priv fn and_list(ids: [str]) -> str {
+    if ids.is_empty() { return "" }
+    if ids.len() == 1 { return ids[0].clone() }
+    let rest: Vec<str> = []
+    for i in 0..ids.len() - 1 { rest.push(ids[i].clone()) }
+    "${std.text.join(rest, ", ")} and ${ids[ids.len() - 1]}"
+}
+
+/// Run f on pickup.json, under its lock, and write it back. Two pickups at once would
+/// both see room: while one runs (a worktree's setup can take minutes) the other does
+/// nothing, as the room it would see is the one being taken.
+priv fn with_state(
+    repo: bp.repo.Repo,
+    f: |mut Vec<bp.json.Field>| -> Result<(), bp.Fail>,
+) -> () needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(repo.dir)?
+    let got = try { bp.lock.try_lock(std.path.join(repo.dir, "pickup.lock"))? } catch { e => fail bp.io(e) }
+    if (move got) is .Some(held) {
+        defer bp.lock.release(move held)
+        let none: Vec<bp.json.Field> = []
+        let st = bp.json.read_obj(state_path(repo))? ?? none
+        let out = f(mut st)
+        try { bp.json.write_obj(state_path(repo), st)? } catch { e => fail bp.io(e) }
+        out?
+    }
+}
+
+/// The news a pickup line goes out as: about the repo, not one task (the task's ID in
+/// the log is the item's or the task's).
+priv fn say(
+    repo: bp.repo.Repo,
+    about: [bp.json.Field],
+    kind: cmd.news.kind.Kind,
+    text: str,
+) -> () needs { bp.Sys } fails { bp.Fail } {
+    cmd.news.news(repo, about, kind, text, cmd.news.Opts { everyone: true })?
+}
+
+/// Pickup, once, in this repo: start the next item if there's room. Whether pickup still
+/// has something to look at here (on, with a kept item): the timer's flag stays then.
+pub fn pickup(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
+    if !on(repo) { return false }
+    let items = kept(bp.backlog.load(repo)?)
+    if items.is_empty() { return false }
+    bp.files.make_dirs(bp.paths.state())?
+    cmd.news.touch(flag())?
+    with_state(repo, { mut st => try run(repo, mut st, items) })?
+    true
+}
+
+priv fn run(
+    repo: bp.repo.Repo,
+    mut st: Vec<bp.json.Field>,
+    items: [Vec<bp.json.Field>],
+) -> () needs { bp.Sys } fails { bp.Fail } {
+    let tasks = repo.tasks()?
+    let today = bp.timeutil.day(bp.timeutil.now())
+    let limits = caps(repo)
+    let held = held(tasks, limits, today)
+    let _ = bp.json.remove(mut st, "waits")
+    if held is .Some(.Paused { ids }) && !bp.json.yes(st, "paused") {
+        bp.json.set(mut st, "paused", .Bool(true))
+        let text = "Pickup paused: ${and_list(ids)} wait for you"
+        let first = repo.task(ids[0])?
+        let told = "Pickup paused: ${and_list(ids)} wait for a look. Tell the person: it goes on once they have looked"
+        say(repo, first, .PickupAsk, told)?
+        cmd.notifications.tell_person(repo, first, text)
+    } else if pile(tasks, limits.waiting) is .None {
+        let _ = bp.json.remove(mut st, "paused")
+    }
+    if held == .Some(.Spent) && bp.json.s(st, "spent") != today {
+        bp.json.set(mut st, "spent", bp.json.text(today))
+        let text = "Pickup started its ${num(repo, "pickup_per_day")} for today (pickup_per_day): "
+        let text = text.concat("the backlog waits for tomorrow, nothing to do")
+        say(repo, item_as_task(items[0]), .Pickup, text)?
+    }
+    if held == .Some(.NoRoom) {
+        forget_asks(mut st)
+    }
+    let empty: Vec<bp.json.Field> = []
+    if held.is_some() || cmd.limit_scope.holding_worker(repo, empty)?.is_some() {
+        return
+    }
+    let session = cmd.coordinators.session_for(repo, .None)?
+    if session.is_empty() { return }
+    for item in items {
+        if bp.json.yes(item, "skipped") { continue }
+        let id = bp.json.s(item, "id").to_owned()
+        if bp.json.yes(item, "brief") {
+            forget_asks(mut st)
+            clear_skips(repo)?
+            return start(repo, item, session)?
+        }
+        let about = item_as_task(item)
+        if asked_at(st, id) is .None {
+            note_ask(mut st, id)
+            let text = "Room for one from the backlog: $id ${bp.json.s(item, "title")}. Write its brief "
+            let text = text.concat("and give it with `bullpen later $id --brief-file <f>` (pickup then starts it), or ")
+            let text = text.concat("`bullpen later $id --skip \"why\"`")
+            say(repo, about, .PickupAsk, text)?
+        }
+        let seen = cmd.coordinators.sees_to(repo, about)?
+        if !seen.is_empty() {
+            bp.json.set(mut st, "waits", bp.json.text(id))
+            return unanswered(repo, mut st, item)?
+        }
+    }
+}
+
+/// When the room asked for item's brief, if it did.
+priv fn asked_at(st: [bp.json.Field], id: str) -> Option<str> {
+    let asked = bp.json.obj(st, "asked")
+    let v = bp.json.at(asked, id) ?? { return .None }
+    if v is .Str(s) { .Some(s.clone()) } else { .None }
+}
+
+/// Note that the room asked for id's brief, now.
+priv fn note_ask(mut st: Vec<bp.json.Field>, id: str) needs { bp.Sys } {
+    let asked = bp.json.obj(st, "asked").to_vec()
+    bp.json.set(mut asked, id, .Str(bp.timeutil.iso_now()))
+    bp.json.set(mut st, "asked", .Dict(asked))
+}
+
+/// A room's asks end with it (a start, or the room taken): the next room asks again.
+priv fn forget_asks(mut st: Vec<bp.json.Field>) {
+    let _ = bp.json.remove(mut st, "asked")
+    let _ = bp.json.remove(mut st, "told")
+}
+
+/// An ask unanswered for BRIEF_WAIT: tell the person, once, that the item waits for a
+/// brief. Pickup doesn't go past it: the list's order is the person's, so they (or the
+/// coordinator) brief it, skip it or move it.
+priv fn unanswered(
+    repo: bp.repo.Repo,
+    mut st: Vec<bp.json.Field>,
+    item: [bp.json.Field],
+) -> () needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(item, "id")
+    let at = asked_at(st, id) ?? { return }
+    let told = bp.json.strs(st, "told")
+    let already = false
+    for t in told {
+        if t == id { already = true }
+    }
+    if bp.timeutil.seconds_since(at, .None) < BRIEF_WAIT || already {
+        return
+    }
+    told.push(id.to_owned())
+    bp.json.set(mut st, "told", bp.json.of_strs(told))
+    let when: str = if bp.timeutil.parse(at) is .Some(t) {
+        bp.timeutil.clock(t, .None)
+    } else {
+        at.clone()
+    }
+    let text = "Pickup waits for a brief for $id (asked at $when): give it with "
+    let text = text.concat("`bullpen later $id --brief-file <f>`, or ")
+    let text = text.concat("`bullpen later $id --skip \"why\"` to pass over it")
+    let about = item_as_task(item)
+    say(repo, about, .PickupAsk, text)?
+    cmd.notifications.tell_person(repo, about, text)
+}
+
+/// For news about an item: its ID, and its coordinator if one added it.
+priv fn item_as_task(item: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let t: Vec<bp.json.Field> = []
+    bp.json.set(mut t, "id", .Str(bp.json.s(item, "id").to_owned()))
+    let by = bp.json.s(item, "by")
+    let is_coord = by.starts_with("c")
+    if is_coord {
+        for i in 1..by.len() {
+            if !std.text.is_ascii_digit(by.byte(i)) {
+                is_coord = false
+                break
+            }
+        }
+    }
+    if is_coord {
+        bp.json.set(mut t, "coordinator", .Str(by.to_owned()))
+    }
+    t
+}
+
+/// A skip lasts until pickup starts the next item.
+priv fn clear_skips(repo: bp.repo.Repo) -> () needs { bp.Sys } fails { bp.Fail } {
+    bp.backlog.change(repo, { mut b =>
+        for i in 0..b.items.len() {
+            let _ = bp.json.remove(mut b.items[i], "skipped")
+        }
+    })?
+}
+
+/// The add flags a self-started task gets: kept for the person (unless
+/// pickup_auto_accept), and pickup_model.
+priv fn flags(repo: bp.repo.Repo) -> Vec<str> {
+    let first: str = if bp.json.yes(repo.cfg, "pickup_auto_accept") {
+        "--auto-accept"
+    } else {
+        "--no-auto-accept"
+    }
+    let out: Vec<str> = [first]
+    let model = bp.json.s(repo.cfg, "pickup_model")
+    if !model.is_empty() {
+        out.push("--model")
+        out.push(model.to_owned())
+    }
+    out
+}
+
+/// Make the item a task and start its worker, with one news line either way.
+priv fn start(repo: bp.repo.Repo, item: [bp.json.Field], session: str) -> () needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(item, "id").to_owned()
+    let tid = cmd.backlog.start.make_task(repo, id, .None, ITSELF, flags(repo))?
+    let t = repo.task(tid)?
+    let started = try cmd.start.launch.start_task(repo, mut t, session, .None)
+    match started {
+        .Ok(false) => {},
+        .Ok(true) => {
+            let text = "$tid started by itself from the backlog ($id: ${bp.json.s(item, "title")})"
+            say(repo, t, .Started, text)?
+        },
+        .Err(e) => {
+            let text = "$id is $tid now, but it didn't start: ${bp.task.clip("$e", 200)}. "
+            let text = text.concat("`bullpen start $tid` tries again")
+            say(repo, t, .PickupAsk, text)?
+        },
+    }
+}
+
+/// The line `later` ends with while pickup is on: what it waits for, if anything.
+pub fn status_line(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if !on(repo) { return .None }
+    let tasks = repo.tasks()?
+    let today = bp.timeutil.day(bp.timeutil.now())
+    let made = started_on(tasks, today)
+    let per_day = num(repo, "pickup_per_day")
+    let waits = waits_for(repo)?
+    let why: str = match held(tasks, caps(repo), today) {
+        .Some(.Paused { ids }) => "paused: ${and_list(ids)} wait for you",
+        .Some(.Needed) => "waits: a task needs you",
+        .Some(.NoRoom) => "waits for room",
+        .Some(.Spent) => "done for today ($made of $per_day started)",
+        .None => {
+            let empty: Vec<bp.json.Field> = []
+            if cmd.limit_scope.holding_worker(repo, empty)? is .Some(hold) {
+                "waits: ${cmd.limit_scope.reached(hold.scope, hold.lim)}"
+            } else if waits is .Some(w) {
+                w.clone()
+            } else {
+                "on ($made of $per_day started today)"
+            }
+        },
+    }
+    let out: Option<str> = .Some("Pickup $why")
+    out
+}
+
+/// What pickup waits for a brief for, if it does: "waits for a brief for L7 (asked at
+/// 3:00 PM)". Only while the item is still the kept one with no brief.
+priv fn waits_for(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let none: Vec<bp.json.Field> = []
+    let st = bp.json.read_obj(state_path(repo))? ?? none
+    let id = bp.json.s(st, "waits")
+    let b = bp.backlog.load(repo)?
+    let still = false
+    for i in b.open() {
+        if bp.json.s(i, "id") == id && bp.json.s(i, "state") == "kept"
+            && !bp.json.yes(i, "brief") && !bp.json.yes(i, "skipped") {
+            still = true
+            break
+        }
+    }
+    if !still { return .None }
+    let when: Option<str> = if asked_at(st, id) is .Some(a) {
+        if bp.timeutil.parse(a) is .Some(t) { .Some(bp.timeutil.clock(t, .None)) } else { .None }
+    } else {
+        .None
+    }
+    if when is .Some(w) {
+        .Some("waits for a brief for $id (asked at $w)")
+    } else {
+        .Some("waits for a brief for $id")
+    }
+}
+
+/// Run pickup once the command's own work is done (saves.later).
+pub fn soon(repo: bp.repo.Repo) needs { bp.Sys } {
+    if !on(repo) { return }
+    let root = repo.root_str()
+    cmd.saves.later(.Pickup { root })
+}
+
+/// `_pickup`: the watcher's timer. Pickup in every repo; the flag goes once none has
+/// anything for it.
+pub fn cmd_pickup(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_pickup", argv, [])?
+    let any = false
+    for repo in bp.repo.known_repos()? {
+        let result = try pickup(repo)
+        match result {
+            .Ok(wants) => any = any || wants,
+            .Err(e) => cmd.lines.eprintln("bullpen: ${repo.name()}: $e"),
+        }
+    }
+    if !any {
+        bp.files.remove(flag())?
+    }
+    0
+}

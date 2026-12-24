@@ -1,0 +1,109 @@
+/// Turns as Antigravity 1.5.27 draws them, captured from a real `agy` in a scratch folder.
+namespace cmd.screen.agy_turn
+
+priv const RULE: str = "────────────────────────────────────────"
+
+priv fn input(name: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text("../cli/src/screen/tests/input/$name")?
+    } catch {
+        std.sys.IoError { .. } => {
+            assert false
+            return ""
+        },
+        std.Malformed { .. } => {
+            assert false
+            return ""
+        },
+    }
+}
+
+priv fn over_box(line: str, foot: str) -> str {
+    "I looked at it.\n$line\n$RULE\n>\n$RULE\n$foot\n"
+}
+
+test "a turn runs while its footer says esc to cancel whatever runs in the background" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let screens: Vec<str> = [
+            input("agy_working.txt"),
+            input("agy_working_tasks.txt"),
+            input("agy_working_draft.txt"),
+        ]
+        for screen in screens {
+            assert runs(screen) == .Some(true)
+        }
+        assert runs(input("agy_tasks_idle.txt")) == .Some(false)
+        let draft = "$RULE\n> half typed\n$RULE\n                Gemini 4 Neon · high · 1 task(s) · /tasks\n"
+        assert runs(draft) == .Some(false)
+        assert runs("$RULE\n>\n$RULE\n") == .None
+        assert runs("esc to cancel\n") == .None
+    }
+}
+
+test "its working line says the step it names its thought or that it waits" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert doing(input("agy_working.txt")) == .Some(.Waiting)
+        assert doing(input("agy_working_tasks.txt")) == .Some(.Waiting)
+        assert doing(input("agy_working_draft.txt")) == .Some(.Waiting)
+        let foot = "esc to cancel     Gemini 4 Neon · high"
+        assert doing(over_box("⣯  Running command... 5s", foot)) == .Some(.Step("Running command"))
+        assert doing(over_box("⣷  Editing files...", foot)) == .Some(.Step("Editing files"))
+        assert doing(over_box("⡿  Generating...", foot)) == .Some(.Waiting)
+        let thought = "⣷  Initial check identifies 91 as $7 \\times 13$, confirming it is composite. "
+        thought.push("Testing small prime divisors up to $\\sqrt{97}$ leaves no rem...")
+        assert doing(over_box(thought, foot)) == .Some(.Thinking)
+        assert doing(over_box("⣟  Weighing the two fixes", foot)) == .Some(.Thinking)
+        let tipped = over_box("⣽  Running command... 5s\n└ Tip: Use /model to switch between available models.", foot)
+        assert doing(tipped) == .Some(.Step("Running command"))
+        assert doing(over_box("  The command finished.", foot)) == .None
+        assert doing(over_box("● Running (sleep 4) (ctrl+o to expand)", foot)) == .None
+        assert doing(input("agy_tasks_idle.txt")) == .None
+        assert doing("⣯  Running command... 5s\n") == .None
+    }
+}
+
+priv fn plain(name: str) -> str needs { std.sys.Fs } {
+    let screen = input(name)
+    cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen))
+}
+
+test "a turn with messages queued runs and its working line is over them" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in [
+            "agy_queued.vt",
+            "agy_queued_draft.vt",
+            "agy_queued_lines.vt",
+            "agy_sending.vt",
+        ] {
+            assert runs(plain(name)) == .Some(true)
+            assert cmd.screen.agy.state(plain(name)) == .Some("working")
+        }
+        assert doing(plain("agy_queued.vt")) == .Some(.Step("Running command"))
+        assert doing(plain("agy_queued_lines.vt")) == .Some(.Step("Running command"))
+    }
+}
+
+test "no turn runs while its feedback survey shows" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let survey = input("agy_survey.txt")
+        assert runs(survey) == .Some(false)
+        assert doing(survey) == .None
+    }
+}
+
+test "a turn over while its sub agents run has ended" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let screen = input("agy_subagents_idle.txt")
+        assert runs(screen) == .Some(false)
+    }
+}

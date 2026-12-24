@@ -1,0 +1,42 @@
+namespace cmd.rex.labels
+
+priv fn b(label: str) -> Vec<bp.json.Field> { [bp.json.of("label", bp.json.text(label))] }
+
+test "a label is found whatever its mark and hint" {
+    let labels: Vec<str> = [
+        "bullpen: BP-3",
+        "bullpen: BP-3 · ctrl+esc hides",
+        "bullpen: BP-3 ● · ctrl+esc hides",
+        "bullpen: BP-3 ✓",
+        "bullpen: BP-3 · 1 agent · ctrl+esc hides",
+        "bullpen: BP-3 · 12 agents",
+    ]
+    for l in labels { assert is_label(b(l), "bullpen: BP-3") }
+    assert !is_label(b("bullpen: BP-3 review"), "bullpen: BP-3")
+    assert is_label(b("bullpen: BP-3 review ●"), "bullpen: BP-3 review")
+    assert !is_label(b(""), "")
+    assert !is_label([], "bullpen: BP-3")
+}
+
+test "only a mark's own words are taken for one" {
+    assert found_by("bullpen: BP-3 · some agents") == "bullpen: BP-3 · some agents"
+    assert found_by("bullpen: BP-3 · 2 tasks") == "bullpen: BP-3 · 2 tasks"
+    assert found_by("bullpen: BP-3 ·  agents") == "bullpen: BP-3 ·  agents"
+    assert found_by("bullpen: proj board") == "bullpen: proj board"
+}
+
+test "a mark goes between what it's found by and the hint" {
+    assert label("bullpen: BP-3", .Some(.Needs), true) == "bullpen: BP-3 ● · ctrl+esc hides"
+    assert label("bullpen: BP-3", .Some(.Ready), false) == "bullpen: BP-3 ✓"
+    assert label("bullpen: BP-3", .Some(.Agents(1)), false) == "bullpen: BP-3 · 1 agent"
+    assert label("bullpen: BP-3", .None, true) == "bullpen: BP-3 · ctrl+esc hides"
+}
+
+test "a new mark replaces the old and keeps the hint as it was" {
+    let now = "bullpen: BP-3 · 2 agents · ctrl+esc hides"
+    assert remarked(now, .Some(.Agents(3))) == "bullpen: BP-3 · 3 agents · ctrl+esc hides"
+    assert remarked(now, .Some(.Needs)) == "bullpen: BP-3 ● · ctrl+esc hides"
+    assert remarked(now, .None) == "bullpen: BP-3 · ctrl+esc hides"
+    assert remarked("bullpen: BP-3", .Some(.Ready)) == "bullpen: BP-3 ✓"
+    assert remarked("bullpen: BP-3 ✓", .Some(.Ready)) == "bullpen: BP-3 ✓"
+}

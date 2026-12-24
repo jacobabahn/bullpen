@@ -1,0 +1,349 @@
+/// Which copy of bullpen a repository's coordinator uses, and what another copy leaves
+/// alone there.
+///
+/// There can be several checkouts of bullpen on a machine (the installed one, a worktree
+/// of it on another branch), each with its own build, watch.lua and prompts, all sharing
+/// one state folder. `up` records in each coordinator the copy it was started from
+/// (c["bullpen"]: that copy's folder; the coordinator's agent was told that copy's
+/// `bin/bullpen`). That copy is the repository's: the watcher runs from it (watcher.rs),
+/// and guide changes are told from it (guide.rs). A command run there by another copy
+/// does its own work, notes that it ran (<repo's state>/other-copy.json), and doctor
+/// says so while the two differ in source (`copy`), with which is older.
+namespace cmd.copies
+
+/// The copy of bullpen coordinator c was started from, or None for one started before
+/// `up` recorded it.
+pub fn copy_of(c: [bp.json.Field]) -> Option<str> {
+    let p = bp.json.s(c, "bullpen")
+    if p.is_empty() { .None } else { .Some(p.to_owned()) }
+}
+
+/// The repository's copy: its primary coordinator's. None with no coordinator, or one
+/// whose copy isn't recorded.
+pub fn coordinator_copy(repo: bp.repo.Repo) -> Option<str> {
+    match cmd.coordinators.primary(repo) {
+        .Some(c) => copy_of(c),
+        .None => .None,
+    }
+}
+
+/// Is copy the one some coordinator of the repo was started from (the first or a later one)?
+pub fn a_coordinators(repo: bp.repo.Repo, copy: str) -> bool needs { bp.Sys } {
+    for c in cmd.coordinators.coordinators(repo) {
+        if copy_of(c) is .Some(cc) && same(cc, copy) { return true }
+    }
+    false
+}
+
+/// The later coordinators recorded with another copy than the first's: "; c2 uses ~/wt/bullpen".
+priv fn others(repo: bp.repo.Repo, first: str) -> str needs { bp.Sys } {
+    let out = ""
+    let cs = cmd.coordinators.coordinators(repo)
+    for i in 1..cs.len() {
+        let c = cs[i]
+        if copy_of(c) is .Some(copy) && !same(copy, first) {
+            out.push("; ${bp.json.s(c, "id")} uses $copy")
+        }
+    }
+    out
+}
+
+pub fn same(a: str, b: str) -> bool needs { bp.Sys } {
+    let a_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(a))
+    let ca: str = if a_got is .Ok(_) {
+        std.sys.Fs.resolve(a) ?? a.clone()
+    } else {
+        a.clone()
+    }
+    let b_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(b))
+    let cb: str = if b_got is .Ok(_) {
+        std.sys.Fs.resolve(b) ?? b.clone()
+    } else {
+        b.clone()
+    }
+    ca == cb
+}
+
+/// Is the copy still there: its entry and its watcher?
+pub fn there(copy: str) -> bool needs { bp.Sys } {
+    let bin_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(copy, "bin/bullpen")))
+    let bin_ok = match bin_got {
+        .Ok(st) => st.kind is .File,
+        .Err(_) => false,
+    }
+    if !bin_ok { return false }
+    let lua_got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(std.path.join(copy, "lua/watch.lua")))
+    match lua_got {
+        .Ok(st) => st.kind is .File,
+        .Err(_) => false,
+    }
+}
+
+/// Is coordinator c this copy's? One whose copy isn't recorded counts as ours.
+pub fn ours(c: [bp.json.Field]) -> bool needs { bp.Sys } {
+    match copy_of(c) {
+        .None => true,
+        .Some(copy) => same(copy, bp.paths.home()),
+    }
+}
+
+/// Coordinator c uses this copy (`up` started it, or ran in its pane with --here).
+pub fn record(mut c: Vec<bp.json.Field>) needs { bp.Sys } {
+    bp.json.set(mut c, "bullpen", .Str(bp.paths.home()))
+}
+
+/// `up`: a coordinator from before copies were recorded is taken to use the copy that
+/// runs `up`.
+pub fn record_unrecorded(mut repo: bp.repo.Repo) needs { bp.Sys } {
+    let cfg = std.mem.take(mut repo.cfg)
+    for i in 0..cfg.len() {
+        if cfg[i].key != "coordinators" { continue }
+        match cfg[i].value.clone() {
+            .List(items) => {
+                let new_items: Vec<bp.json.Value> = []
+                for v in move items {
+                    match v {
+                        .Dict(c) => {
+                            let obj = c
+                            if copy_of(obj) is .None { record(mut obj) }
+                            new_items.push(.Dict(obj))
+                        },
+                        other => new_items.push(other),
+                    }
+                }
+                cfg[i].value = .List(new_items)
+            },
+            _ => {},
+        }
+        break
+    }
+    repo.cfg = cfg
+}
+
+priv fn note_path(repo: bp.repo.Repo) -> str {
+    std.path.join(repo.dir, "other-copy.json")
+}
+
+/// A command that saved a task in repo: when this copy isn't one a coordinator of the
+/// repo was started from, note it for doctor (the last such command; once a command).
+pub fn note_command(repo: bp.repo.Repo) needs { bp.Sys } {
+    // NOTED last: a save in a repo this copy is a coordinator's doesn't use up the note
+    if coordinator_copy(repo) is .None { return }
+    let me = bp.paths.home()
+    if a_coordinators(repo, me) { return }
+    let was = bp.Mem.swap("copies.noted", .Some(.Bool(true)))
+    if was is .Some(.Bool(true)) { return }
+    let command = provide { std.os.Argv } { std.os.Argv.get(0) } ?? ""
+    note_copy(repo, me, command, bp.timeutil.iso_now())
+}
+
+/// Note that copy ran command in repo at a time, unless it is one a coordinator of the
+/// repo was started from. A copy from before the note leaves none itself: what it left
+/// undone tells (risk_late.rs).
+pub fn note_copy(repo: bp.repo.Repo, copy: str, command: str, at: str) needs { bp.Sys } {
+    if coordinator_copy(repo) is .None || a_coordinators(repo, copy) { return }
+    let note: Vec<bp.json.Field> = []
+    bp.json.set(mut note, "copy", .Str(copy.clone()))
+    bp.json.set(mut note, "command", .Str(command.clone()))
+    bp.json.set(mut note, "at", .Str(at.clone()))
+    let _ = try bp.json.write_obj(note_path(repo), note)
+}
+
+/// `up` from the coordinator's copy: what another copy ran before is seen to.
+pub fn clear_note(repo: bp.repo.Repo) needs { bp.Sys } {
+    if coordinator_copy(repo) is .Some(copy) && same(copy, bp.paths.home()) {
+        let _ = try std.sys.Fs.remove(note_path(repo))
+    }
+}
+
+/// What a copy runs, as one hash: the command line's source and watch.lua.
+priv fn source(copy: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let watch = bp.proc.file_hash(std.path.join(copy, "lua/watch.lua")) ?? ""
+    let hash = cmd.build.Program.source_hash_in(cmd.build.Program.Cli, copy)?
+    "$hash $watch"
+}
+
+priv fn git_line(dir: str, args: [str]) -> Option<str> needs { bp.Sys } {
+    let got = try bp.proc.git(dir, args, false)
+    let p = match got {
+        .Ok(done) => done,
+        .Err(_) => return .None,
+    }
+    if !bp.proc.Done.ok(p) { return .None }
+    let out: str = bp.text.strip(p.stdout).to_owned()
+    if out.is_empty() { .None } else { .Some(out) }
+}
+
+priv fn commits(n: u64) -> str {
+    let plural: str = if n == 1 { "" } else { "s" }
+    "$n commit$plural"
+}
+
+/// How copy b's source stands to copy a's, by their commits: ("older than", "3 commits
+/// behind"), ("newer than", "1 commit ahead"), or for branches that parted, the one whose
+/// last commit is earlier is older ("it lacks 10 of the other's commits, and has 1 of its
+/// own"). Without git, or with the same commit checked out, only that it differs.
+pub fn age(a: str, b: str) -> (str, str) needs { bp.Sys } {
+    let ha_opt = git_line(a, ["rev-parse", "HEAD"])
+    let hb_opt = git_line(b, ["rev-parse", "HEAD"])
+    let ha = match ha_opt {
+        .Some(h) => h,
+        .None => return ("different from", "which is older can't be told without git"),
+    }
+    let hb = match hb_opt {
+        .Some(h) => h,
+        .None => return ("different from", "which is older can't be told without git"),
+    }
+    if ha == hb {
+        return ("different from", "the same commit, with uncommitted changes")
+    }
+    let when_args: [str; 4] = ["log", "-1", "--format=%ct", "HEAD"]
+    let ta_line = git_line(a, when_args)
+    let ta_opt: Option<i64> = match ta_line {
+        .Some(t) => try { .Some(std.num.parse_i64(t)?) } catch { _ => .None },
+        .None => .None,
+    }
+    let tb_line = git_line(b, when_args)
+    let tb_opt: Option<i64> = match tb_line {
+        .Some(t) => try { .Some(std.num.parse_i64(t)?) } catch { _ => .None },
+        .None => .None,
+    }
+    let by_date: str = match (ta_opt, tb_opt) {
+        (.Some(ta), .Some(tb)) if tb < ta => "older than",
+        (.Some(ta), .Some(tb)) if tb > ta => "newer than",
+        _ => "different from",
+    }
+    // the commits each has that the other lacks, when one checkout knows both
+    let range = "${ha}...${hb}"
+    let ra: [str; 4] = ["rev-list", "--left-right", "--count", range.clone()]
+    let counts_text: Option<str> = match git_line(a, ra) {
+        .Some(t) => .Some(t),
+        .None => {
+            let rb: [str; 4] = ["rev-list", "--left-right", "--count", range]
+            git_line(b, rb)
+        },
+    }
+    let counts: Option<(u64, u64)> = match counts_text {
+        .Some(out) => {
+            let nums: Vec<u64> = []
+            for w in bp.rs.words(out) {
+                let parsed: Option<u64> = try { .Some(std.num.parse_u64(w)?) } catch { _ => .None }
+                if parsed is .Some(n) { nums.push(n) }
+            }
+            if nums.len() >= 2 { .Some((nums[0], nums[1])) } else { .None }
+        },
+        .None => .None,
+    }
+    match counts {
+        .Some((behind, 0)) if behind > 0 => ("older than", "${commits(behind)} behind"),
+        .Some((0, ahead)) if ahead > 0 => ("newer than", "${commits(ahead)} ahead"),
+        .Some((behind, ahead)) => (
+            by_date,
+            "it lacks $behind of the other's commits, and has $ahead of its own",
+        ),
+        .None => (by_date, "by its last commit"),
+    }
+}
+
+/// Has the copy the code that labels risk? One from before bullpen was Blood has the Rust's.
+priv fn has_labels(copy: str) -> bool needs { bp.Sys } {
+    bp.files.is_file(std.path.join(copy, "blood/cli/src/risk.blood")) ||
+        bp.files.is_file(std.path.join(copy, "cli/src/risk.rs"))
+}
+
+/// What copy `ours` relies on that `theirs` has no code for, as a sentence to end a
+/// line with, or "". Told by a file of the source: cheap, and enough for a hint.
+priv fn lacks(ours: str, theirs: str) -> str needs { bp.Sys } {
+    if !has_labels(ours) || has_labels(theirs) { return "" }
+    let msg = ". That copy has no risk label: a task it makes ready gets its label late, from this one's "
+    msg.push("`check --fix` (the watcher runs it)")
+    msg
+}
+
+/// doctor's `copy`: the copy of bullpen this repo's first coordinator uses is there, the
+/// watcher runs from it, and no copy that none of the repo's coordinators was started
+/// from, with different source, runs commands here (this one now, or one that noted it did).
+pub fn check_copy(
+    repo: Option<bp.repo.Repo>,
+    why_not: Option<str>,
+) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let r = match repo {
+        .Some(r) => r,
+        .None => {
+            if why_not is .Some(why) { return ("skip", "can't tell: $why") }
+            return ("skip", "no coordinator yet: run `bullpen up`")
+        },
+    }
+    let c = match cmd.coordinators.primary(r) {
+        .Some(c) => c,
+        .None => return ("skip", "no coordinator yet: run `bullpen up`"),
+    }
+    let id = bp.json.s(c, "id").to_owned()
+    let me = bp.paths.home()
+    let copy = match copy_of(c) {
+        .Some(copy) => copy,
+        .None => {
+            return (
+                "skip",
+                "${id} was started before bullpen recorded its copy: `bullpen up` from the copy it uses records it",
+            )
+        },
+    }
+    let who: str = if cmd.coordinators.coordinators(r).len() > 1 {
+        "this repo's first coordinator ($id)"
+    } else {
+        "this repo's coordinator ($id)"
+    }
+    let also = others(r, copy)
+    if !there(copy) {
+        let me_bin = std.path.join(me, "bin/bullpen")
+        let msg = "${who} was started from $copy, which is gone (no bin/bullpen and lua/watch.lua there): "
+        msg.push("the watcher isn't started from a guess. Run `$me_bin up --here` in its pane to have it ")
+        msg.push("use this copy")
+        return ("fail", msg)
+    }
+    let bin = std.path.join(copy, "bin/bullpen")
+    if !same(copy, me) {
+        if a_coordinators(r, me) {
+            // a later coordinator's own copy: its agent was given this bin/bullpen
+            return ("ok", "${who} uses $copy, and the watcher runs from that copy$also")
+        }
+        let sc = source(copy)?
+        let sm = source(me)?
+        if sc == sm {
+            return ("ok", "${who} uses $copy; this copy ($me) has the same source")
+        }
+        let (how, detail) = age(copy, me)
+        let msg = "this is $me's bullpen, but $who uses $copy's, and this one's source is $how that one's "
+        msg.push("($detail): run $bin here")
+        return ("fail", msg)
+    }
+    let w = cmd.watcher.watcher_record()?
+    let theirs_opt = cmd.watcher.watcher_copy(w)
+    if theirs_opt is .Some(theirs) && !same(theirs, copy) {
+        if cmd.rex.alive(bp.json.s(w, "session"), bp.json.s(w, "block"))? {
+            let msg = "the watcher runs from another copy of bullpen ($theirs), not the one $who uses ($copy): "
+            msg.push("`bullpen up` here restarts it from this one")
+            return ("fail", msg)
+        }
+    }
+    let note_opt = bp.json.read_obj(note_path(r))?
+    if note_opt is .Some(note) {
+        let other = bp.json.s(note, "copy").to_owned()
+        if there(other) && !a_coordinators(r, other) {
+            let so = source(other)?
+            let sc = source(copy)?
+            if so != sc {
+                let (how, detail) = age(copy, other)
+                let command = bp.json.s(note, "command").to_owned()
+                let at = bp.json.s(note, "at").to_owned()
+                let msg = "`${command}` was run here by another copy of bullpen ($other, $at), whose source is "
+                msg.push("$how this one's ($detail), the one $who uses. Run this repo's commands with $bin ")
+                msg.push("(a board opened by the other copy runs the other's: open it from here); then ")
+                msg.push("`bullpen up` clears this${lacks(copy, other)}")
+                return ("fail", msg)
+            }
+        }
+    }
+    ("ok", "${who} uses this copy, $copy$also")
+}

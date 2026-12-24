@@ -1,0 +1,374 @@
+/// The transcripts the server has read, kept while it runs: each read whole the first
+/// time anyone asks for it, then read on from its offset (bp.chat's
+/// Transcript), whoever asks (the chat route, or the watch when the file changes).
+/// What a read makes or changes goes out to every stream watching that transcript, as
+/// one update. Only the transcripts someone watches are watched (watch.blood's folders,
+/// and a read every second in case a change was missed); an OpenCode session by the
+/// folder of its database, whose writes (its `-wal` file's too) read each session in it.
+/// Its read can stay at an offset and still change a call (one running, its input come),
+/// so a change is kept as past the offset the read began at, for a page that had it.
+/// Whoever reads one takes it out of the book meanwhile, so the others can be read then.
+namespace web.transcripts
+
+/// How many updates a slow stream may fall behind before it's sent its chat anew.
+const BEHIND: u64 = 64
+/// How long to wait before asking again for a transcript that's being read.
+const HELD: i64 = 1
+
+/// What a read of a transcript sends its watchers.
+@derive(Eq)
+pub enum Update {
+    /// the items made or changed, oldest first (as the page gets them), and how far it's read
+    Items(Vec<bp.json.Field>)
+    /// the file was written anew, or more was sent than was kept: its chat starts again
+    Anew
+}
+
+/// How far a page has read a chat: the offset, and which transcript's it is (its `name`).
+@derive(Eq)
+pub struct Position {
+    pub cursor: u64
+    /// empty when the page doesn't say
+    pub transcript: str
+    /// how the page was told it was found; None when it doesn't say
+    pub source: Option<bp.chat.Source>
+}
+
+/// One transcript: its chat so far.
+pub struct Open {
+    path: str
+    t: bp.chat.Transcript
+    /// each item's ID, and the offset read to when it last changed (one past it if the read stayed)
+    changed: Map<str, u64>
+    /// whether it has been read: the first read is the whole file, which nobody can
+    /// have had, so it isn't sent as an update
+    once: bool
+    /// the offset its first read (or its read after it was written anew) went to:
+    /// what changed before it isn't known apart
+    known_from: u64
+    /// how many times it was written anew
+    anew: u64
+}
+
+/// What a page read to an offset has missed.
+@derive(Eq)
+pub enum Missed {
+    /// nothing
+    Nothing
+    /// these items, `{items, cursor, transcript}`
+    Items(Vec<bp.json.Field>)
+    /// more than can be told apart (the offset is from before this server read the
+    /// file, isn't one of its offsets, or is another transcript's): the chat is to be
+    /// sent whole
+    Whole
+}
+
+/// A transcript asked for.
+pub enum Taken {
+    Yes(Open)
+    /// none has asked for it yet
+    New
+    /// it's being read
+    Held
+}
+
+/// One who hears a transcript's updates: a stream.
+priv struct Sub {
+    id: u64
+    path: str
+    stream: u64
+    updates: Vec<Update>
+}
+
+priv struct Watched {
+    path: str
+    n: u64
+}
+
+priv struct Book {
+    open: Vec<Open>
+    held: Vec<str>
+    subs: Vec<Sub>
+    ids: u64
+    watched: Vec<Watched>
+}
+
+pub shareable service Store default Store.Live {
+    /// The transcript at path, which is this caller's alone until it's `put` back.
+    fn take(path: str) -> Taken;
+    /// Put it back, sending an update to those who hear it, and with `join` a stream starts to:
+    /// its number, and the streams that heard.
+    fn put(move o: Open, update: Option<Update>, join: Option<u64>) -> (u64, Vec<u64>);
+    /// It wasn't there, and isn't to be: it's no one's again.
+    fn drop(path: str);
+    fn leave(sub: u64);
+    /// The next update this one heard.
+    fn heard(sub: u64) -> Option<Update>;
+    /// Forget what it heard.
+    fn clear(sub: u64);
+    fn watch(path: str);
+    fn unwatch(path: str);
+    /// The transcripts watched.
+    fn watched() -> Vec<str>;
+}
+
+pub layer Store.Live: Store {
+    let book: std.sync.Mutex<Book> = std.sync.Mutex.new(Book { open: [], held: [], subs: [], ids: 0, watched: [] })
+    fn take(path: str) -> Taken {
+        book.with { mut b =>
+            if b.held.contains(path) { return .Held }
+            b.held.push(path.clone())
+            for i in 0..b.open.len() {
+                if b.open[i].path == path {
+                    return match (try b.open.swap_remove(i)) {
+                        .Ok(o) => .Yes(o),
+                        .Err(_) => .New,
+                    }
+                }
+            }
+            .New
+        }
+    }
+    fn put(move o: Open, update: Option<Update>, join: Option<u64>) -> (u64, Vec<u64>) {
+        let name = o.path.clone()
+        let back: Option<Open> = .Some(move o)
+        book.with { mut b =>
+            let who: Vec<u64> = []
+            if update is .Some(u) {
+                for i in 0..b.subs.len() {
+                    if b.subs[i].path == name {
+                        if b.subs[i].updates.len() >= BEHIND || u is .Anew {
+                            b.subs[i].updates = [.Anew]
+                        } else if !(b.subs[i].updates.len() == 1 && b.subs[i].updates[0] is .Anew) {
+                            b.subs[i].updates.push(u.clone())
+                        }
+                        who.push(b.subs[i].stream)
+                    }
+                }
+            }
+            let id: u64 = 0
+            if join is .Some(stream) {
+                b.ids += 1
+                id = b.ids
+                b.subs.push(Sub { id, path: name.clone(), stream, updates: [] })
+            }
+            b.held.retain(|h| h != name)
+            if std.mem.replace(mut back, .None) is .Some(o) { b.open.push(o) }
+            (id, who)
+        }
+    }
+    fn drop(path: str) { book.with { mut b => b.held.retain(|h| h != path) } }
+    fn leave(sub: u64) { book.with { mut b => b.subs.retain(|s| s.id != sub) } }
+    fn heard(sub: u64) -> Option<Update> {
+        book.with { mut b =>
+            for i in 0..b.subs.len() {
+                if b.subs[i].id == sub { return (try b.subs[i].updates.remove(0)).ok() }
+            }
+            .None
+        }
+    }
+    fn clear(sub: u64) {
+        book.with { mut b =>
+            for i in 0..b.subs.len() {
+                if b.subs[i].id == sub { b.subs[i].updates = [] }
+            }
+        }
+    }
+    fn watch(path: str) {
+        book.with { mut b =>
+            for i in 0..b.watched.len() {
+                if b.watched[i].path == path {
+                    b.watched[i].n += 1
+                    return
+                }
+            }
+            b.watched.push(Watched { path: path.clone(), n: 1 })
+        }
+    }
+    fn unwatch(path: str) {
+        book.with { mut b =>
+            for i in 0..b.watched.len() {
+                if b.watched[i].path == path { b.watched[i].n -= 1 }
+            }
+            b.watched.retain(|w| w.n > 0)
+        }
+    }
+    fn watched() -> Vec<str> {
+        book.with { mut b =>
+            let out: Vec<str> = []
+            for w in b.watched { out.push(w.path.clone()) }
+            out
+        }
+    }
+}
+
+/// The transcript at path, as far as it has been read (nothing, the first time), carrying the
+/// agent's working directory for relative path display. It's to be put back.
+priv fn take(path: str, source: bp.chat.Source, cwd: str) -> Open needs { web.Web } {
+    loop {
+        match Store.take(path) {
+            .Yes(o) => return o,
+            .New => return Open {
+                path: path.clone(),
+                t: bp.chat.Transcript.new_in(path, source, cwd),
+                changed: Map.new(),
+                once: false,
+                known_from: 0,
+                anew: 0,
+            },
+            .Held => std.sys.Clock.sleep(std.time.millis(HELD)),
+        }
+    }
+}
+
+priv fn put(move o: Open, update: Option<Update>, join: Option<u64>) -> u64 needs { web.Web } {
+    let (id, who) = Store.put(o, update, join)
+    for stream in who { web.events.poke(stream) }
+    id
+}
+
+/// Read on the transcript at path from its offset, and send what changed to its watchers.
+pub fn read_on(path: str, source: bp.chat.Source, cwd: str) needs { web.Web } {
+    let o = take(path, source, cwd)
+    let update = o.read()
+    let _ = put(o, update, .None)
+}
+
+/// Read on, and start hearing its updates for this stream: the number to hear them by; with how
+/// far a page has read it, also what that page has missed. Done in one hold of the transcript, so
+/// nothing the read made is both missed and heard, and nothing read after is neither.
+pub fn join(path: str, source: bp.chat.Source, cwd: str, page: Option<Position>, stream: u64) -> (u64, Missed)
+    needs { web.Web } {
+    let o = take(path, source, cwd)
+    let update = o.read()
+    let missed: Missed = if page is .Some(p) { o.missed(p) } else { .Nothing }
+    let id = put(o, update, .Some(stream))
+    (id, missed)
+}
+
+/// A page of the chat, once it's read on to its end when `on`: the last items (or those before one),
+/// whether there are earlier ones, its title and permission mode, and the offset read to. None when
+/// `before` isn't one of its items.
+pub fn page(path: str, source: bp.chat.Source, cwd: str, on: bool, before: Option<str>) -> Option<Vec<bp.json.Field>>
+    needs { web.Web } {
+    let o = take(path, source, cwd)
+    let update: Option<Update> = if on { o.read() } else { .None }
+    let page = o.page(before)
+    let _ = put(o, update, .None)
+    page
+}
+
+priv fn Open.read(mut o: Open) -> Option<Update> needs { bp.Sys } {
+    let was = o.t.offset
+    let changed: Vec<bp.chat.items.Item> = match (try o.t.read()) {
+        .Ok(c) => c,
+        .Err(_) => return .None, // gone, or can't be read now: the next read tries again
+    }
+    let offset = o.t.offset
+    let first = !o.once
+    o.once = true
+    if first || offset < was { o.known_from = offset }
+    if offset < was {
+        o.anew += 1
+        o.changed = Map.new()
+        for i in o.t.chat.items() { o.changed.insert(i.id.clone(), offset) }
+        return .Some(.Anew)
+    }
+    let at = if offset > was { offset } else { was + 1 }
+    for i in changed { o.changed.insert(i.id.clone(), at) }
+    if changed.is_empty() || first { return .None }
+    let items: Vec<bp.json.Value> = []
+    for i in changed { items.push(web.chat.item(i)) }
+    .Some(.Items(o.update(items)))
+}
+
+priv fn Open.update(o: Open, move items: Vec<bp.json.Value>) -> Vec<bp.json.Field> {
+    [
+        bp.json.of("items", .List(items)),
+        bp.json.of("cursor", .Int(o.t.offset.to_i64())),
+        bp.json.of("transcript", .Str(o.name())),
+    ]
+}
+
+/// Which transcript this is, in a word: an offset in one is nothing in another, nor
+/// in the same file written anew.
+priv fn Open.name(o: Open) -> str {
+    web.resume.hex(std.hash.fnv1a_from(std.hash.fnv1a(o.path), "\0${o.anew}"))
+}
+
+priv fn Open.page(o: Open, before: Option<str>) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
+    let all = o.t.chat.items()
+    let (start, end, more) = web.chat.page(all, before) ?? { return .None }
+    let items: Vec<bp.json.Value> = []
+    for i in start..end { items.push(web.chat.item(all[i])) }
+    .Some([
+        bp.json.of("title", bp.json.opt(o.t.chat.title)),
+        bp.json.of("mode", bp.json.opt(o.t.chat.mode)),
+        bp.json.of("items", .List(items)),
+        bp.json.of("cursor", .Int(o.t.offset.to_i64())),
+        bp.json.of("transcript", .Str(o.name())),
+        bp.json.of("more", .Bool(more)),
+    ])
+}
+
+/// The items changed since the page's offset was read to, oldest first, and the offset
+/// now; the chat whole when that's from before what this read knows (a page from before
+/// the server started again), past where it has read to, or another transcript's.
+priv fn Open.missed(o: Open, page: Position) -> Missed needs { bp.Sys } {
+    let other = !page.transcript.is_empty() && page.transcript != o.name()
+    if other || page.cursor < o.known_from || page.cursor > o.t.offset { return .Whole }
+    let items: Vec<bp.json.Value> = []
+    let all = o.t.chat.all()
+    for i in 0..all.len() {
+        if o.changed.lookup(all[i].id) is .Some(at) && at > page.cursor { items.push(web.chat.item(all[i])) }
+    }
+    if items.is_empty() { .Nothing } else { .Items(o.update(items)) }
+}
+
+/// The folder whose changes say the transcript's.
+pub fn folder_of(path: str) -> Option<str> {
+    let file = if bp.chat.opencode.session_of(path) is .Some((db, _)) { db } else { path.clone() }
+    let at = file.len()
+    while at > 0 && file.byte(at - 1) != '/' { at -= 1 }
+    if at == 0 { .None } else { .Some(file[..if at == 1 { 1 } else { at - 1 }].clone()) }
+}
+
+/// Is what changed at `heard` this transcript?
+priv fn written(transcript: str, heard: str) -> bool {
+    if bp.chat.opencode.session_of(transcript) is .Some((db, _)) { heard.starts_with(db) && !heard[db.len()..].contains("/") }
+    else { heard == transcript }
+}
+
+/// Read on each watched transcript that changed; every one with `sweep`, whatever was heard, in case
+/// a change was missed.
+pub fn read_changed(heard: [str], sweep: bool) needs { web.Web } {
+    for path in Store.watched() {
+        let due = sweep
+        for h in heard { due = due || written(path, h) }
+        if due { reread(path) }
+    }
+}
+
+/// Read it on, if anyone has opened it.
+priv fn reread(path: str) needs { web.Web } {
+    loop {
+        match Store.take(path) {
+            .Yes(o) => {
+                let update = o.read()
+                let _ = put(o, update, .None)
+                return
+            },
+            .New => {
+                Store.drop(path)
+                return
+            },
+            .Held => std.sys.Clock.sleep(std.time.millis(HELD)),
+        }
+    }
+}
+
+/// Watch the transcript at path (its folder) until as many `Store.unwatch` it.
+pub fn watch(path: str) needs { web.Web } {
+    Store.watch(path)
+    web.crew.keep(.Transcripts)
+}

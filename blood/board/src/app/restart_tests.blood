@@ -1,0 +1,114 @@
+namespace board.app
+
+priv fn board(status: str) -> App needs { bp.Sys } {
+    board.app.testing.board_of([board.model.testing.task("BP-1", status), board.model.testing.task("BP-2", "done")])
+}
+
+test "a board reloads once its program is renamed into place and its idle" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let exe = "${env.dir}/bullpen-board"
+        board.app.testing.program(exe, "#!/bin/sh\n")?
+        let a = board("ready")
+        a.exe = .Some((exe.clone(), ExeId.of(exe) ?? { fail bp.said("no program") }))
+        assert a.replaced() is .None // the same file
+        // a build writes a copy, then renames it over the program
+        let tmp = "${env.dir}/.bullpen-board.1"
+        board.app.testing.program(tmp, "#!/bin/sh\necho new\n")?
+        std.sys.Fs.rename(tmp, exe)?
+        a.running.push(("BP-1", .Accept))
+        assert a.replaced() is .None // not while a command runs
+        a.running.clear()
+        a.mode = .Tell { id: "BP-1", text: board.edit.LineEdit.of("half a"), reply: false }
+        assert a.replaced() is .None // nor while you type
+        a.mode = .Stale { id: "BP-1" }
+        assert a.replaced() is .None // nor while it asks about a stale tour
+        a.mode = .Normal
+        a.pending = .Some((.Accept, "BP-1"))
+        assert a.replaced() is .None // nor while it asks y/n
+        a.pending = .None
+        assert a.replaced() == .Some(exe)
+    }
+}
+
+test "a missing or empty program isnt reloaded" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let exe = "${env.dir}/bullpen-board"
+        board.app.testing.program(exe, "#!/bin/sh\n")?
+        let a = board("ready")
+        a.exe = .Some((exe.clone(), ExeId.of(exe) ?? { fail bp.said("no program") }))
+        let _ = try bp.files.remove(exe)
+        assert a.replaced() is .None
+        std.sys.write_text(exe, "")?
+        assert a.replaced() is .None
+        a.exe = .None // started from a relative path, or reloading failed
+        board.app.testing.program(exe, "#!/bin/sh\necho new\n")?
+        assert a.replaced() is .None
+    }
+}
+
+test "a reload keeps the selection f and the coordinator" {
+    provide { bp.Testing } {
+        let a = board("ready")
+        a.me = .Some("c2")
+        a.sel = .Some("BP-2")
+        board.app.testing.press(mut a, 'f')
+        let want = Args {
+            dir: a.dir.clone(), root: a.root.clone(), bullpen: a.bullpen.clone(),
+            me: .Some("c2"), select: .Some("BP-2"), closed: true, reloaded: true,
+        }
+        assert parse_args(a.restart_args())? == want
+        a.closed = false
+        a.me = .None
+        a.sel = .None
+        let args = parse_args(a.restart_args())?
+        assert args.me is .None && args.select is .None && !args.closed
+    }
+}
+
+test "f says whether closed tasks show and an old boards finished still works" {
+    provide { bp.Testing } {
+        let a = board("ready")
+        board.app.testing.press(mut a, 'f')
+        assert a.closed
+        assert a.msg.text == "Showing closed tasks too."
+        board.app.testing.press(mut a, 'f')
+        assert !a.closed && a.msg.text == "Hiding closed tasks."
+        // a board from before --closed restarts the new one with --finished
+        assert parse_args(["--dir", "d", "--root", "r", "--bullpen", "b", "--finished", "on"])?.closed
+    }
+}
+
+test "a reload keeps the look i switched to" {
+    provide { bp.Testing } {
+        let a = board("ready")
+        assert !a.restart_args().contains("--look")
+        board.app.testing.press(mut a, 'I')
+        assert parse_args(a.restart_args())?.look == .Some(.Image)
+    }
+}
+
+/// Are these arguments refused?
+priv fn refused(argv: [str]) -> bool {
+    let all: Vec<str> = ["--dir", "d", "--root", "r", "--bullpen", "b"]
+    for a in argv { all.push("$a") }
+    try {
+        let _ = parse_args(all)?
+        false
+    } catch { _ => true }
+}
+
+test "render takes a file and a width" {
+    let args = parse_args(["--dir", "d", "--root", "r", "--bullpen", "b", "--render", "out.png", "--cols", "50"])?
+    assert args.render == .Some("out.png") && args.cols == .Some(50)
+    assert refused(["--cols", "wide"])
+}
+
+test "render takes a theme light or dark" {
+    let args = parse_args(["--dir", "d", "--root", "r", "--bullpen", "b", "--theme", "light"])?
+    assert args.theme == .Some(draw.theme.Theme.light())
+    assert refused(["--theme", "blue"])
+}

@@ -1,0 +1,325 @@
+namespace board.mission.look
+
+priv fn t(id: str, status: str, title: str, minutes: i64) -> bp.json.Value needs { bp.Sys } {
+    board.mission.testing.t(id, status, title, minutes)
+}
+
+priv fn press(mut m: board.mission.Mission, c: str) needs { bp.Sys } { let _ = m.key(board.keys.ch(c)) }
+
+priv fn co(id: str) -> str { "[{\"id\": \"$id\", \"block\": \"block:$id\", \"session\": \"s\"}]" }
+
+/// Mission control on four repos: one whose coordinator is blocked, one working, one
+/// idle, one with none; tasks in several statuses. With the image look, at the
+/// default type.
+priv fn fleet(state: str) -> board.mission.Mission needs { bp.Sys } fails { std.sys.IoError } {
+    let _ = board.mission.testing.repo(state, "alpha", co("c1"), [
+        t("BP-1", "needs", "Answer me", 9), t("BP-2", "ready", "Take me", 30), t("BP-3", "todo", "Later", 60),
+    ])?
+    let _ = board.mission.testing.repo(state, "bravo", co("c2"), [
+        t("BP-1", "working", "On it", 5), t("BP-2", "review", "Look at it", 8), t("BP-3", "stopped", "Gone quiet", 3),
+    ])?
+    let _ = board.mission.testing.repo(state, "charlie", co("c3"), [t("BP-1", "triage", "Its coordinator's", 2)])?
+    let _ = board.mission.testing.repo(state, "delta", "[]", [])?
+    std.sys.Fs.make_dir_all("$state/doing")?
+    std.sys.write_text("$state/doing/block_c1.json", "{\"state\": \"blocked\", \"text\": \"Allow `git push`?\"}")?
+    std.sys.write_text("$state/doing/block_c2.json", "{\"state\": \"working\", \"text\": \"\"}")?
+    let m = board.mission.testing.mission(state)
+    m.cfg = board.model.testing.defaults()
+    m.look = .Image
+    m
+}
+
+priv fn picture(w: u32, h: u32) -> board.image.Picture {
+    board.image.Picture.answered_for_test(board.image.testing.cell(w, h))
+}
+
+/// Draw a frame and show it, as the loop does (again at once when the picture says so):
+/// what was written to the terminal.
+priv fn frame(mut m: board.mission.Mission, mut p: board.image.Picture, w: u16, h: u16) -> str needs { bp.Sys } {
+    let gate = board.image.term.Gate.new()
+    let out = std.bytes.Bytes.new()
+    while true {
+        m.image = p.drawing(m)
+        for i in 0..m.boards.len() { m.boards[i].image = m.image }
+        let _ = board.mission.testing.drawn(mut m, w, h)
+        if !p.show(mut m, gate, mut out) { break }
+    }
+    out.to_str() ?? ""
+}
+
+/// How many images were uploaded.
+priv fn sent(out: str) -> u64 { out.split("\x1b_Ga=t,f=100,t=d,i=").len() - 1 }
+
+test "the image look leaves every cell blank and places the header, list, page and keys" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let p = picture(10, 20)
+        let out = frame(mut m, mut p, 160, 50)
+        assert board.mission.testing.screen(mut m, 160, 50).all(|l| l.is_empty())
+        let v = m.r#view.clone() ?? bp.never("a view")
+        // the header has a line of the bar; the keys and a message row under the list
+        assert v.row0 == 0 && v.row == 3 && v.foot_n == 2 && v.full == 159 && v.cols == 71
+        assert v.side is .Some(side) && side.col == 72 && side.cols == 87
+        assert sent(out) >= 4
+        // the header on the top rows, the page from the list's first row, the keys on the last two
+        assert out.contains("\x1b7\x1b[1;1H") && out.contains("\x1b7\x1b[4;") && out.contains("\x1b7\x1b[49;")
+        // nothing changed: nothing is sent
+        assert frame(mut m, mut p, 160, 50) == ""
+    }
+}
+
+test "the list is the board's rows with a heading for each repository and the inbox naming theirs" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let now = board.model.now()
+        let heads = ""
+        let repos: Vec<board.ui.rows.RepoRow> = []
+        let tasks: Vec<board.ui.rows.TaskRow> = []
+        for r in list(m, true, now).rows {
+            match r {
+                .Head { name, count } => heads.push("$name $count, "),
+                .Repo(r) => repos.push(r.clone()),
+                .Task(t) => tasks.push(t.clone()),
+                _ => {},
+            }
+        }
+        assert heads == "Needs you 2, Ready to accept 1, "
+        assert std.text.join([r.name.clone() for r in repos], " ") == "alpha bravo charlie delta"
+        assert repos[0].question == .Some("c1 asks: Allow `git push`?")
+        assert repos[1].coordinators == [("c2 working", "working")]
+        assert repos[3].coordinators == [("no coordinator", "gone")]
+        // the inbox's tasks name their repository; the selected one has ⏎ in its corner
+        assert tasks[0].repo == "alpha" && tasks[0].id == "BP-1" && tasks[0].selected
+        assert tasks[1].repo == "bravo" && tasks[1].id == "BP-3" && !tasks[1].selected
+        assert tasks[2].repo == "alpha" && tasks[2].id == "BP-2" && !tasks[2].selected
+        assert tasks[0].key == .Some(("⏎", "open"))
+        // the base image's rows have nothing selected
+        assert list(m, false, now).rows.all(|r| !r.is_selected())
+        press(mut m, "j")
+        assert list(m, true, now).rows.any(|r| r is .Task(t) && t.selected && t.id == "BP-3")
+    }
+}
+
+priv fn enter_in(keys: [(str, str)]) -> str {
+    for k in keys { if k.0 == "⏎" { return k.1.clone() } }
+    "none"
+}
+
+/// What the selected card's corner, the page and the keys under the list call ⏎.
+priv fn enter_names(m: board.mission.Mission) -> str needs { bp.Sys } {
+    let now = board.model.now()
+    let card = ""
+    for r in list(m, true, now).rows { if r is .Task(t) && t.key is .Some(k) { card = k.1.clone() } }
+    let p = page(m, now) ?? bp.never("a page")
+    let f = foot(m, 1, []) ?? bp.never("keys")
+    let keys = if f.lines[0].1 is .Mission { task, .. } { enter_in(task) } else { "no keys" }
+    "$card ${enter_in(p.keys)} $keys"
+}
+
+priv fn go_to(mut m: board.mission.Mission, want: str) needs { bp.Sys } {
+    let _ = m.key(board.keys.key(.Home))
+    for _ in 0u64..10 { if board.mission.testing.selected(m) != want { press(mut m, "j") } }
+}
+
+test "the card, the page and the keys give enter one name: reviewer when it opens the reviewer's pane" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        go_to(mut m, "bravo BP-1")
+        assert enter_names(m) == "open open open"
+        go_to(mut m, "bravo BP-2")
+        assert enter_names(m) == "reviewer reviewer reviewer"
+    }
+}
+
+test "j and k drawn ahead only place images" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let p = picture(10, 20)
+        let _ = frame(mut m, mut p, 160, 50)
+        let sink = std.bytes.Bytes.new()
+        while p.ahead_mission(mut m, board.screen.rect(0, 0, 160, 50), mut sink) {}
+        // what j wants was sent ahead: the key only places
+        press(mut m, "j")
+        let out = frame(mut m, mut p, 160, 50)
+        assert sent(out) == 0
+        assert out.contains("\x1b7\x1b[") && out.len() < 2000
+        // drawing ahead put back what the key changed: the selection moved once
+        assert board.mission.testing.selected(m) == "bravo BP-3"
+    }
+}
+
+test "a narrow pane has no page and wraps the fleet's bar rather than cut a name" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in ["a-long-repository-name", "another-long-one", "and-a-third-one"] {
+            let _ = board.mission.testing.repo(env.state(), name, "[]", [t("BP-1", "todo", "A task", 1)])?
+        }
+        let m = board.mission.testing.mission(env.state())
+        m.cfg = board.model.testing.defaults()
+        m.look = .Image
+        let p = picture(10, 20)
+        let _ = frame(mut m, mut p, 50, 40)
+        let v = m.r#view.clone() ?? bp.never("a view")
+        let f = v.fleet.clone() ?? bp.never("a header")
+        assert v.side is .None && f.lines.len() >= 2 && f.name == "Mission"
+        assert v.row == board.image.fleet.rows(f.lines.len())
+    }
+}
+
+/// What a placement's keys say after `key`.
+priv fn field(c: str, key: str) -> u64 {
+    let at = c.split(key)
+    if at.len() < 2 { return 0 }
+    (std.num.parse_i64(at[1].split(",")[0].split(";")[0].split("H")[0]) ?? 0).to_u64()
+}
+
+test "every image is under the terminal's limit and cut up covers its cells once" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        // a large floating pane, large type, a long page and many tasks
+        let long = "A title long enough that it wraps to a second line and more, and more again so"
+        let said = ""
+        for i in 0u64..40 { said.push("Paragraph $i: what its worker said, at length, so the page fills the pane.\\n") }
+        let statuses: [str; 4] = ["todo", "ready", "review", "working"]
+        let tasks: Vec<bp.json.Value> = []
+        for i in 1u64..41 {
+            let more = if i == 2 { "{\"summary\": \"$said\"}" } else { "{}" }
+            tasks.push(board.mission.testing.t_with("BP-$i", statuses[i % 4], long, i.to_i64(), more))
+        }
+        let _ = board.mission.testing.repo(env.state(), "alpha", "[]", tasks)?
+        let m = board.mission.testing.mission(env.state())
+        m.cfg = board.model.testing.config("{\"board_text_size\": \"large\"}")
+        m.look = .Image
+        let p = picture(19, 37)
+        let out = frame(mut m, mut p, 211, 65)
+        let sizes = draw.cut.uploaded(out)
+        assert sizes.len() >= 4
+        for s in sizes { assert draw.cut.fits(s.0, s.1) }
+        // the list's rows and the page's each covered once at most by what's placed under the marks
+        let side = if m.r#view is .Some(v) && v.side is .Some(s) { s.col.to_u64() } else { 0 }
+        assert side > 0
+        let list: [u64; 65] = [0u64; 65]
+        let page: [u64; 65] = [0u64; 65]
+        for c in out.split("\x1b7\x1b[") {
+            if c.contains(",z=") || !c.contains("\x1b_G") || !c.contains("r=") { continue }
+            let row = field(";$c", ";")
+            let col = field(c, ";")
+            if row == 0 || col == 0 { continue }
+            for r in row - 1..row - 1 + field(c, ",r=") { if col > side { page[r] += 1 } else { list[r] += 1 } }
+        }
+        assert list.any(|k| k == 1) && page.any(|k| k == 1)
+        assert list.all(|k| k <= 1) && page.all(|k| k <= 1)
+    }
+}
+
+test "while a line is typed or quit is asked the bottom rows are text" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let p = picture(10, 20)
+        let _ = frame(mut m, mut p, 160, 50)
+        press(mut m, "q")
+        let _ = frame(mut m, mut p, 160, 50)
+        assert m.r#view is .Some(v) && v.foot is .None
+        assert board.mission.testing.screen(mut m, 160, 50)[49].contains("y quits mission control")
+        let _ = m.key(board.keys.key(.Esc))
+        let _ = frame(mut m, mut p, 160, 50)
+        assert m.r#view is .Some(v) && v.foot is .Some(_)
+    }
+}
+
+test "the text look or a terminal without images draws mission control as text" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        m.look = .Text
+        let p = picture(10, 20)
+        assert frame(mut m, mut p, 160, 50) == ""
+        assert m.r#view is .None && board.mission.testing.screen(mut m, 160, 50)[0].starts_with(" MISSION CONTROL")
+        // a fall back says why, and is text from then on
+        m.look = .Image
+        m.fall_back("Drawing the list as text: the terminal doesn't draw kitty graphics.")
+        assert m.look is .Text && m.msg.text.contains("kitty graphics")
+    }
+}
+
+test "render writes mission control as the image look draws it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let path = "${env.dir}/mission.png"
+        render(mut m, 120, board.image.testing.cell(10, 20), draw.theme.Theme.light(), path)?
+        let png = bp.files.read_part(path, 0, 24)?.into_vec()
+        assert png[1] == 'P' && png[2] == 'N' && png[3] == 'G'
+        assert png[18].to_u64() * 256 + png[19].to_u64() == 1190
+    }
+}
+
+test "a new cell size draws every image again at it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let p = picture(8, 16)
+        assert frame(mut m, mut p, 160, 50).contains("w=1272,") // the header, 159 columns of 8 pixels
+        p.answered(draw.answers.Answers { done: true, cell: .Some(board.image.testing.cell(19, 37)) })
+        let out = frame(mut m, mut p, 160, 50)
+        assert sent(out) >= 4 && out.contains("w=3021,") && !out.contains("w=1272,")
+    }
+}
+
+test "a peek over mission control is text and takes the images off the screen" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let m = fleet(env.state())?
+        let p = picture(10, 20)
+        let _ = frame(mut m, mut p, 160, 50)
+        let i = m.active() ?? bp.never("a board")
+        m.boards[i].mode = .Overlay { title: "BP-1", lines: ["its screen"], peek: .Some("BP-1") }
+        let out = frame(mut m, mut p, 160, 50)
+        assert m.r#view is .None && sent(out) == 0 && out.contains("a=d,d=i,")
+        assert board.mission.testing.screen(mut m, 160, 50).any(|l| l.contains("its screen"))
+    }
+}
+
+test "the chief's asks are items that ask, first, with a chip, a page and i to answer" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        board.mission.testing.ask(env.state(), "A1", "accept", "alpha", "BP-2", 4)?
+        let m = fleet(env.state())?
+        let now = board.model.now()
+        let rows = list(m, true, now).rows
+        assert rows[0] == .Head { name: "The chief asks", count: 1 }
+        assert rows[1] is .Item(a) && a.id == "A1" && a.title == "accept alpha BP-2"
+        assert rows[1] is .Item(a) && a.mark == "?" && a.asks && a.selected
+        let why = "it's what you asked for · asks first: accept-high"
+        assert rows[2] == .ItemDetail { text: why, lines: 2, selected: true }
+        assert list(m, false, now).rows.all(|r| !r.is_selected())
+        assert header(m, 160, .Wide, now).chips[0] == chip("1 ask from the chief", "?1", "needs")
+        let p = page(m, now) ?? bp.never("a page")
+        assert p.id == "A1" && p.title == "The chief asks: accept BP-2" && p.words == "asks you"
+        assert p.keys == [("i", "answer")]
+        assert p.lines.any(|l| l.0 == "A yes runs, as you: bullpen accept BP-2")
+        let f = foot(m, 1, []) ?? bp.never("keys")
+        assert f.lines[0].1 is .Mission { task, .. } && task == [("i", "answer")]
+        press(mut m, "i")
+        assert foot(m, 1, []) is .None && !m.at_rest()
+        press(mut m, "y")
+        assert list(m, true, now).rows[1] is .Item(a) && a.job
+    }
+}

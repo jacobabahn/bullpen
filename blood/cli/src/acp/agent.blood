@@ -1,0 +1,122 @@
+/// Which agent a T3 thread is: a task's worker (by the task's ID) or a coordinator (by its
+/// ID, `c1`), found in the repo's state, or the chief, in its own target (chief.blood); its
+/// thread's title; where its transcript is, as `bullpen web` finds it (core's chat::find in
+/// Claude Code's projects, for an Antigravity agent chat::agy::find in its brain, for an
+/// OpenCode agent chat::opencode::find in bullpen's database: `Homes`); its pane, read again
+/// from the repo's state each time (a Rex restart moves it); and whether its Stop hook has
+/// noted a turn's end since a moment (the worker's turn record, the coordinator's wait file),
+/// for a turn whose end the transcript never shows.
+namespace cmd.acp.agent
+
+@derive(Eq)
+pub struct Agent {
+    pub id: str
+    pub title: str
+    pub whose: bp.chat.Agent
+    pub chat: str
+    pub cwd: str
+    pub since: Option<std.time.Timestamp>
+    pub ended: bool
+    pub agent: bp.task.AgentKind
+    /// its repo's state folder, for an Antigravity agent
+    pub dir: str
+}
+
+/// Where each kind of agent's transcripts are.
+pub struct Homes {
+    pub projects: str
+    pub brain: str
+    pub opencode: str
+}
+
+pub fn Homes.here() -> Homes needs { bp.Sys } {
+    Homes { projects: bp.chat.projects(), brain: bp.chat.agy.brain(), opencode: bp.chat.opencode.db() }
+}
+
+pub fn Homes.find(
+    h: Homes,
+    kind: bp.task.AgentKind,
+    chat: str,
+    cwd: str,
+    whose: bp.chat.Agent,
+    dir: str,
+    since: Option<std.time.Timestamp>,
+) -> Option<str> needs { bp.Sys } {
+    let found = try {
+        match kind {
+            .Agy => bp.chat.agy.find(h.brain, chat, cwd, whose, dir, since)?,
+            .OpenCode => bp.chat.opencode.find(h.opencode, chat)?,
+            .Claude => bp.chat.find(h.projects, chat, cwd, whose, since)?,
+        }
+    } catch { _ => return .None }
+    .Some(found.0)
+}
+
+pub fn named(repo: bp.repo.Repo, id: str) -> Option<Agent> needs { bp.Sys } {
+    if cmd.acp.chief.is_it(repo) { return cmd.acp.chief.agent(repo, id) }
+    for c in cmd.coordinators.coordinators(repo) {
+        if bp.json.s(c, "id") != id { continue }
+        let own = bp.chat.coordinator.own(repo.dir, c)
+        let name = repo.name()
+        return .Some(Agent {
+            id: id.clone(),
+            title: "$id · $name's coordinator",
+            whose: .Coordinator(name),
+            chat: own.session.clone(),
+            cwd: repo.root.clone(),
+            since: if own.since is .Some(at) { .Some(std.time.Timestamp { ns: at.ns }) } else { .None },
+            ended: false,
+            agent: bp.task.AgentKind.of(c),
+            dir: repo.dir.clone(),
+        })
+    }
+    let t = try { repo.task(id)? } catch { _ => return .None }
+    let worktree = bp.json.s(t, "worktree")
+    let chat = bp.chat.recorded(t, false)
+    if worktree.is_empty() && chat.is_empty() { return .None }
+    let own = bp.json.s(t, "id")
+    .Some(Agent {
+        id: own.to_owned(),
+        title: "$own · ${bp.json.s(t, "title")}",
+        whose: .Worker(own.to_owned()),
+        chat: chat.to_owned(),
+        cwd: if worktree.is_empty() { repo.root.clone() } else { worktree.to_owned() },
+        since: .None,
+        ended: bp.task.has_ended(t),
+        agent: bp.task.AgentKind.of(t),
+        dir: repo.dir.clone(),
+    })
+}
+
+pub fn Agent.in_conversation(a: Agent, chat: str, agent: bp.task.AgentKind) -> Agent {
+    let b = a.clone()
+    b.chat = chat.clone()
+    b.since = .None
+    b.agent = agent
+    b
+}
+
+pub fn Agent.pane(a: Agent, repo: bp.repo.Repo) -> Option<cmd.host.Agent> needs { bp.Sys } {
+    let pane = match a.whose {
+        .Chief => return cmd.acp.chief.pane(repo),
+        .Coordinator(_) => cmd.host.Agent.of(cmd.coordinators.coordinator(repo, a.id) ?? { return .None }),
+        _ => cmd.host.Agent.of(try { repo.task(a.id)? } catch { _ => return .None }),
+    }
+    if pane.id.is_empty() { .None } else { .Some(pane) }
+}
+
+pub fn Agent.transcript(a: Agent, homes: Homes) -> Option<str> needs { bp.Sys } {
+    homes.find(a.agent, a.chat, a.cwd, a.whose, a.dir, a.since)
+}
+
+pub fn Agent.hook_ended_since(a: Agent, repo: bp.repo.Repo, since: bp.timeutil.Stamp) -> bool needs { bp.Sys } {
+    let at = match a.whose {
+        .Chief => cmd.acp.chief.hook_ended(repo),
+        .Coordinator(_) => bp.chat.coordinator.last_turn(repo.dir, a.id),
+        _ => {
+            let r = try { bp.json.read_obj(cmd.stop_hook.record_path(repo, a.id))? } catch { _ => .None }
+            bp.timeutil.parse(bp.json.s(r ?? { return false }, "at"))
+        },
+    }
+    at is .Some(at) && at.ns > since.ns
+}

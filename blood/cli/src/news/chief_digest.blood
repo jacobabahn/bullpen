@@ -1,0 +1,219 @@
+/// The chief's digest: every repository's news past the chief's own cursor for it
+/// (<state>/chief/cursors.json, `{"<repo's state folder>": <offset in its news.log>}`),
+/// the coordinators' cursors left alone. A line whose kind never reaches the chief
+/// (kind.blood's chief column) is passed over; the rest go in one message, grouped by
+/// repository, each line as it was logged. A line about the chief's own work (a task of
+/// its jobs, or a coordinator it waits on or that holds one: chief/work.blood) has that
+/// column: those tasks and coordinators are `chiefs`.
+namespace cmd.news.chief_digest
+
+pub struct Unread {
+    pub repo: bp.repo.Repo
+    pub start: u64
+    pub end: u64
+    pub records: Vec<cmd.news.record.Record>
+    pub chiefs: Set<str>
+}
+
+priv fn Unread.column(u: Unread, r: cmd.news.record.Record) -> cmd.news.kind.Chief {
+    r.for_chief_on(u.chiefs.contains(r.task))
+}
+
+pub fn Unread.wakes_since(u: Unread) -> Option<view str> from { u } {
+    for r in u.records {
+        if u.column(r) == .Wakes { return .Some(r.stamp) }
+    }
+    .None
+}
+
+priv fn cursors_path() -> str needs { bp.Sys } {
+    std.path.join(cmd.news.chief.folder(), "cursors.json")
+}
+
+priv fn cursors_lock() -> str needs { bp.Sys } {
+    std.path.join(cmd.news.chief.folder(), "cursors.lock")
+}
+
+pub fn key(repo: bp.repo.Repo) -> str {
+    std.path.file_name(repo.dir) ?? ""
+}
+
+priv fn cursors() -> Vec<bp.json.Field> needs { bp.Sys } {
+    let read = try {
+        let got = bp.json.read_obj(cursors_path())?
+        got ?? []
+    } catch {
+        _ => []
+    }
+    read
+}
+
+priv fn update_cursors(change: |mut Vec<bp.json.Field>| -> ()) needs { bp.Sys } fails { bp.Fail } {
+    bp.files.make_dirs(cmd.news.chief.folder())?
+    let held = try { bp.lock.lock(cursors_lock())? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let c = cursors()
+    let before = c.clone()
+    change(mut c)
+    if c != before {
+        try { bp.json.write_obj(cursors_path(), c)? } catch { e => fail bp.io(e) }
+    }
+}
+
+pub fn cursor(repo: bp.repo.Repo) -> Option<u64> needs { bp.Sys } {
+    let c = cursors()
+    match bp.json.at(c, key(repo)) {
+        .Some(.Int(n)) => if n >= 0 { .Some(n.to_u64()) } else { .None },
+        _ => .None,
+    }
+}
+
+pub fn start_at(repo: bp.repo.Repo, offset: u64) needs { bp.Sys } fails { bp.Fail } {
+    let k = key(repo)
+    update_cursors { mut c =>
+        if !bp.json.has(c, k) {
+            bp.json.set(mut c, k, .Int(offset.to_i64()))
+        }
+    }?
+}
+
+pub fn moved(read: [Unread]) needs { bp.Sys } fails { bp.Fail } {
+    let ends = ends(read)
+    move_to(ends)?
+}
+
+pub fn ends(read: [Unread]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    for u in read {
+        out.push(bp.json.of(key(u.repo), .Int(u.end.to_i64())))
+    }
+    out
+}
+
+pub fn move_to(ends: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    update_cursors { mut c =>
+        for f in ends {
+            bp.json.set(mut c, f.key, f.value.clone())
+        }
+    }?
+}
+
+pub fn move_forward(ends: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    update_cursors { mut c =>
+        for f in ends {
+            let now: Option<u64> = match bp.json.at(c, f.key) {
+                .Some(.Int(n)) => if n >= 0 { .Some(n.to_u64()) } else { .None },
+                _ => .None,
+            }
+            let end = bp.json.as_u64(f.value.clone()) ?? 0
+            let chosen = match now {
+                .Some(n) => std.num.max(n, end),
+                .None => end,
+            }
+            bp.json.set(mut c, f.key, .Int(chosen.to_i64()))
+        }
+    }?
+}
+
+pub fn already_read(from: [bp.json.Field]) -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<Unread> = []
+    let repos = bp.fleet.repos(bp.paths.state())?
+    for repo in move repos {
+        let k = key(repo)
+        let found: Option<u64> = match bp.json.at(from, k) {
+            .Some(.Int(n)) => if n >= 0 { .Some(n.to_u64()) } else { .None },
+            _ => .None,
+        }
+        let .Some(start) = found else { continue }
+        let cur = cursor(repo) ?? 0
+        let size = cmd.news.read.news_size(repo)
+        let to = std.num.min(cur, size)
+        if start < to {
+            out.push(read_from(move repo, start, to)?)
+        }
+    }
+    out
+}
+
+pub fn unread() -> Vec<Unread> needs { bp.Sys } fails { bp.Fail } {
+    let out: Vec<Unread> = []
+    let repos = bp.fleet.repos(bp.paths.state())?
+    for repo in move repos {
+        let size = cmd.news.read.news_size(repo)
+        let at: u64 = match cursor(repo) {
+            .Some(at) => if at <= size { at } else { 0 },
+            .None => {
+                start_at(repo, size)?
+                size
+            },
+        }
+        if at < size {
+            out.push(read_from(move repo, at, size)?)
+        }
+    }
+    out
+}
+
+priv fn read_from(move repo: bp.repo.Repo, start: u64, to: u64) -> Unread needs { bp.Sys } fails { bp.Fail } {
+    let log = std.path.join(repo.dir, "news.log")
+    let bytes = try { bp.files.read_part(log, start, to)? } catch { e => fail bp.io(e) }
+    let data = std.bytes.Bytes.into_vec(move bytes)
+    let raws = cmd.news.record.raw(data)
+    let end = start
+    let records: Vec<cmd.news.record.Record> = []
+    let chiefs: Set<str> = Set.new()
+    let seen: Set<str> = Set.new()
+    for i in 0..raws.len() {
+        let r = raws[i]
+        end += r.end - r.start
+        let .Some(rec) = cmd.news.record.read(data[r.start..r.end]) else { continue }
+        if seen.insert(rec.task.clone()) && cmd.chief.work.is_chiefs(repo, rec.task) {
+            let _ = chiefs.insert(rec.task.clone())
+        }
+        if rec.for_chief_on(chiefs.contains(rec.task)) != .Never {
+            records.push(rec)
+        }
+    }
+    Unread { repo, start, end, records, chiefs }
+}
+
+pub fn first_wake(read: [Unread]) -> Option<str> needs { bp.Sys } {
+    let best: Option<str> = .None
+    let best_key: Option<bp.timeutil.Stamp> = .None
+    let has = false
+    for i in 0..read.len() {
+        if read[i].wakes_since() is .Some(stamp) {
+            let key = bp.timeutil.parse(stamp)
+            if !has || std.Ord.cmp(key, best_key) is .Less {
+                has = true
+                best_key = key
+                best = .Some(stamp.to_owned())
+            }
+        }
+    }
+    best
+}
+
+pub fn digest(read: [Unread], at: bp.timeutil.Stamp) -> Option<str> needs { bp.Sys } {
+    let groups: Vec<u64> = []
+    for i in 0..read.len() {
+        if !read[i].records.is_empty() { groups.push(i) }
+    }
+    groups.sort_by_key { i => bp.timeutil.parse(read[i].records[0].stamp) }
+    if groups.is_empty() { return .None }
+    let n = groups.len()
+    let repos: str = if n == 1 { "1 repository" } else { "$n repositories" }
+    let first = read[groups[0]].records[0].stamp
+    let when_text = cmd.news.recent.when(first, at)
+    let lines: Vec<str> = ["${bp.marks.NEWS}news from $repos since $when_text:"]
+    for g in groups {
+        let name = read[g].repo.name()
+        for r in read[g].records {
+            lines.push(bp.marks.with_margin("$name: ${r.text()}"))
+            for m in r.more {
+                lines.push(bp.marks.with_margin("  $m"))
+            }
+        }
+    }
+    .Some(std.text.join(lines, "\n"))
+}

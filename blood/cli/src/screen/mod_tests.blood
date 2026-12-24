@@ -1,0 +1,40 @@
+namespace cmd.screen
+
+test "shells as the regex finds them" {
+    let yes: Vec<str> = [
+        "  2 background shells · ↓ to manage",
+        "1 shell still running",
+        "3 Background Shells",
+        "x 1 shell",
+    ]
+    for line in yes { assert shell_re_search(line) }
+    let no: Vec<str> = ["a1 shell", "2 shellfish", "12shells", "no shells here"]
+    for line in no { assert !shell_re_search(line) }
+}
+
+test "only the footer says a shell runs" {
+    assert shell_running("❯ \n  2 background shells · ↓ to manage\n")
+    // a Monitor counts too (Claude Code 2.1.326's footer), a subagent doesn't
+    assert shell_running("❯ \n  ⏵⏵ auto mode on · 1 monitor · ← 1 agent · ↓ to manage\n")
+    assert shell_running("done · 2 monitors still running\n")
+    assert !shell_running("❯ \n  ⏵⏵ auto mode on · /tasks to see subagents · ← 1 agent\n")
+    assert !shell_running("❯ \n  12 monitoring\n")
+    assert !shell_running("1 shell still running\n${std.text.repeat("line\n", 6)}")
+}
+
+test "compacting as the regex matches it" {
+    assert compact_re_match("✽ Compacting conversation… (esc to interrupt)")
+    assert compact_re_match("Running Pre-Compact hooks")
+    assert compact_re_match("·· \tRunning PreCompact hooks")
+    assert !compact_re_match("a Compacting conversation")
+    assert !compact_re_match("··· Compacting conversation")
+    assert compacting_in("Compacting conversation…", "")
+    assert !compacting_in("Reading", "nothing\n")
+}
+
+test "the screen says working blocked or idle" {
+    assert screen_state("Thinking…\n(esc to interrupt)\n") == .Some("working")
+    assert screen_state("Do you want to proceed?\n❯ 1. Yes\n") == .Some("blocked")
+    assert screen_state("done\n❯ \n") == .Some("idle")
+    assert screen_state("$ ls\n") is .None
+}

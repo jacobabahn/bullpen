@@ -1,0 +1,125 @@
+/// Step traces for the model check (docs/acp.md, Model check): with `BULLPEN_SPOCK_TRACE`
+/// set to a folder, each step of a task's T3 mirror that the model
+/// (`cli/src/acp/spock/acp_mirror.spock`) has appends a line of JSON to `<ID>.jsonl`
+/// there, as `spock trace` reads it: the model's action, and what the code can see of the
+/// model's state after it. Without it, nothing is read or written. Positions in the
+/// transcript count half turns, as the model's do: 2k where turn k starts, 2k + 1 inside
+/// it. A coordinator isn't traced: the model is a worker's.
+namespace cmd.acp.spock
+
+pub fn step(repo: bp.repo.Repo, id: str, action: str, homes: cmd.acp.agent.Homes) needs { bp.Sys } {
+    let dir = folder() ?? { return }
+    let task = try { repo.task(id)? } catch { _ => return }
+    let path = if cmd.acp.agent.named(repo, id) is .Some(a) { a.transcript(homes) ?? "" } else { "" }
+    let line: Vec<bp.json.Field> = [
+        bp.json.of("action", bp.json.text(action)),
+        bp.json.of("args", .List([])),
+        bp.json.of("state", state(repo, id, task, path)),
+    ]
+    write(std.path.join(dir, "$id.jsonl"), bp.json.compact_obj(line))
+}
+
+pub fn mirrored(
+    repo: bp.repo.Repo,
+    id: str,
+    before: [bp.json.Field],
+    homes: cmd.acp.agent.Homes,
+    awaited: Option<u64>,
+) needs { bp.Sys } {
+    if folder() is .None { return }
+    let after = cmd.acp.map.entry(repo, id)
+    if same(after, before) { return }
+    let action = if bp.json.s(before, "thread").is_empty() {
+        "mirror_start"
+    } else if bp.json.s(before, "reattached") != bp.json.s(after, "reattached") {
+        "mirror_reattach"
+    } else if awaited is .Some(_) && bp.json.cloned(after, "sent") != bp.json.cloned(before, "sent") &&
+        number(after, "sent") == awaited {
+        "mirror_awaited"
+    } else {
+        "mirror_job"
+    }
+    step(repo, id, action, homes)
+}
+
+/// The folder traces go to, when there's one.
+priv fn folder() -> Option<str> needs { bp.Sys } {
+    let dir = bp.Env.var("BULLPEN_SPOCK_TRACE") ?? ""
+    if dir.is_empty() { .None } else { .Some(dir) }
+}
+
+/// Are the objects the same, in whatever order their keys are?
+priv fn same(a: [bp.json.Field], b: [bp.json.Field]) -> bool {
+    if a.len() != b.len() { return false }
+    for f in a {
+        if !(bp.json.at(b, f.key) is .Some(v) && v == f.value) { return false }
+    }
+    true
+}
+
+priv fn number(e: [bp.json.Field], key: str) -> Option<u64> {
+    if bp.json.at(e, key) is .Some(v) { bp.json.as_u64(v) } else { .None }
+}
+
+/// A line at the file's end, after the empty state every trace starts with.
+priv fn write(file: str, line: str) needs { bp.Sys } {
+    let first = false
+    if (try std.sys.Fs.open_mode_os(std.path.OsPath.from_str(file), .CreateNew, 0o666)) is .Ok(fd) {
+        std.sys.Fs.close_quiet(move fd)
+        first = true
+    }
+    if !bp.files.exists(file) { return }
+    let _ = try bp.files.append(file, if first { "{\"state\":{}}\n$line\n" } else { "$line\n" })
+}
+
+/// What the code can see of the model's state; path is the agent's transcript ("": none yet).
+priv fn state(repo: bp.repo.Repo, id: str, task: [bp.json.Field], path: str) -> bp.json.Value needs { bp.Sys } {
+    let e = cmd.acp.map.entry(repo, id)
+    let none: Vec<u64> = []
+    let (ends, open) = if path.is_empty() { (none, false) } else { turns(path) }
+    let cur = if path.is_empty() { 0 } else { cmd.acp.map.Cursor.of(e).in_file(path) }
+    .Dict([
+        bp.json.of("ended", .Int(ends.len().to_i64())),
+        bp.json.of("open", .Bool(open)),
+        bp.json.of("task_ready", .Bool(bp.json.s(task, "status") == "ready")),
+        bp.json.of("task_ended", .Bool(bp.task.has_ended(task))),
+        bp.json.of("ready", .Int((number(e, "ready") ?? 0).to_i64())),
+        bp.json.of("thread", .Bool(!bp.json.s(e, "thread").is_empty())),
+        bp.json.of("bound", .Bool(!bp.json.s(e, "session").is_empty())),
+        bp.json.of("cur", .Int(pos(ends, cur))),
+        bp.json.of("sent", at(e, "sent", path, ends)),
+        bp.json.of("caught_up", at(e, "caught_up", path, ends)),
+        bp.json.of("attach", at(e, "attach", path, ends)),
+        bp.json.of("ready_sent", .Int((number(e, "ready_sent") ?? 0).to_i64())),
+        bp.json.of("grouped", .Bool(bp.json.has(e, "group"))),
+        bp.json.of("settle", .Bool(bp.json.has(e, "settle"))),
+        bp.json.of("settled", .Bool(bp.json.has(e, "settled"))),
+    ])
+}
+
+/// The place in this transcript that key says, as the model's option.
+priv fn at(e: [bp.json.Field], key: str, here: str, ends: [u64]) -> bp.json.Value {
+    let offset = number(e, key) ?? { return .Null }
+    if here.is_empty() || bp.json.s(e, "${key}_in") != here { return .Null }
+    .Dict([bp.json.of("Some", .Int(pos(ends, offset)))])
+}
+
+/// Where each turn in the transcript ended, and whether one is going on.
+priv fn turns(path: str) -> (Vec<u64>, bool) needs { bp.Sys } {
+    let r = cmd.acp.turns.Reader.new(path, 0)
+    let _ = try r.read()
+    let ends: Vec<u64> = []
+    for t in r.turns {
+        if t.end is .Some(end) { ends.push(end) }
+    }
+    (ends, r.open() is .Some(_))
+}
+
+priv fn pos(ends: [u64], offset: u64) -> i64 {
+    let k = 0u64
+    for end in ends {
+        if end <= offset { k += 1 }
+    }
+    let edge = offset == 0 || k > 0 && ends[k - 1] == offset
+    2 * k.to_i64() + if edge { 0 } else { 1 }
+}

@@ -1,0 +1,229 @@
+namespace bp.chat.agy_subagents
+
+priv const QUICK: str = "f85b10f4-18c6-427c-9154-794eac11f345"
+priv const SLOW: str = "c43277cb-410d-4047-a7a9-3c86e2c2016a"
+priv const LISTER: str = "9fb2dd22-4598-4101-a058-7bbc28c26fb4"
+/// The agent of those three.
+priv const THREE: str = "d6288549-7b66-4bed-84f7-00eeb5d21461"
+/// The agent of one it kills and one that asks it.
+priv const ASKED: str = "b81163e9-f395-4556-848f-515043ac8e9f"
+priv const ASKER: str = "cc42c0fa-b21c-4be4-ac2c-d368660882a4"
+
+/// The recorded conversations of a version, and a brain folder to write them in step by step.
+priv struct Brain {
+    dir: str
+    from: str
+}
+
+priv fn brain(dir: str, version: str) -> Brain needs { bp.Sys } {
+    Brain { dir: "$dir/brain", from: "${bp.paths.home()}/core/src/chat/tests/fixtures/agy-$version" }
+}
+
+/// Write a conversation up to its step `last`, as old as that step.
+priv fn Brain.upto(b: Brain, conversation: str, last: i64) -> str needs { bp.Sys } fails { bp.Fail, std.sys.IoError } {
+    let log = bp.chat.agy.transcript("${b.from}/$conversation") ?? { fail bp.said("no $conversation") }
+    let path = "${b.dir}${log[b.from.len()..]}"
+    let text: str = ""
+    let at: str = ""
+    for l in bp.rs.lines(bp.files.read(log)? ?? "") {
+        let v = bp.json.parse(l) ?? { fail bp.said("a bad line in $log") }
+        if bp.json.in_(v, "step_index") is .Some(.Int(n)) && n <= last {
+            text.push("$l\n")
+            at = "${bp.json.str_at(v, "created_at")}"
+        }
+    }
+    std.sys.Fs.make_dir_all(std.path.parent(path) ?? "/")?
+    std.sys.write_text(path, text)?
+    std.sys.Fs.set_times(path, .At(moment(at)), .At(moment(at)))?
+    path
+}
+
+/// What Antigravity says of a sub-agent, in its agent's folder.
+priv fn Brain.state(b: Brain, parent: str, agent: str, state: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let dir = "${b.dir}/$parent/.system_generated/subagents"
+    std.sys.Fs.make_dir_all(dir)?
+    std.sys.write_text("$dir/$agent.json", "{\"conversationId\":\"$agent\",\"state\":\"$state\"}")?
+}
+
+priv fn moment(stamp: str) -> std.time.Timestamp needs { bp.Sys } {
+    std.time.Timestamp { ns: (bp.timeutil.parse(stamp) ?? bp.timeutil.now()).ns }
+}
+
+priv fn soon() -> std.time.Timestamp needs { bp.Sys } { moment("2026-12-09T08:31:40Z") }
+
+/// The roles, with a comma after each.
+priv fn roles(agents: [bp.chat.subagents.Subagent]) -> str {
+    let out: str = ""
+    for a in agents { out.push("${a.role},") }
+    out
+}
+
+test "three called at once run with their roles and each ends with its report" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        let f = bp.chat.subagents.Followed.new(b.upto(THREE, 1)?)
+        let called = f.read(soon())
+        assert roles(called) == "Quick Sleeper,Slow Sleeper,File Lister,"
+        assert called[0].id == "step-1-0" && called[0].kind == "self"
+        assert called[0].at == "2026-12-09T08:27:17Z" && called[0].doing == ""
+        let _ = b.upto(QUICK, 1)?
+        let _ = b.upto(SLOW, 1)?
+        let _ = b.upto(LISTER, 3)?
+        let _ = b.upto(THREE, 5)?
+        let doing: Vec<str> = []
+        for a in f.read(soon()) { doing.push("${a.doing}") }
+        assert doing == ["Sleep 15 seconds and echo quick", "Run sleep and echo command", "Sleep for 40 seconds"]
+        let _ = b.upto(THREE, 6)?
+        assert roles(f.read(soon())) == "Slow Sleeper,File Lister,"
+        let _ = b.upto(THREE, 8)?
+        assert roles(f.read(soon())) == "Slow Sleeper,"
+        let _ = b.upto(THREE, 11)?
+        assert roles(f.read(soon())) == ""
+    }
+}
+
+test "a killed one ends and one that asks its agent waits until it is answered" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        let _ = b.upto("e0ae2777-6639-4af8-ba3f-feea7fb15737", i64.MAX)?
+        let _ = b.upto(ASKER, i64.MAX)?
+        let f = bp.chat.subagents.Followed.new(b.upto(ASKED, 8)?)
+        let running = f.read(soon())
+        assert roles(running) == "Long Sleeper," && running[0].doing == "Sleep for 600 seconds"
+        let _ = b.upto(ASKED, 9)?
+        assert roles(f.read(soon())) == ""
+        let _ = b.upto(ASKED, 14)?
+        assert roles(f.read(soon())) == "Asker,"
+        let _ = b.upto(ASKED, 17)? // its question to its agent
+        assert roles(f.read(soon())) == ""
+        let _ = b.upto(ASKED, 18)? // answered
+        assert roles(f.read(soon())) == "Asker,"
+        let _ = b.upto(ASKED, 22)?
+        assert roles(f.read(soon())) == ""
+    }
+}
+
+test "one antigravity says was killed ends though its agent never said so" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        let f = bp.chat.subagents.Followed.new(b.upto(THREE, 5)?)
+        b.state(THREE, SLOW, "SUBAGENT_STATE_ALIVE")?
+        assert f.read(soon()).len() == 3
+        b.state(THREE, SLOW, "SUBAGENT_STATE_KILLED")?
+        assert roles(f.read(soon())) == "Quick Sleeper,File Lister,"
+    }
+}
+
+test "the older format of 1.5.13 reads the same" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let parent = "451af342-6fb8-497f-af99-b389b43b6a7c"
+        let b = brain(env.dir, "1.5.13")
+        let _ = b.upto("bb581199-ffb7-4a76-8432-6ccdb4892294", i64.MAX)?
+        let _ = b.upto("7412c465-842b-4370-a3bc-7d519598efbf", i64.MAX)?
+        let f = bp.chat.subagents.Followed.new(b.upto(parent, 159)?)
+        let then = moment("2026-11-20T18:27:10Z")
+        let running = f.read(then)
+        assert roles(running) == "Codebase Interop Auditor,Antigravity CLI Prober,"
+        assert running[0].kind == "research" && running[1].kind == "self"
+        assert running[0].doing != "" && running[1].doing != ""
+        let _ = b.upto(parent, 161)?
+        assert roles(f.read(then)) == "Antigravity CLI Prober,"
+        let _ = b.upto(parent, 163)?
+        assert roles(f.read(then)) == ""
+    }
+}
+
+test "a restart of antigravity stops them all" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = brain(env.dir, "1.5.27").upto(THREE, 5)?
+        let f = bp.chat.subagents.Followed.new(path)
+        assert f.read(soon()).len() == 3
+        let notice = "The following is a <SYSTEM_MESSAGE> not actually sent by the user.\\n\\n<SYSTEM_MESSAGE>\\n[Message] timestamp=2026-12-09T08:28:00Z sender=system priority=MESSAGE_PRIORITY_LOW content=[Notice] All your subagents and background tasks have been stopped due to server restart. If you want a subagent to continue working, it needs to be revived by sending it a new message.\\n</SYSTEM_MESSAGE>"
+        bp.files.append(
+            path,
+            "{\"step_index\":6,\"source\":\"SYSTEM\",\"type\":\"SYSTEM_MESSAGE\",\"status\":\"DONE\",\"created_at\":\"2026-12-09T08:28:00Z\",\"content\":\"$notice\"}\n",
+        )?
+        assert roles(f.read(soon())) == ""
+    }
+}
+
+test "a follower kept between calls and results still finds their conversations" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        let _ = b.upto(QUICK, 1)?
+        let f = bp.chat.subagents.Followed.new(b.upto(THREE, 1)?)
+        assert f.count(soon()) == 3
+        let again = bp.chat.subagents.Followed.resumed(f.kept()) ?? bp.chat.subagents.Followed.new("")
+        let _ = b.upto(THREE, 4)?
+        assert again.read(soon())[0].doing == "Sleep 15 seconds and echo quick"
+        let _ = b.upto(THREE, 6)?
+        assert roles(again.read(soon())) == "Slow Sleeper,File Lister,"
+    }
+}
+
+test "a follower kept while one waits on its agent counts it again once answered" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        let _ = b.upto(ASKER, i64.MAX)?
+        let f = bp.chat.subagents.Followed.new(b.upto(ASKED, 17)?)
+        assert roles(f.read(soon())) == ""
+        let again = bp.chat.subagents.Followed.resumed(f.kept()) ?? bp.chat.subagents.Followed.new("")
+        let _ = b.upto(ASKED, 18)?
+        assert roles(again.read(soon())) == "Asker,"
+        let once_more = bp.chat.subagents.Followed.resumed(again.kept()) ?? bp.chat.subagents.Followed.new("")
+        let _ = b.upto(ASKED, 22)?
+        assert roles(once_more.read(soon())) == ""
+        assert once_more.path == f.path
+    }
+}
+
+test "one whose conversation went quiet is taken as gone" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let b = brain(env.dir, "1.5.27")
+        for c in [QUICK, SLOW, LISTER] { let _ = b.upto(c, 1)? }
+        let f = bp.chat.subagents.Followed.new(b.upto(THREE, 5)?)
+        assert f.count(soon()) == 3
+        let last = moment("2026-12-09T08:27:28Z")
+        assert f.count(std.time.Timestamp { ns: last.ns + bp.chat.subagents.STALE + 60_000_000_000 }) == 0
+    }
+}
+
+test "a result that failed ends its call and other tools start none" {
+    let l = Launches.new()
+    l.line(r#"{"step_index":1,"type":"PLANNER_RESPONSE","created_at":"2026-12-09T08:00:00Z","tool_calls":[{"name":"run_command","args":{"CommandLine":"ls"}},{"name":"invoke_subagent","args":{"Prompt":"go","TypeName":"research"}}]}"#)
+    let running = l.running()
+    assert running.len() == 1 && running[0].role == "research"
+    l.line(r#"{"step_index":2,"type":"GENERIC","status":"DONE","created_at":"2026-12-09T08:00:01Z","content":"Command exited with code 0."}"#)
+    assert l.running().len() == 1
+    l.line(r#"{"step_index":3,"type":"GENERIC","status":"ERROR","created_at":"2026-12-09T08:00:01Z","content":"no such agent"}"#)
+    assert l.running().is_empty()
+}
+
+test "a message names its sender and a result its conversation" {
+    let told = "<SYSTEM_MESSAGE>\n[Message] timestamp=2026-12-09T08:27:51Z sender=f85b10f4 priority=MESSAGE_PRIORITY_HIGH content=done sender=x\n</SYSTEM_MESSAGE>"
+    assert sender(told) is .Some(s) && s == "f85b10f4"
+    assert sender("no header") is .None
+    assert sender("[Message] ") is .None
+    assert sender("[Message] a=1 content=done sender=x") is .None
+    assert sender("[Message] a=1\nsender=x") is .None
+    assert sender("[Message] a=1 sender=x") is .Some(s) && s == "x"
+    let made = "Created the following subagent:\n{\n  \"conversationId\":  \"9fb2\",\n  \"workspaceUris\": []\n}\nThe subagent will send you a message when it has completed its task."
+    assert created(made) == .Some("9fb2")
+    assert created("Message sent to \"9fb2\".") is .None
+}

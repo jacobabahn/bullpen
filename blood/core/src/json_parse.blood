@@ -1,0 +1,326 @@
+/// Reading JSON as Python's json module and serde_json do: `parse`, and why a text isn't JSON (`Bad`), in
+/// serde_json's words.
+namespace bp.json
+
+/// Text that isn't JSON: what was expected, and where.
+@derive(Eq)
+pub struct Bad {
+    pub what: str
+    pub line: u64
+    pub column: u64
+}
+
+impl std.Show for Bad {
+    fn show(x: Self, mut s: str) {
+        s.push("${x.what} at line ${x.line} column ${x.column}")
+    }
+}
+
+/// The error at byte `at`, which counts as read (as serde has it): a newline there is the
+/// next line's column 0.
+@cold
+priv fn bad(text: [u8], at: u64, what: str) -> Bad {
+    let line: u64 = 1
+    let start: u64 = 0
+    let end = std.num.min(at + 1, text.len)
+    for i in 0..end {
+        if text[i] == '\n' {
+            line += 1
+            start = i + 1
+        }
+    }
+    Bad { what: what.clone(), line, column: end - start }
+}
+
+const MAX_DEPTH: u64 = 128
+
+/// One JSON value from text, and nothing after it.
+pub fn parse(text: [u8]) -> Value fails { Bad } {
+    let at: u64 = std.json.skip_ws(text, 0)
+    let v = value(text, mut at, 0)?
+    at = std.json.skip_ws(text, at)
+    if at < text.len { fail bad(text, at, "trailing characters") }
+    v
+}
+
+/// The JSON value that starts at `at`, whatever follows it; `at` is moved past it.
+pub fn parse_at(text: [u8], mut at: u64) -> Value fails { Bad } { value(text, mut at, 0)? }
+
+/// Every JSON value in text, one after another (serde_json's `StreamDeserializer`).
+pub fn parse_all(text: [u8]) -> Vec<Value> fails { Bad } {
+    let out: Vec<Value> = []
+    let at: u64 = std.json.skip_ws(text, 0)
+    while at < text.len {
+        let v = value(text, mut at, 0)?
+        let closed = v is .Str(_) || v is .List(_) || v is .Dict(_)
+        if !closed && at < text.len && std.json.skip_ws(text, at) == at {
+            let c = text[at]
+            if c != '"' && c != '[' && c != ']' && c != '{' && c != '}' && c != ',' && c != ':' {
+                fail bad(text, at, "trailing characters")
+            }
+        }
+        out.push(v)
+        at = std.json.skip_ws(text, at)
+    }
+    out
+}
+
+priv fn value(text: [u8], mut at: u64, depth: u64) -> Value fails { Bad } {
+    if at >= text.len { fail bad(text, at, "EOF while parsing a value") }
+    if depth > MAX_DEPTH { fail bad(text, at, "recursion limit exceeded") }
+    let c = text[at]
+    if c == '"' { return .Str(string(text, mut at)?) }
+    if c == '{' { return .Dict(object(text, mut at, depth)?) }
+    if c == '[' { return .List(items(text, mut at, depth)?) }
+    if c == '-' || (c >= '0' && c <= '9') { return number(text, mut at)? }
+    if word(text, at, b"true") { at += 4; return .Bool(true) }
+    if word(text, at, b"false") { at += 5; return .Bool(false) }
+    if word(text, at, b"null") { at += 4; return .Null }
+    fail not_a_value(text, at)
+}
+
+/// What serde says of text that starts as no value does, or as one of the three words.
+@cold
+priv fn not_a_value(text: [u8], at: u64) -> Bad {
+    let w: [u8] = match text[at] {
+        't' => b"true",
+        'f' => b"false",
+        'n' => b"null",
+        _ => return bad(text, at, "expected value"),
+    }
+    let i: u64 = 1
+    while at + i < text.len && i < w.len && text[at + i] == w[i] { i += 1 }
+    bad(text, at + i, if at + i >= text.len { "EOF while parsing a value" } else { "expected ident" })
+}
+
+priv fn word(text: [u8], at: u64, w: [u8]) -> bool {
+    at + w.len <= text.len && text[at..at + w.len].eq(w)
+}
+
+priv fn object(text: [u8], mut at: u64, depth: u64) -> Vec<Field> fails { Bad } {
+    let out: Vec<Field> = []
+    at = std.json.skip_ws(text, at + 1)
+    if at < text.len && text[at] == '}' {
+        at += 1
+        return out
+    }
+    loop {
+        if at >= text.len || text[at] != '"' { fail no_key(text, at, out.is_empty()) }
+        let key = string(text, mut at)?
+        at = std.json.skip_ws(text, at)
+        if at >= text.len || text[at] != ':' { fail expected(text, at, "`:`", "an object") }
+        at = std.json.skip_ws(text, at + 1)
+        let v = value(text, mut at, depth + 1)?
+        let i = index(out, key)
+        if i < out.len() { out[i].value = v } else { out.push(Field { key, value: v }) }
+        at = std.json.skip_ws(text, at)
+        if at < text.len && text[at] == '}' {
+            at += 1
+            return out
+        }
+        if at >= text.len || text[at] != ',' { fail expected(text, at, "`,` or `}`", "an object") }
+        at = std.json.skip_ws(text, at + 1)
+    }
+}
+
+/// A mark that isn't there: another character is, or the text ends in the middle of `within`.
+@cold
+priv fn expected(text: [u8], at: u64, mark: str, within: str) -> Bad {
+    bad(text, at, if at >= text.len { "EOF while parsing $within" } else { "expected $mark" })
+}
+
+/// An object's key that isn't there, its first or one after a comma.
+@cold
+priv fn no_key(text: [u8], at: u64, first: bool) -> Bad {
+    let what = if at >= text.len {
+        if first { "EOF while parsing an object" } else { "EOF while parsing a value" }
+    } else if !first && text[at] == '}' {
+        "trailing comma"
+    } else {
+        "key must be a string"
+    }
+    bad(text, at, what)
+}
+
+priv fn items(text: [u8], mut at: u64, depth: u64) -> Vec<Value> fails { Bad } {
+    let out: Vec<Value> = []
+    at = std.json.skip_ws(text, at + 1)
+    if at >= text.len { fail bad(text, at, "EOF while parsing a list") }
+    if text[at] == ']' {
+        at += 1
+        return out
+    }
+    loop {
+        out.push(value(text, mut at, depth + 1)?)
+        at = std.json.skip_ws(text, at)
+        if at < text.len && text[at] == ']' {
+            at += 1
+            return out
+        }
+        if at >= text.len || text[at] != ',' { fail expected(text, at, "`,` or `]`", "a list") }
+        at = std.json.skip_ws(text, at + 1)
+        if at < text.len && text[at] == ']' { fail bad(text, at, "trailing comma") }
+    }
+}
+
+priv fn number(text: [u8], mut at: u64) -> Value fails { Bad } {
+    let from = at
+    let i = at
+    let whole = true
+    while i < text.len {
+        let c = text[i]
+        if c == '.' || c == 'e' || c == 'E' {
+            whole = false
+        } else if !(c >= '0' && c <= '9') && c != '-' && c != '+' {
+            break
+        }
+        i += 1
+    }
+    let t = text[from..i]
+    if whole {
+        let n: Option<i64> = try std.num.parse_i64_bytes(t)
+        if n is .Some(n) && !lead_zero(t) {
+            at = i
+            return .Int(n)
+        }
+    }
+    let end = number_end(text, from)?
+    if end < i && whole {
+        // another number's sign follows this one
+        let n: Option<i64> = try std.num.parse_i64_bytes(text[from..end])
+        if n is .Some(n) {
+            at = end
+            return .Int(n)
+        }
+    }
+    let f = std.num.parse_f64_bytes(text[from..end]) ?? { fail bad(text, from, "invalid number") }
+    if f.is_infinite() { fail bad(text, end - 1, "number out of range") }
+    at = end
+    .Float(f)
+}
+
+/// Where the number that starts at `from` ends, by JSON's grammar; it fails where that breaks.
+priv fn number_end(text: [u8], from: u64) -> u64 fails { Bad } {
+    let i = from
+    if text[i] == '-' { i += 1 }
+    let whole = digits(text, i)?
+    if text[i] == '0' && whole > i + 1 { fail bad(text, i + 1, "invalid number") }
+    i = whole
+    if i < text.len && text[i] == '.' { i = digits(text, i + 1)? }
+    if i < text.len && (text[i] == 'e' || text[i] == 'E') {
+        i += 1
+        if i < text.len && (text[i] == '+' || text[i] == '-') { i += 1 }
+        i = digits(text, i)?
+    }
+    i
+}
+
+/// The end of the digits at `from`: one at least.
+priv fn digits(text: [u8], from: u64) -> u64 fails { Bad } {
+    let i = from
+    while i < text.len && text[i] >= '0' && text[i] <= '9' { i += 1 }
+    if i == from { fail bad(text, i, if i >= text.len { "EOF while parsing a value" } else { "invalid number" }) }
+    i
+}
+
+
+/// Does the number start with a 0 another digit follows, which JSON has not?
+priv fn lead_zero(t: [u8]) -> bool {
+    let d: [u8] = if t.len > 0 && t[0] == '-' { t[1..] } else { t }
+    d.len > 1 && d[0] == '0' && d[1] >= '0' && d[1] <= '9'
+}
+
+/// The string that starts at the quote at `at`.
+priv fn string(text: [u8], mut at: u64) -> str fails { Bad } {
+    let from = at + 1
+    let stop = std.json.stop_at(text, from)
+    while stop < text.len && text[stop] >= 0x80 { stop = std.json.stop_at(text, stop + 1) }
+    if stop < text.len && text[stop] == '"' {
+        at = stop + 1
+        return std.bytes.to_str(text[from..stop]) ?? { fail bad(text, from, "invalid unicode code point") }
+    }
+    let out = std.bytes.Bytes.new()
+    let run = from
+    loop {
+        if stop >= text.len { fail bad(text, stop, "EOF while parsing a string") }
+        out.push_bytes(text[run..stop])
+        let c = text[stop]
+        if c == '"' { break }
+        if c != '\\' {
+            fail bad(text, stop, "control character (\\u0000-\\u001F) found while parsing a string")
+        }
+        if stop + 1 >= text.len { fail bad(text, stop + 1, "EOF while parsing a string") }
+        run = stop + 2
+        match text[stop + 1] {
+            'n' => out.push_byte('\n'),
+            't' => out.push_byte('\t'),
+            'r' => out.push_byte('\r'),
+            'b' => out.push_byte(8),
+            'f' => out.push_byte(12),
+            '"' => out.push_byte('"'),
+            '\\' => out.push_byte('\\'),
+            '/' => out.push_byte('/'),
+            'u' => {
+                let hi = hex4(text, run)?
+                run += 4
+                let cp = hi
+                if hi >= 0xd800 && hi < 0xdc00 {
+                    if !word(text, run, b"\\u") { fail half_pair(text, run) }
+                    let lo = hex4(text, run + 2)?
+                    if lo < 0xdc00 || lo > 0xdfff { fail bad(text, run + 5, "lone leading surrogate in hex escape") }
+                    run += 6
+                    cp = 0x10000 + ((hi - 0xd800) << 10) + (lo - 0xdc00)
+                } else if hi >= 0xdc00 && hi < 0xe000 {
+                    fail bad(text, run - 1, "lone leading surrogate in hex escape")
+                }
+                push_utf8(mut out, cp)
+            },
+            _ => fail bad(text, stop + 1, "invalid escape"),
+        }
+        stop = std.json.stop_at(text, run)
+        while stop < text.len && text[stop] >= 0x80 { stop = std.json.stop_at(text, stop + 1) }
+    }
+    at = stop + 1
+    out.to_str() ?? { fail bad(text, from, "invalid unicode code point") }
+}
+
+/// The first half of a surrogate pair with no `\u` after it, at `at`.
+@cold
+priv fn half_pair(text: [u8], at: u64) -> Bad {
+    let i = if at < text.len && text[at] == '\\' { at + 1 } else { at }
+    bad(text, i, if i >= text.len { "EOF while parsing a string" } else { "unexpected end of hex escape" })
+}
+
+/// Four hex digits; serde reads all four before it says one isn't.
+priv fn hex4(text: [u8], at: u64) -> u32 fails { Bad } {
+    if at + 4 > text.len { fail bad(text, text.len, "EOF while parsing a string") }
+    let n: u32 = 0
+    for i in at..at + 4 {
+        let c = text[i]
+        let d: u8 = if c >= '0' && c <= '9' { c - '0' }
+            else if c >= 'a' && c <= 'f' { c - 'a' + 10 }
+            else if c >= 'A' && c <= 'F' { c - 'A' + 10 }
+            else { fail bad(text, at + 3, "invalid escape") }
+        n = n * 16 + d.to_u32()
+    }
+    n
+}
+
+/// The code point cp, in UTF-8.
+pub fn push_utf8(mut out: std.bytes.Bytes, cp: u32) {
+    if cp < 0x80 {
+        out.push_byte(cp.to_u8())
+    } else if cp < 0x800 {
+        out.push_byte((0xc0 | (cp >> 6)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    } else if cp < 0x10000 {
+        out.push_byte((0xe0 | (cp >> 12)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    } else {
+        out.push_byte((0xf0 | (cp >> 18)).to_u8())
+        out.push_byte((0x80 | ((cp >> 12) & 0x3f)).to_u8())
+        out.push_byte((0x80 | ((cp >> 6) & 0x3f)).to_u8())
+        out.push_byte((0x80 | (cp & 0x3f)).to_u8())
+    }
+}

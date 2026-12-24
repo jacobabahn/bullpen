@@ -1,0 +1,36 @@
+namespace cmd.chief.replies
+
+test "a_short_reply_is_shown_whole_after_its_first_line" {
+    assert preview("All good.\n\n- one\n- two", "R1") == ["- one", "- two"]
+    assert preview("Just this.", "R1").is_empty()
+}
+
+test "a_long_reply_shows_its_first_lines_and_says_where_the_rest_is" {
+    let said: Vec<str> = []
+    for i in 0..10 { said.push("line $i") }
+    let shown = preview(std.text.join(said, "\n"), "R4")
+    assert shown.len() == SHOWN + 1
+    assert shown[0] == "line 1"
+    assert shown[SHOWN] == "(3 more lines; the whole reply: `bullpen chief replies R4`)"
+    let wide = "first\n${std.text.repeat("x", LINE_MAX + 5)}"
+    let shown = preview(wide, "R5")
+    assert std.text.char_count(shown[0]) == LINE_MAX
+    assert shown[1] == "(the whole reply: `bullpen chief replies R5`)"
+}
+
+test "a_reply_is_listed_by_its_first_line_and_printed_whole_with_what_it_answers" {
+    provide { bp.Testing } {
+        let r: Vec<bp.json.Field> = [
+            bp.json.of("id", bp.json.text("R2")),
+            bp.json.of("time", bp.json.text("2026-12-03T14:02:00.000001-06:00")),
+            bp.json.of("repo", bp.json.text("bullpen")),
+            bp.json.of("coordinator", bp.json.text("c4")),
+            bp.json.of("asked", bp.json.of_strs(["review Rex's changelogs"])),
+            bp.json.of("said", bp.json.text("Three matter.\n- one")),
+            bp.json.of("how", bp.json.text("turn")),
+        ]
+        assert line(r) == "R2  14:02  bullpen c4: Three matter."
+        assert whole(r) ==
+            "R2  14:02  bullpen c4, answering \"review Rex's changelogs\":\n\nThree matter.\n- one"
+    }
+}

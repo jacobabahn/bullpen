@@ -1,0 +1,277 @@
+namespace cmd.acp.ws
+
+test "base64_is_rfc_4648s" {
+    assert base64(b"") == ""
+    assert base64(b"f") == "Zg=="
+    assert base64(b"fo") == "Zm8="
+    assert base64(b"foo") == "Zm9v"
+    assert base64(b"foobar") == "Zm9vYmFy"
+    let ff: [u8; 16] = [0xff; 16]
+    assert base64(ff).len() == 24
+}
+
+priv fn unmask(f: [u8]) -> (u8, Vec<u8>) {
+    let code = f[1] & 0x7f
+    let len: u64 = 0
+    let at: u64 = 2
+    if code == 126 {
+        len = (f[2].to_u64() << 8) | f[3].to_u64()
+        at = 4
+    } else if code == 127 {
+        let x: u64 = 0
+        for i in 0..8 { x = (x << 8) | f[2 + i].to_u64() }
+        len = x
+        at = 10
+    } else {
+        len = code.to_u64()
+    }
+    let data: Vec<u8> = Vec.with_capacity(len)
+    for i in 0..len {
+        data.push(f[at + 4 + i] ^ f[at + (i % 4)])
+    }
+    (f[0], data)
+}
+
+test "a_frame_is_final_masked_and_sized_in_the_form_its_length_needs" {
+    for n in [0u64, 125, 126, 65535, 65536] {
+        let data: Vec<u8> = Vec.with_capacity(n)
+        for _ in 0..n { data.push('x') }
+        let f = frame(0x1, data, [1, 2, 3, 4])
+        assert f[1] & 0x80 == 0x80
+        assert unmask(f) == (0x81, data)
+    }
+}
+
+test "a_chunked_body_is_joined" {
+    let got = match unchunk(b"5\r\nhello\r\n7;x=1\r\n, world\r\n0\r\n\r\n") {
+        .Ok(v) => v,
+        .Err(_) => {
+            assert false
+            return
+        },
+    }
+    assert got.view_of().eq(b"hello, world")
+    assert unchunk(b"zz\r\n").is_err()
+}
+
+priv fn read_line_raw(fd: std.os.Fd) -> Option<str> needs { bp.Sys } {
+    let line: str = ""
+    loop {
+        let one: [u8; 1] = [0; 1]
+        let n = std.os.recv(fd, mut one) ?? { return .None }
+        if n == 0 {
+            if line.is_empty() { return .None }
+            break line
+        }
+        if one[0] < 128 { line.push_byte(one[0]) }
+        if one[0] == '\n' { break line }
+    }
+    .Some(line)
+}
+
+priv fn head(fd: std.os.Fd) -> Vec<str> needs { bp.Sys } {
+    let lines: Vec<str> = []
+    loop {
+        match read_line_raw(fd) {
+            .None => break,
+            .Some(raw) => {
+                let line = bp.rs.trim_end(raw).to_owned()
+                if line.is_empty() { break }
+                lines.push(line)
+            },
+        }
+    }
+    lines
+}
+
+priv fn read_exact_test(fd: std.os.Fd, n: u64) -> Option<Vec<u8>> needs { bp.Sys } {
+    let out: Vec<u8> = Vec.with_capacity(n)
+    while out.len() < n {
+        let one: [u8; 1] = [0; 1]
+        let got = std.os.recv(fd, mut one) ?? { return .None }
+        if got == 0 { return .None }
+        out.push(one[0])
+    }
+    .Some(out)
+}
+
+priv fn server_frame(fin: bool, op: u8, data: [u8]) -> Vec<u8> {
+    let f: Vec<u8> = []
+    let first: u8 = if fin { 0x80 } else { 0 }
+    f.push(first | op)
+    f.push(data.len().to_u8())
+    f.push_bytes(data)
+    f
+}
+
+priv fn read_client_frame(fd: std.os.Fd) -> Option<(u8, Vec<u8>)> needs { bp.Sys } {
+    let h = read_exact_test(fd, 2)?
+    let rest = read_exact_test(fd, 4 + (h[1] & 0x7f).to_u64())?
+    let all: Vec<u8> = []
+    all.push_bytes(h)
+    all.push_bytes(rest)
+    .Some(unmask(all))
+}
+
+priv fn serve_post(fd: std.os.Fd) -> bool needs { bp.Sys } {
+    let h = head(fd)
+    if h.len() == 0 { return false }
+    if h[0] != "POST /api/x HTTP/1.1" { return false }
+    let found = false
+    for i in 0..h.len() {
+        if h[i] == "Authorization: Bearer t" { found = true }
+    }
+    if !found { return false }
+    let answer = b"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n3\r\n{\"a\r\n4\r\n\":1}\r\n0\r\n\r\n"
+    write_all(fd, answer) is .Ok(_)
+}
+
+test "a_post_sends_its_headers_and_reads_the_whole_answer" {
+    provide { bp.Testing } {
+        let listener: std.os.Fd = std.os.tcp_listen(0x7f00_0001, 0, 8)?
+        defer std.os.close_quiet(move listener)
+        let port: u16 = std.os.port_of(listener)?
+        let addr = std.sys.SocketAddr.localhost(port)
+        scope {
+            let srv: std.tasks.Task<bool, std.tasks.NoError> = fork {
+                try {
+                    let peer = std.os.accept(listener)?
+                    defer std.os.close_quiet(move peer)
+                    serve_post(peer)
+                } catch {
+                    std.os.Errno { .. } => false,
+                }
+            }
+            let got = match post(addr, "/api/x", [("Authorization", "Bearer t")]) {
+                .Ok(a) => a,
+                .Err(_) => {
+                    assert false
+                    return
+                },
+            }
+            let ran = match std.tasks.Task.join<bool, std.tasks.NoError>(move srv) {
+                .Ok(v) => v,
+                .Err(_) => false,
+            }
+            assert ran
+            assert got.status == 200
+            assert got.body == "{\"a\":1}"
+        }
+    }
+}
+
+priv fn serve_upgrade(fd: std.os.Fd) -> bool needs { bp.Sys } {
+    let h = head(fd)
+    if h.len() == 0 || h[0] != "GET /ws?t=1 HTTP/1.1" { return false }
+    let key_ok = false
+    for i in 0..h.len() {
+        let l = h[i]
+        if l.starts_with("Sec-WebSocket-Key: ") && l.len() == 43 { key_ok = true }
+    }
+    if !key_ok { return false }
+    let answer = b"HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n"
+    if !(write_all(fd, answer) is .Ok(_)) { return false }
+    let first = match read_client_frame(fd) {
+        .Some(v) => v,
+        .None => return false,
+    }
+    if first.0 != 0x81 || !first.1.view_of().eq(b"hi") { return false }
+    if !(write_all(fd, server_frame(true, 0x9, b"p")) is .Ok(_)) { return false }
+    if !(write_all(fd, server_frame(false, 0x1, b"hel")) is .Ok(_)) { return false }
+    if !(write_all(fd, server_frame(true, 0x0, b"lo")) is .Ok(_)) { return false }
+    let pong = match read_client_frame(fd) {
+        .Some(v) => v,
+        .None => return false,
+    }
+    if pong.0 != 0x8A || !pong.1.view_of().eq(b"p") { return false }
+    write_all(fd, server_frame(true, 0x8, b"")) is .Ok(_)
+}
+
+test "a_socket_upgrades_answers_pings_and_joins_fragments" {
+    provide { bp.Testing } {
+        let listener: std.os.Fd = std.os.tcp_listen(0x7f00_0001, 0, 8)?
+        defer std.os.close_quiet(move listener)
+        let port: u16 = std.os.port_of(listener)?
+        let addr = std.sys.SocketAddr.localhost(port)
+        scope {
+            let srv: std.tasks.Task<bool, std.tasks.NoError> = fork {
+                try {
+                    let peer = std.os.accept(listener)?
+                    defer std.os.close_quiet(move peer)
+                    serve_upgrade(peer)
+                } catch {
+                    std.os.Errno { .. } => false,
+                }
+            }
+            let ws = match Socket.open(addr, "/ws?t=1") {
+                .Ok(s) => s,
+                .Err(_) => {
+                    assert false
+                    return
+                },
+            }
+            defer ws.close()
+            assert ws.send("hi") is .Ok(_)
+            let first = match ws.recv() {
+                .Ok(f) => f,
+                .Err(_) => {
+                    assert false
+                    return
+                },
+            }
+            assert first == Frame.Text("hello".clone())
+            let second = match ws.recv() {
+                .Ok(f) => f,
+                .Err(_) => {
+                    assert false
+                    return
+                },
+            }
+            assert second == Frame.Closed
+            let ran = match std.tasks.Task.join<bool, std.tasks.NoError>(move srv) {
+                .Ok(v) => v,
+                .Err(_) => false,
+            }
+            assert ran
+        }
+    }
+}
+
+priv fn serve_refused(fd: std.os.Fd) -> bool needs { bp.Sys } {
+    let _ = head(fd)
+    let answer = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 0\r\n\r\n"
+    write_all(fd, answer) is .Ok(_)
+}
+
+test "an_upgrade_refused_is_an_error" {
+    provide { bp.Testing } {
+        let listener: std.os.Fd = std.os.tcp_listen(0x7f00_0001, 0, 8)?
+        defer std.os.close_quiet(move listener)
+        let port: u16 = std.os.port_of(listener)?
+        let addr = std.sys.SocketAddr.localhost(port)
+        scope {
+            let srv: std.tasks.Task<bool, std.tasks.NoError> = fork {
+                try {
+                    let peer = std.os.accept(listener)?
+                    defer std.os.close_quiet(move peer)
+                    serve_refused(peer)
+                } catch {
+                    std.os.Errno { .. } => false,
+                }
+            }
+            let refused = match Socket.open(addr, "/ws") {
+                .Ok(s) => {
+                    s.close()
+                    false
+                },
+                .Err(_) => true,
+            }
+            let ran = match std.tasks.Task.join<bool, std.tasks.NoError>(move srv) {
+                .Ok(v) => v,
+                .Err(_) => false,
+            }
+            assert refused
+            assert ran
+        }
+    }
+}

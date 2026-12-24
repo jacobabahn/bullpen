@@ -1,0 +1,158 @@
+/// Tests of edge.blood: fixed-point edges built from paths and clipped.
+namespace draw.skia.edge
+
+test "a rectangle's two vertical edges with shift 2" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(2.0, 4.0)
+    pb.line_to(8.0, 4.0)
+    pb.line_to(8.0, 10.0)
+    pb.line_to(2.0, 10.0)
+    pb.close()
+    let .Some(path) = pb.finish() else {
+        assert false
+        return
+    }
+    let .Some(edges) = build_edges(path, Option.None, 2) else {
+        assert false
+        return
+    }
+    assert edges.len() == 2
+    let right = edges[0]
+    assert right.kind == Kind.Line
+    assert right.winding == 1
+    assert right.x == 2097152
+    assert right.dx == 0
+    assert right.first_y == 16
+    assert right.last_y == 39
+    let left = edges[1]
+    assert left.kind == Kind.Line
+    assert left.winding == -1
+    assert left.x == 524288
+    assert left.dx == 0
+    assert left.first_y == 16
+    assert left.last_y == 39
+}
+
+test "a circle of four cubics walks top to bottom with no gap" {
+    let pb = draw.skia.PathBuilder.new()
+    let cx: f32 = 10.0
+    let cy: f32 = 10.0
+    let r: f32 = 8.0
+    let k: f32 = 0.55228475 * r
+    pb.move_to(cx, cy - r)
+    pb.cubic_to(cx + k, cy - r, cx + r, cy - k, cx + r, cy)
+    pb.cubic_to(cx + r, cy + k, cx + k, cy + r, cx, cy + r)
+    pb.cubic_to(cx - k, cy + r, cx - r, cy + k, cx - r, cy)
+    pb.cubic_to(cx - r, cy - k, cx - k, cy - r, cx, cy - r)
+    pb.close()
+    let .Some(path) = pb.finish() else {
+        assert false
+        return
+    }
+    let .Some(edges) = build_edges(path, Option.None, 2) else {
+        assert false
+        return
+    }
+    assert edges.len() >= 4
+    let spans: Vec<(i32, i32)> = []
+    for i in 0..edges.len() {
+        let e = edges[i]
+        assert e.first_y <= e.last_y
+        spans.push((e.first_y, e.last_y))
+        if e.kind == Kind.Cubic {
+            while e.curve_count < 0 {
+                let prev_last = e.last_y
+                let ok = e.update()
+                if !ok {
+                    break
+                }
+                assert e.first_y == prev_last + 1
+                assert e.first_y <= e.last_y
+                spans.push((e.first_y, e.last_y))
+            }
+        }
+    }
+    assert spans.len() >= 4
+    let lo = spans[0].0
+    let hi = spans[0].1
+    for i in 0..spans.len() {
+        if spans[i].0 < lo {
+            lo = spans[i].0
+        }
+        if spans[i].1 > hi {
+            hi = spans[i].1
+        }
+    }
+    assert lo == 8
+    assert hi == 71
+    let row = lo
+    while row <= hi {
+        let hit = false
+        for i in 0..spans.len() {
+            if row >= spans[i].0 && row <= spans[i].1 {
+                hit = true
+            }
+        }
+        assert hit
+        row += 1
+    }
+}
+
+test "a path crossing every side of a clip keeps its edges inside it" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(5.0, -2.0)
+    pb.line_to(12.0, 5.0)
+    pb.line_to(5.0, 12.0)
+    pb.line_to(-2.0, 5.0)
+    pb.close()
+    let .Some(path) = pb.finish() else {
+        assert false
+        return
+    }
+    let clip = draw.skia.IntRect { x: 0, y: 0, w: 10, h: 10 }
+    let .Some(edges) = build_edges(path, Option.Some(clip), 2) else {
+        assert false
+        return
+    }
+    assert edges.len() >= 2
+    for i in 0..edges.len() {
+        let e = edges[i]
+        assert e.first_y >= 0 && e.last_y <= 39
+        let x = e.x
+        let row = e.first_y
+        while row <= e.last_y {
+            assert x >= 0 && x <= 10 * 262144
+            x += e.dx
+            row += 1
+        }
+    }
+}
+
+test "a quadratic's edges step through their rows with no gap" {
+    let pb = draw.skia.PathBuilder.new()
+    pb.move_to(0.0, 0.0)
+    pb.quad_to(10.0, 20.0, 20.0, 0.0)
+    let .Some(path) = pb.finish() else {
+        assert false
+        return
+    }
+    let .Some(edges) = build_edges(path, Option.None, 2) else {
+        assert false
+        return
+    }
+    assert edges.len() >= 2
+    for i in 0..edges.len() {
+        let e = edges[i]
+        assert e.kind == Kind.Quad
+        assert e.first_y <= e.last_y
+        while e.curve_count > 0 {
+            let prev_last = e.last_y
+            let ok = e.update()
+            if !ok {
+                break
+            }
+            assert e.first_y == prev_last + 1
+            assert e.first_y <= e.last_y
+        }
+    }
+}

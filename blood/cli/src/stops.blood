@@ -1,0 +1,109 @@
+/// A task's worker or reviewer stopping: whether it goes to its
+/// coordinator (triage) or to the person, and a triage passed on to the person once it
+/// is overdue. The watcher's events, `check` and the commands that hand a task back
+/// call these.
+///
+/// A task that stopped on something its coordinator can handle (a failed turn, a turn
+/// ended without ready, a message that didn't reach its worker, a reviewer without a
+/// verdict) is "triage": its coordinator hears of it, and settles it with tell, resume,
+/// `review`, `ok` or `ask`. Still there after triage_minutes, or with no coordinator
+/// running, it needs the person ("needs"), as prompts and `ask` do at once.
+namespace cmd.stops
+
+/// A task its coordinator didn't settle: what its why gets, and why it goes to the person now.
+@derive(Eq)
+pub struct Late {
+    pub tail: str
+    pub why: str
+}
+
+/// The task's worker or reviewer (by) stopped (kind; why in words). A prompt needs the
+/// person. A worker whose pane is gone is stopped: resume restarts it. Anything else
+/// waits on its coordinator, or on the person when no coordinator is running to see to
+/// it. Saves the task, then sends each of lines as news (event), worded for whoever has
+/// it now. Returns the task's new status.
+pub fn stop(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    by: str,
+    kind: str,
+    why: str,
+    lines: [str],
+    event: cmd.news.kind.Kind,
+) -> str needs { bp.Sys } fails { bp.Fail } {
+    let (status, say) = words_for(repo, mut t, by, kind)?
+    bp.task.set_status(mut t, status, .Some(why.clone()), .Some(.Dict([
+        bp.json.of("by", .Str(by.clone())),
+        bp.json.of("kind", .Str(kind.clone())),
+    ])))
+    cmd.saves.save(repo, mut t)?
+    for line in lines { cmd.news.say(repo, t, event, say.line(line))? }
+    status
+}
+
+/// Pass a task its coordinator didn't settle on to the person, with one news line.
+/// late: (what its why gets, why it goes now), from overdue.
+pub fn escalate(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, late: Late) needs { bp.Sys } fails { bp.Fail } {
+    let was = bp.json.s(t, "why")
+    let why = if was.is_empty() { "Stopped${late.tail}" } else { "$was${late.tail}" }
+    bp.task.set_status(mut t, "needs", .Some(why.clone()), .None)
+    cmd.saves.save(repo, mut t)?
+    cmd.news.say(repo, t, .NeedsYou, "${bp.json.s(t, "id")} needs the person: $why")?
+}
+
+/// (what the reason gets, why) when a task waiting on its coordinator goes to the person
+/// now, else None.
+pub fn overdue(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    at: Option<bp.timeutil.Stamp>,
+) -> Option<Late> needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(t, "status") != "triage" { return .None }
+    if cmd.coordinators.sees_to(repo, t)?.is_empty() {
+        return .Some(Late { tail: " (no coordinator is running)", why: "no coordinator is running" })
+    }
+    let m = bp.json.cloned(repo.cfg, "triage_minutes")
+    let since = (bp.task.stamp(t) ?? "").to_owned()
+    if bp.task.stamp(t).is_none() { since = bp.timeutil.iso_now() }
+    if bp.timeutil.seconds_since(since, at) >= (bp.json.as_f64(m) ?? 0.0) * 60.0 {
+        let why = "its coordinator didn't resolve it in ${bp.json.py_str(m)} min"
+        return .Some(Late { tail: " (coordinator didn't resolve it)", why })
+    }
+    .None
+}
+
+/// How a stop's news is worded for whoever has the task now.
+enum Say {
+    /// the person, or nobody yet: as it is
+    Plain
+    /// its coordinator, for this many minutes
+    Triage(str)
+    /// the person, as no coordinator runs
+    Alone
+}
+
+priv fn Say.line(s: Say, line: str) -> str {
+    match s {
+        .Plain => line.clone(),
+        .Triage(m) => "${cmd.news.kind.TRIAGE} $line (still here in $m min, it goes to the person)",
+        .Alone => "$line. No coordinator is running to see to it, so it needs the person",
+    }
+}
+
+/// The status a stop leaves the task in, and how its news is worded.
+priv fn words_for(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    by: str,
+    kind: str,
+) -> (str, Say) needs { bp.Sys } fails { bp.Fail } {
+    if kind == "prompt" {
+        let _ = bp.json.remove(mut t, "ask") // the prompt is what it needs the person for now
+        return ("needs", .Plain)
+    }
+    if by == "worker" && (kind == "exited" || kind == "pane_gone") { return ("stopped", .Plain) }
+    if !cmd.coordinators.sees_to(repo, t)?.is_empty() {
+        return ("triage", .Triage(bp.json.py_str(bp.json.cloned(repo.cfg, "triage_minutes"))))
+    }
+    ("needs", .Alone)
+}

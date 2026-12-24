@@ -1,0 +1,5 @@
+/// The time that only goes on, for what turns, waits and is due: milliseconds, and never the
+/// time of day (`bp.timeutil`'s).
+namespace board.clock
+
+pub fn ms() -> u64 { std.perf.now_ns() / 1_000_000 }

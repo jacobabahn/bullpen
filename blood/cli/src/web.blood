@@ -1,0 +1,33 @@
+/// `web`: bullpen web, every coordinator and task as a page for a browser on the
+/// tailnet (docs/web.md). The server is a program of its own (blood/web/, built into
+/// target/bullpen-web as the board is): this runs it in the foreground, on the state
+/// folder, from any folder.
+namespace cmd.web
+
+/// The server `bullpen web` runs: BULLPEN_WEB, else the copy bullpen builds
+/// (target/bullpen-web, renamed into place once it's whole).
+pub fn web_exe() -> str needs { bp.Sys } {
+    let env = bp.Env.var("BULLPEN_WEB")
+    match move env {
+        .Some(w) => {
+            if !w.is_empty() { return w }
+        },
+        .None => {},
+    }
+    std.path.join(bp.paths.home(), "target/bullpen-web")
+}
+
+pub fn cmd_web(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("web", argv, [])?
+    let exe = web_exe()
+    if !bp.runnable(exe) {
+        let bin = bp.paths.self_bin()
+        fail bp.said("bullpen web isn't built: run `$bin build` (needs Blood)")
+    }
+    let st = bp.paths.state()
+    let bin = bp.paths.self_bin()
+    let args: Vec<str> = [exe.clone(), "--state", st, "--bullpen", bin]
+    let err = bp.exec(exe, args)
+    let why = std.os.Errno.message(std.os.Errno { code: err })
+    fail bp.said("couldn't run $exe: $why (os error $err)")
+}

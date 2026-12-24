@@ -1,0 +1,65 @@
+/// What the Rex here can do beyond 1.0.1, found once a run and kept for it: a CLI whose
+/// `rex send --help` lists `--submit` is 1.0.2's, which also has partial `format` reads
+/// and Lua's `rex.exec.session`. A server older than the CLI may still refuse `--submit`:
+/// the first refusal (`is_refusal`) turns it off for the rest of the run (`note_refused`),
+/// and an older server ignores a read's `area`, which costs nothing but the whole terminal
+/// back. docs/rex.md (Rex 1.0.2) says what each feature replaces; a name with `guess102`
+/// in it is a shape not yet checked against a real 1.0.2 server.
+namespace cmd.rex.features
+
+const NEW_CLI: str = "rex.features.new_cli"
+const REFUSED: str = "rex.features.refused"
+
+const REFUSALS_GUESS102: [str; 7] = [
+    "unknown method",
+    "method_not_found",
+    "unknown field",
+    "bad_request",
+    "unsupported",
+    "not supported",
+    "unknown flag",
+]
+
+pub fn new_cli() -> bool needs { bp.Sys } {
+    if bp.Mem.get(NEW_CLI) is .Some(.Bool(known)) { return known }
+    let new = match (try bp.proc.run([bp.paths.rex(), "send", "--help"], false)) {
+        .Ok(p) => lists_submit(p.stdout) || lists_submit(p.stderr),
+        .Err(_) => false,
+    }
+    let _ = bp.Mem.swap(NEW_CLI, .Some(.Bool(new)))
+    new
+}
+
+pub fn lists_submit(help: str) -> bool {
+    for w in bp.rs.words(help) {
+        let n = w.len()
+        while n > 0 && w.byte(n - 1) == ',' { n -= 1 }
+        if w[..n] == "--submit" { return true }
+    }
+    false
+}
+
+pub fn submits() -> bool needs { bp.Sys } { new_cli() && bp.Mem.get(REFUSED) is .None }
+
+pub fn partial_reads() -> bool needs { bp.Sys } { new_cli() }
+
+pub fn session_exec() -> bool needs { bp.Sys } { new_cli() }
+
+pub fn is_refusal(said: str) -> bool {
+    let low = std.text.lower(said)
+    for r in REFUSALS_GUESS102 {
+        if low.contains(r) { return true }
+    }
+    false
+}
+
+pub fn note_refused() needs { bp.Sys } { let _ = bp.Mem.swap(REFUSED, .Some(.Bool(true))) }
+
+pub fn found() -> bp.json.Value needs { bp.Sys } {
+    .Dict([
+        bp.json.of("new_cli", .Bool(new_cli())),
+        bp.json.of("submit", .Bool(submits())),
+        bp.json.of("partial_reads", .Bool(partial_reads())),
+        bp.json.of("session_exec", .Bool(session_exec())),
+    ])
+}

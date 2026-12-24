@@ -1,0 +1,64 @@
+/// What takes the whole board for a while: a text or a peek at a worker's screen, and a
+/// coordinator's question with its answer line. The prompt a task's agent is at is
+/// answer.rs's.
+namespace board.ui.overlay
+
+/// A full-screen text, or a peek at a worker's screen (`peek`): its title, its lines,
+/// and a foot. A peek that can't read the screen (`failed`) says why, in bold.
+pub fn draw_overlay(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, title: str, lines: [str], peek: bool, failed: bool,
+) {
+    let w = area.width.to_u64()
+    board.ui.put_span(
+        mut buf, area, 0, 1, board.screen.span(board.model.fit(title, w.saturating_sub(2)), board.ui.bold())
+    )
+    let bad = peek && failed
+    for j in 0..std.num.min(lines.len(), h.saturating_sub(3)) {
+        let l = if bad { board.screen.line_of(lines[j], board.ui.bold()) } else { screen_line(lines[j]) }
+        board.ui.put(mut buf, area, 2 + j, 1, l)
+    }
+    let foot = if peek { peek_foot(w, !bad) } else { board.screen.line_of("any key returns", board.ui.dim()) }
+    board.ui.put(mut buf, area, h.saturating_sub(1), 1, foot)
+}
+
+/// A line of a worker's screen, with the colours its escape codes give it.
+pub fn screen_line(raw: str) -> board.screen.Line { board.ansi.line(raw) }
+
+/// A peek's foot: it's live (while it reads the screen), the keys that act from it, and esc. Keys drop from the
+/// right of the middle until it fits; esc stays.
+priv fn peek_foot(w: u64, live: bool) -> board.screen.Line {
+    let keys: Vec<(str, str)> = [("t", "tell"), ("⏎", "open"), ("i", "answer"), ("a", "accept"), ("v", "diff")]
+    let esc: Vec<(str, str)> = [("esc", "returns")]
+    while true {
+        let spans: Vec<board.screen.Span> = []
+        if live { spans.push(board.screen.span("live · ", board.ui.dim())) }
+        for sp in board.ui.bottom.key_line(keys).spans { spans.push(sp.clone()) }
+        if !keys.is_empty() { spans.push(board.screen.raw("  ")) }
+        for sp in board.ui.bottom.key_line(esc).spans { spans.push(sp.clone()) }
+        let l = board.screen.line(move spans)
+        if l.width() <= w.saturating_sub(2) || keys.is_empty() { return l }
+        keys.truncate(keys.len() - 1)
+    }
+    board.screen.line([])
+}
+
+/// `i` on a coordinator's question: the task, the whole question wrapped, then the
+/// line the answer is typed on. The cursor's column and the line's new `from`, and its row.
+pub fn draw_ask(
+    mut buf: board.screen.Buffer, area: board.screen.Rect, h: u64, title: str, question: str, text: board.edit.LineEdit,
+) -> (board.ui.bottom.Typing, u64) {
+    let w = area.width.to_u64()
+    let across = w.saturating_sub(2)
+    board.ui.put_span(mut buf, area, 0, 1, board.screen.span(board.model.fit(title, across), board.ui.bold()))
+    // the title, a gap, the question, a gap, the answer and the foot
+    let y: u64 = 2
+    for l in board.model.wrap(question, across, std.num.max(h.saturating_sub(5), 1)) {
+        board.ui.put_span(mut buf, area, y, 1, board.screen.raw(l))
+        y += 1
+    }
+    let row = h.saturating_sub(2)
+    let typing = board.ui.bottom.input_line(mut buf, area, row, "Answer:", text)
+    let foot = board.screen.span(board.model.fit("⏎ sends · esc returns", across), board.ui.dim())
+    board.ui.put_span(mut buf, area, h.saturating_sub(1), 1, foot)
+    (typing, row)
+}

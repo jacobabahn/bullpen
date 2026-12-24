@@ -1,0 +1,246 @@
+/// The few system calls std has no service for. bullpen's own C declarations are only here: a
+/// call that's missing goes into `LibC` (its symbol into core/package.blood), with a plain
+/// function around it that `needs { bp.Sys }`.
+namespace bp
+
+pub shareable extern service LibC {
+    fn access(path: std.ffi.CStr, mode: i32) -> i32 = "access";
+    fn chdir(path: std.ffi.CStr) -> i32 fails { std.os.Errno } = "chdir";
+    fn chmod(path: std.ffi.CStr, mode: u32) -> i32 fails { std.os.Errno } = "chmod";
+    fn getuid() -> u32 = "getuid";
+    fn getenv(name: std.ffi.CStr) -> Option<std.ffi.CStr> = "getenv";
+    /// The same, of a short name in a buffer: a `CStr` costs a page of its own, set up and taken down.
+    fn getenv_short(name: std.os.SockValue) -> Option<std.ffi.CStr> = "getenv";
+    fn setenv(name: std.ffi.CStr, value: std.ffi.CStr, overwrite: i32) -> i32 = "setenv";
+    fn unsetenv(name: std.ffi.CStr) -> i32 = "unsetenv";
+    fn tzset() = "tzset";
+    fn signal(signum: i32, handler: u64) -> u64 = "signal";
+    fn fork() -> i32 = "fork";
+    fn getppid() -> i32 = "getppid";
+    fn setsid() -> i32 = "setsid";
+    fn waitpid(pid: i32, mut status: std.sys.SpawnStatus, options: i32) -> i32 = "waitpid";
+    fn exit_now(code: i32) = "_exit";
+    fn dup2(from: i32, to: i32) -> i32 = "dup2";
+    fn pipe(mut ends: std.sys.PipePair) -> i32 = "pipe";
+    fn tcgetattr(fd: i32, mut mode: std.os.SockValue) -> i32 fails { std.os.Errno } = "tcgetattr";
+    fn tcsetattr(fd: i32, when: i32, mode: std.os.SockValue) -> i32 = "tcsetattr";
+    fn statvfs(path: std.ffi.CStr, mut into: std.os.SockValue) -> i32 = "statvfs";
+    fn cfmakeraw(mut mode: std.os.SockValue) = "cfmakeraw";
+    @target(os: "macos")
+    fn proc_pidinfo(pid: i32, flavor: i32, arg: u64, mut into: [u8]) -> i32 = "proc_pidinfo";
+    /// The board's (board/guard.c): the terminal given back if it traps.
+    fn guard(mode: std.os.SockValue) = "bullpen_guard";
+    fn unguard() = "bullpen_unguard";
+    /// The files built into a program: each from its package's C source (draw/fonts.c).
+    fn font_len(which: u32) -> u32 = "bullpen_font_len";
+    fn font_copy(which: u32, mut into: [u8]) = "bullpen_font_copy";
+}
+
+/// Keys come one at a time from the terminal at `fd`, unechoed: the mode it was in, for
+/// `restore_mode`; None when it's no terminal. What was typed already is kept
+/// (`std.sys.Tty.raw_mode` drops it).
+pub fn raw_mode(fd: i32) -> Option<std.os.SockValue> needs { bp.Sys } {
+    let was = std.os.SockValue { bytes: [0u8; 128] }
+    if (try LibC.tcgetattr(fd, mut was)) is .Err(_) { return .None }
+    let raw = was
+    LibC.cfmakeraw(mut raw)
+    if LibC.tcsetattr(fd, 0, raw) != 0 { return .None }
+    .Some(was)
+}
+
+pub fn restore_mode(fd: i32, mode: std.os.SockValue) needs { bp.Sys } { let _ = LibC.tcsetattr(fd, 0, mode) }
+
+/// Should the board trap, put the terminal back in this mode and off its other screen, then say why.
+pub fn guard(mode: std.os.SockValue) needs { bp.Sys } { LibC.guard(mode) }
+
+pub fn unguard() needs { bp.Sys } { LibC.unguard() }
+
+/// End this process now, its threads as they are (`_exit`).
+pub fn exit_now(code: i32) needs { bp.Sys } { LibC.exit_now(code) }
+
+/// May this process run the file at path (`access(path, X_OK)`)?
+pub fn runnable(path: str) -> bool needs { bp.Sys } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { return false }
+        LibC.access(c, 1) == 0
+    }
+}
+
+/// Set the mode of what's at path (a socket has no other way).
+pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { std.sys.IoError } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { fail std.sys.io(.NotFound, path) }
+        let _ = try { LibC.chmod(c, mode)? } catch {
+            std.os.Errno { code } => fail std.sys.io_of(code, path),
+        }
+    }
+}
+
+pub fn uid() -> u32 needs { bp.Sys } { LibC.getuid() }
+
+/// SIGPIPE as a program has it by default: writing to a closed pipe ends this process quietly.
+pub fn die_on_closed_pipe() needs { bp.Sys } { let _ = LibC.signal(std.os.SIGPIPE, 0) }
+
+/// SIGPIPE off: writing to a closed pipe fails instead of ending this process.
+pub fn ignore_closed_pipe() needs { bp.Sys } { let _ = LibC.signal(std.os.SIGPIPE, SIG_IGN) }
+
+priv const SIG_IGN: u64 = 1
+
+/// This signal, from now on, does nothing to this process.
+pub fn ignore(s: std.sys.Signal) needs { bp.Sys } { let _ = LibC.signal(s.number(), SIG_IGN) }
+
+/// Is whoever reads this process's fd (1: stdout, 2: stderr) gone?
+pub fn reader_gone(fd: i32) -> bool needs { bp.Sys } {
+    let fds = std.os.poll_batch(fd, 0)
+    let n = try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), 0)
+    n is .Ok(k) && k > 0 && fds.items[0].revents & GONE != 0
+}
+
+/// POLLERR, POLLHUP and POLLNVAL.
+priv const GONE: i16 = 56
+
+/// The filesystem path is on: the bytes it has, those free, and those free to this person.
+pub fn filesystem(path: str) -> Option<(u64, u64, u64)> needs { bp.Sys } {
+    let st = std.os.SockValue { bytes: [0u8; 128] }
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { return .None }
+        if LibC.statvfs(c, mut st) != 0 { return .None }
+    }
+    let unit = st.load_u64_le(8) // f_frsize, then f_blocks, f_bfree and f_bavail: 32 bits each on a Mac
+    if std.os.linux() {
+        return .Some((st.load_u64_le(16) * unit, st.load_u64_le(24) * unit, st.load_u64_le(32) * unit))
+    }
+    let n: [u32; 3] = [st.load_u32_le(16), st.load_u32_le(20), st.load_u32_le(24)]
+    .Some((n[0].to_u64() * unit, n[1].to_u64() * unit, n[2].to_u64() * unit))
+}
+
+/// Is there something to read on fd within ms milliseconds?
+pub fn readable(fd: i32, ms: i32) -> bool needs { bp.Sys } {
+    let fds = std.os.poll_batch(fd, POLLIN)
+    (try std.os.Libc.poll(mut fds, std.ffi.CNfds.from_u64(1), ms)) is .Ok(n) && n > 0
+}
+
+priv const POLLIN: i16 = 1
+
+/// The terminal on fd in raw mode, as Python's `tty.setraw` puts it: the settings it had, for
+/// `put_terminal`. `std.sys.Tty` isn't used, as its `restore` drops what was typed meanwhile.
+pub fn raw_terminal(fd: i32) -> std.os.SockValue needs { bp.Sys } fails { std.sys.IoError } {
+    let old = std.os.SockValue { bytes: [0u8; 128] }
+    let _ = try { LibC.tcgetattr(fd, mut old)? } catch { std.os.Errno { code } => fail std.sys.io_of(code, "") }
+    let t = old
+    let clear = if std.os.linux() { LINUX_CLEAR } else { DARWIN_CLEAR }
+    let wide: u64 = if std.os.linux() { 4 } else { 8 } // c_iflag, c_oflag, c_cflag and c_lflag
+    for i in 0..4 {
+        t.put_u32_le(i * wide, t.load_u32_le(i * wide) & ~clear[i])
+    }
+    let cs8: u32 = if std.os.linux() { 0x30 } else { 0x300 }
+    t.put_u32_le(2 * wide, t.load_u32_le(2 * wide) | cs8)
+    let (vmin, vtime): (u64, u64) = if std.os.linux() { (17 + 6, 17 + 5) } else { (32 + 16, 32 + 17) }
+    t.bytes[vmin] = 1
+    t.bytes[vtime] = 0
+    let _ = LibC.tcsetattr(fd, std.os.TCSAFLUSH, t)
+    old
+}
+
+/// Put back the settings `raw_terminal` gave, once what's written is out.
+pub fn put_terminal(fd: i32, mode: std.os.SockValue) needs { bp.Sys } {
+    let _ = LibC.tcsetattr(fd, std.os.TCSADRAIN, mode)
+}
+
+/// BRKINT ICRNL INPCK ISTRIP IXON; OPOST; CSIZE PARENB; ECHO ICANON IEXTEN ISIG.
+priv const LINUX_CLEAR: [u32; 4] = [0x532, 0x1, 0x130, 0x800b]
+priv const DARWIN_CLEAR: [u32; 4] = [0x332, 0x1, 0x1300, 0x588]
+
+/// Run the program at path in this process's place, with this process's environment. Returns
+/// only when it can't: the errno.
+pub fn exec(path: str, argv: Vec<str>) -> i32 needs { bp.Sys } {
+    try {
+        std.sys.exec_replace(path, argv, child_env())?
+        0
+    } catch {
+        std.os.Errno { code } => code,
+    }
+}
+
+/// This program's environment, for a child: what it was given, with what `bp.Env.put` changed.
+pub fn child_env() -> std.sys.EnvMap needs { bp.Sys } {
+    let entries: Vec<std.sys.EnvEntryBytes> = []
+    for e in child_env_with([]) {
+        let at = e.find("=") ?? { continue }
+        if at == 0 { continue } // no name: a child can't be given it
+        entries.push(std.sys.EnvEntryBytes { key: bytes_of(e[..at]), value: bytes_of(e[at + 1..]) })
+    }
+    std.sys.EnvMap.from_entries_in(std.sys.EnvCase.host(), entries) ?? std.sys.EnvMap.empty()
+}
+
+priv fn bytes_of(s: str) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.new()
+    out.push_str(s)
+    out
+}
+
+/// `child_env` as a `std.sys.Command`'s `env`, with more's `KEY=VALUE`s set too (`Command::env`).
+pub fn child_env_with(more: [str]) -> Vec<str> needs { bp.Sys } {
+    let set: Vec<str> = []
+    let gone: Vec<str> = []
+    for c in Env.changed() {
+        gone.push(c.name.clone())
+        if c.value is .Some(v) { set.push("${c.name}=$v") }
+    }
+    for m in more {
+        let key = m[..m.find("=") ?? m.len()].clone()
+        set.retain(|e| !e.starts_with("$key="))
+        gone.push(key)
+        set.push(m.clone())
+    }
+    let out: Vec<str> = []
+    for e in std.sys.inherited_env() {
+        let at = e.find("=") ?? { continue }
+        if !gone.contains(e[..at]) { out.push(e.clone()) }
+    }
+    for e in set { out.push(e.clone()) }
+    out
+}
+
+test "a child's environment has what was set, and more" {
+    provide { bp.Testing } {
+        Env.put("BP_A", .Some("1"))
+        Env.put("BP_B", .Some("2"))
+        Env.put("PATH", .None)
+        let env = child_env_with(["BP_B=x=y", "BP_C="])
+        assert env.contains("BP_A=1") && env.contains("BP_B=x=y") && env.contains("BP_C=")
+        assert !env.contains("BP_B=2")
+        for e in env { assert !e.starts_with("PATH=") }
+    }
+}
+
+/// The current folder; "" when it's gone.
+pub fn cwd() -> str needs { bp.Sys } { std.sys.cwd() ?? "" }
+
+/// Go to the folder at path (`std::env::set_current_dir`).
+pub fn chdir(path: str) needs { bp.Sys } fails { bp.Fail } {
+    provide { std.mem.Arena } {
+        let c = std.ffi.CStr.from_str(path) ?? { fail io(std.sys.io(.Invalid, path)) }
+        let _ = try { LibC.chdir(c)? } catch { std.os.Errno { code } => fail io(std.sys.io_of(code, path)) }
+    }
+}
+
+/// A named zone's offset at a Unix time, in seconds east of UTC (0 when it can't be told): the C
+/// library's local time with TZ set to that zone, which is put back after.
+pub fn zone_offset_in(name: str, secs: i64) -> i64 needs { bp.Sys } {
+    provide { std.mem.Arena } {
+        let key = std.ffi.CStr.from_str("TZ") ?? { return 0 }
+        let zone = std.ffi.CStr.from_str(name) ?? { return 0 }
+        let old = env_of("TZ")
+        let _ = LibC.setenv(key, zone, 1)
+        LibC.tzset()
+        let offset = std.sys.Clock.zone_offset(std.time.Timestamp { ns: secs * 1_000_000_000 }) ?? 0
+        if old is .Some(v) {
+            let _ = LibC.setenv(key, std.ffi.CStr.from_str(v) ?? { return offset }, 1)
+        } else {
+            let _ = LibC.unsetenv(key)
+        }
+        LibC.tzset()
+        offset
+    }
+}

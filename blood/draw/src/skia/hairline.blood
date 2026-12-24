@@ -1,0 +1,533 @@
+/// Lines a pixel wide or less, and rectangles, smoothed at their edges (tiny-skia's
+/// scan/hairline.rs and scan/hairline_aa.rs). Each segment of a path is drawn on its own: where
+/// two meet, the pixel there is covered twice.
+namespace draw.skia.hairline
+
+const FLOAT_PI: f32 = 3.14159265
+
+const MAX_CUBIC_SUBDIVIDE_LEVEL: u32 = 9
+const MAX_QUAD_SUBDIVIDE_LEVEL: u32 = 5
+
+// 16.16 fixed point
+const ONE: i32 = 65536
+const HALF: i32 = 32768
+
+/// Fill a rectangle, cut to the canvas.
+pub fn fill_rect(mut c: draw.skia.raster.Canvas, rect: draw.skia.Rect) {
+    let clip = draw.skia.Rect { left: 0.0, top: 0.0, right: c.w.to_f32(), bottom: c.h.to_f32() }
+    let .Some(r) = rect.intersect(clip) else { return }
+    fill_dot8(mut c, dot8(r.left), dot8(r.top), dot8(r.right), dot8(r.bottom))
+}
+
+/// A coordinate in 24.8 fixed point, by 16.16.
+@overflow(wrap)
+priv fn dot8(x: f32) -> i32 { (draw.skia.saturate(x * 65536.0) + 0x80) >> 8 }
+
+@overflow(wrap)
+priv fn fill_dot8(mut c: draw.skia.raster.Canvas, l: i32, t: i32, r: i32, b: i32) {
+    if l >= r || t >= b { return }
+    let top = t >> 8
+    if top == ((b - 1) >> 8) {
+        scanline(mut c, l, top, r, b - t - 1)
+        return
+    }
+    if t & 0xff != 0 {
+        scanline(mut c, l, top, r, 256 - (t & 0xff))
+        top += 1
+    }
+    let bottom = b >> 8
+    if bottom > top {
+        let y = top.to_u32()
+        let h = (bottom - top).to_u32()
+        let left = l >> 8
+        if left == ((r - 1) >> 8) {
+            c.blit_v(left.to_u32(), y, h, (r - l - 1).to_u8())
+        } else {
+            if l & 0xff != 0 {
+                c.blit_v(left.to_u32(), y, h, (256 - (l & 0xff)).to_u8())
+                left += 1
+            }
+            let right = r >> 8
+            if right > left { c.blit_rect(left.to_u32(), y, (right - left).to_u32(), h) }
+            if r & 0xff != 0 { c.blit_v(right.to_u32(), y, h, (r & 0xff).to_u8()) }
+        }
+    }
+    if b & 0xff != 0 { scanline(mut c, l, bottom, r, b & 0xff) }
+}
+
+/// `alpha` over 255 times `by` of 256.
+@inline priv fn part(alpha: i32, by: i32) -> u8 { (alpha * by >> 8).to_u8() }
+
+/// A row of a rectangle covered in part, from l to r (24.8).
+@overflow(wrap)
+priv fn scanline(mut c: draw.skia.raster.Canvas, l: i32, y: i32, r: i32, alpha: i32) {
+    if y < 0 { return }
+    let y = y.to_u32()
+    let left = l >> 8
+    if left == ((r - 1) >> 8) {
+        if left >= 0 { c.blit_v(left.to_u32(), y, 1, part(alpha, r - l)) }
+        return
+    }
+    if l & 0xff != 0 {
+        if left >= 0 { c.blit_v(left.to_u32(), y, 1, part(alpha, 256 - (l & 0xff))) }
+        left += 1
+    }
+    let right = r >> 8
+    if right > left && left >= 0 { hline(mut c, left.to_u32(), y, (right - left).to_u32(), alpha.to_u8()) }
+    if r & 0xff != 0 && right >= 0 { c.blit_v(right.to_u32(), y, 1, part(alpha, r & 0xff)) }
+}
+
+/// `blit_anti_h` of one run: covered whole by 255, not at all by 0.
+@inline
+priv fn hline(mut c: draw.skia.raster.Canvas, x: u32, y: u32, n: u32, a: u8) {
+    if a == 255 { c.blit_h(x, y, n) } else if a != 0 { c.blit_a(x, y, n, a) }
+}
+
+// A `clip` here is the rectangle a line is cut to as it's drawn; None when it's inside the canvas
+// anyway.
+
+/// `n` pixels from (x, y) by `a`, those inside the clip (`RectClipBlitter::blit_anti_h`).
+priv fn row(mut c: draw.skia.raster.Canvas, clip: Option<draw.skia.IntRect>, x: u32, y: u32, n: u32, a: u8) {
+    let .Some(r) = clip else {
+        hline(mut c, x, y, n, a)
+        return
+    }
+    if y < r.y.to_u32() || y >= r.bottom().to_u32() { return }
+    let from = std.num.max(x, r.x.to_u32())
+    let to = std.num.min(x + n, r.right().to_u32())
+    if from < to { hline(mut c, from, y, to - from, a) }
+}
+
+/// `n` pixels down from (x, y) by `a`, those inside the clip.
+priv fn column(mut c: draw.skia.raster.Canvas, clip: Option<draw.skia.IntRect>, x: u32, y: u32, n: u32, a: u8) {
+    let .Some(r) = clip else {
+        c.blit_v(x, y, n, a)
+        return
+    }
+    if x < r.x.to_u32() || x >= r.right().to_u32() { return }
+    let from = std.num.max(y, r.y.to_u32())
+    let to = std.num.min(y + n, r.bottom().to_u32())
+    if from < to { c.blit_v(x, from, to - from, a) }
+}
+
+/// Two pixels side by side from (x, y), by a0 and a1.
+@inline
+priv fn pair_h(mut c: draw.skia.raster.Canvas, clip: Option<draw.skia.IntRect>, x: u32, y: u32, a0: u8, a1: u8) {
+    if clip is .None {
+        c.blit_a(x, y, 1, a0)
+        c.blit_a(x + 1, y, 1, a1)
+    } else {
+        row(mut c, clip, x, y, 1, a0)
+        row(mut c, clip, x + 1, y, 1, a1)
+    }
+}
+
+/// Two pixels one over the other from (x, y), by a0 and a1.
+@inline
+priv fn pair_v(mut c: draw.skia.raster.Canvas, clip: Option<draw.skia.IntRect>, x: u32, y: u32, a0: u8, a1: u8) {
+    if clip is .None {
+        c.blit_a(x, y, 1, a0)
+        c.blit_a(x, y + 1, 1, a1)
+    } else {
+        row(mut c, clip, x, y, 1, a0)
+        row(mut c, clip, x, y + 1, 1, a1)
+    }
+}
+
+/// Stroke the path with a hairline, cut to the canvas.
+pub fn stroke_path(mut c: draw.skia.raster.Canvas, path: draw.skia.Path, cap: draw.skia.LineCap) {
+    let whole = draw.skia.IntRect { x: 0, y: 0, w: c.w, h: c.h }
+    let out: f32 = if cap == .Butt { 1.0 } else { 2.0 }
+    let .Some(b) = path.bounds.outset(out, out) else { return }
+    let .Some(ib) = b.round_out() else { return }
+    if whole.intersect(ib) is .None { return }
+    let cull: Option<Cull> = .None
+    if !whole.contains(ib) {
+        let .Some(outer) = whole.outset(1, 1) else { return }
+        let .Some(inner) = whole.outset(-1, -1) else { return }
+        cull = .Some(Cull { inner: inner.to_rect(), outer: outer.to_rect() })
+    }
+    let round = cap != .Butt
+    let prev: draw.skia.Verb = .Move
+    let first = draw.skia.ZERO
+    let last = draw.skia.ZERO
+    let at: u64 = 0
+    for i in 0..path.verbs.len() {
+        let verb = path.verbs[i]
+        // the path ends here, as far as its cap goes
+        let ends = i + 1 >= path.verbs.len() || path.verbs[i + 1] is .Move | .Close
+        let from = last
+        match verb {
+            .Move => {
+                first = path.points[at]
+                last = first
+                from = first
+                at += 1
+            },
+            .Line => {
+                let p = [last, path.points[at]]
+                if round { extend(mut p, prev == .Move, ends) }
+                lines(mut c, p, true)
+                last = path.points[at]
+                from = p[0]
+                at += 1
+            },
+            .Quad => {
+                let p = [last, path.points[at], path.points[at + 1]]
+                if round { extend(mut p, prev == .Move, ends) }
+                hair_quad(mut c, p, cull)
+                last = path.points[at + 1]
+                from = p[0]
+                at += 2
+            },
+            .Cubic => {
+                let p = [last, path.points[at], path.points[at + 1], path.points[at + 2]]
+                if round { extend(mut p, prev == .Move, ends) }
+                hair_cubic(mut c, p, cull)
+                last = path.points[at + 2]
+                from = p[0]
+                at += 3
+            },
+            .Close => {
+                let p = [last, first]
+                if round && prev == .Move { extend(mut p, true, ends) }
+                lines(mut c, p, true)
+                from = p[0]
+            },
+        }
+        if round {
+            // its cap moved the first point: close to it there
+            if prev == .Move && verb is .Line | .Quad | .Cubic { first = from }
+            prev = verb
+        }
+    }
+}
+
+/// What a curve is tested against, whole, before it's drawn: inside `inner` it needn't be cut,
+/// outside `outer` it isn't drawn.
+@derive(Copy)
+priv struct Cull {
+    inner: draw.skia.Rect
+    outer: draw.skia.Rect
+}
+
+/// Move the ends out for a round cap, along the way the line goes there.
+priv fn extend(mut p: [draw.skia.Point], starts: bool, ends: bool) {
+    let by = FLOAT_PI / 8.0
+    let n = p.len()
+    if starts {
+        let first = p[0]
+        let at: u64 = 0
+        let controls = n - 1
+        let tangent = draw.skia.ZERO
+        loop {
+            at += 1
+            tangent = first.sub(p[at])
+            if !tangent.is_zero() { break }
+            controls -= 1
+            if controls == 0 { break }
+        }
+        if tangent.is_zero() {
+            tangent = draw.skia.pt(1.0, 0.0)
+            controls = n - 1
+        } else {
+            let _ = tangent.normalize()
+        }
+        // control points that are at the end move with it
+        for i in 0..n - controls { p[i] = draw.skia.pt(p[i].x + tangent.x * by, p[i].y + tangent.y * by) }
+    }
+    if ends {
+        let last = p[n - 1]
+        let at = n - 1
+        let controls = n - 1
+        let tangent = draw.skia.ZERO
+        loop {
+            at -= 1
+            tangent = last.sub(p[at])
+            if !tangent.is_zero() { break }
+            controls -= 1
+            if controls == 0 { break }
+        }
+        if tangent.is_zero() {
+            tangent = draw.skia.pt(-1.0, 0.0)
+            controls = n - 1
+        } else {
+            let _ = tangent.normalize()
+        }
+        for k in 0..n - controls {
+            let i = n - 1 - k
+            p[i] = draw.skia.pt(p[i].x + tangent.x * by, p[i].y + tangent.y * by)
+        }
+    }
+}
+
+/// Is what's round these points drawn at all, and need it be cut?
+priv fn culled(p: [draw.skia.Point], cull: Option<Cull>) -> Option<bool> {
+    let .Some(k) = cull else { return .Some(true) }
+    let lo = p[0]
+    let hi = p[0]
+    for q in p {
+        if q.x < lo.x { lo.x = q.x }
+        if q.y < lo.y { lo.y = q.y }
+        if q.x > hi.x { hi.x = q.x }
+        if q.y > hi.y { hi.y = q.y }
+    }
+    let b = draw.skia.Rect.from_ltrb(lo.x, lo.y, hi.x, hi.y)?
+    let a = k.outer
+    if !(a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom) { return .None }
+    let o = k.inner
+    .Some(!(b.right <= o.right && b.left >= o.left && b.bottom <= o.bottom && b.top >= o.top))
+}
+
+priv fn hair_quad(mut c: draw.skia.raster.Canvas, p: [draw.skia.Point; 3], cull: Option<Cull>) {
+    let level = quad_level(p)
+    let .Some(cut) = culled(p, cull) else { return }
+    let k = draw.skia.geometry.QuadCoeff.from_points(p)
+    let n: u64 = 1u64 << level
+    let tmp: [draw.skia.Point; 33] = [draw.skia.ZERO; 33]
+    tmp[0] = p[0]
+    let t: f32 = 0.0
+    let dt = 1.0 / n.to_f32()
+    for i in 1..n {
+        t = t + dt
+        tmp[i] = k.a.scaled(t).add(k.b).scaled(t).add(k.c)
+    }
+    tmp[n] = p[2]
+    lines(mut c, tmp[0..n + 1], cut)
+}
+
+priv fn quad_level(p: [draw.skia.Point; 3]) -> u32 {
+    let dx = ((p[0].x + p[2].x) * 0.5 - p[1].x).abs()
+    let dy = ((p[0].y + p[2].y) * 0.5 - p[1].y).abs()
+    let x = draw.skia.saturate(dx.ceil()).to_u32()
+    let y = draw.skia.saturate(dy.ceil()).to_u32()
+    let d = if x > y { x + (y >> 1) } else { y + (x >> 1) }
+    std.num.min((33 - d.leading_zeros()) >> 1, MAX_QUAD_SUBDIVIDE_LEVEL)
+}
+
+priv fn hair_cubic(mut c: draw.skia.raster.Canvas, p: [draw.skia.Point; 4], cull: Option<Cull>) {
+    let .Some(cut) = culled(p, cull) else { return }
+    // the control points are between the ends
+    if lt_90(p[1], p[0], p[3]) && lt_90(p[2], p[0], p[3]) && lt_90(p[1], p[3], p[0]) && lt_90(p[2], p[3], p[0]) {
+        hair_cubic2(mut c, p, cut)
+        return
+    }
+    let into: [draw.skia.Point; 13] = [draw.skia.ZERO; 13]
+    let ts: [f32; 3] = [0.5, 0.5, 0.5]
+    let n = draw.skia.geometry.chop_cubic_at_max_curvature(p, mut ts, mut into)
+    for i in 0..n {
+        let k = i * 3
+        hair_cubic2(mut c, [into[k], into[k + 1], into[k + 2], into[k + 3]], cut)
+    }
+}
+
+priv fn lt_90(p: draw.skia.Point, pivot: draw.skia.Point, q: draw.skia.Point) -> bool {
+    p.sub(pivot).dot(q.sub(pivot)) >= 0.0
+}
+
+priv fn hair_cubic2(mut c: draw.skia.raster.Canvas, p: [draw.skia.Point; 4], cut: bool) {
+    let n = cubic_segments(p)
+    if n == 1 {
+        lines(mut c, [p[0], p[3]], cut)
+        return
+    }
+    let k = draw.skia.geometry.CubicCoeff.from_points(p)
+    let tmp: [draw.skia.Point; 513] = [draw.skia.ZERO; 513]
+    let dt = 1.0 / n.to_f32()
+    let t: f32 = 0.0
+    tmp[0] = p[0]
+    for i in 1..n {
+        t = t + dt
+        tmp[i] = k.a.scaled(t).add(k.b).scaled(t).add(k.c).scaled(t).add(k.d)
+        if !tmp[i].is_finite() { return }
+    }
+    if !tmp[0].is_finite() { return }
+    tmp[n] = p[3]
+    lines(mut c, tmp[0..n + 1], cut)
+}
+
+priv fn cubic_segments(p: [draw.skia.Point; 4]) -> u64 {
+    let third: f32 = 1.0 / 3.0
+    let two: f32 = 2.0 / 3.0
+    let a = p[1].sub(p[3].scaled(third).add(p[0].scaled(two)))
+    let b = p[2].sub(p[0].scaled(third).add(p[3].scaled(two)))
+    let diff = a.x.abs().max(b.x.abs()).max(a.y.abs().max(b.y.abs()))
+    let tol: f32 = 0.125
+    for i in 0..MAX_CUBIC_SUBDIVIDE_LEVEL {
+        if diff < tol { return 1u64 << i }
+        tol *= 4.0
+    }
+    1u64 << MAX_CUBIC_SUBDIVIDE_LEVEL
+}
+
+/// Draw the lines from each point to the next (`anti_hair_line_rgn`), cut to the canvas or not.
+priv fn lines(mut c: draw.skia.raster.Canvas, p: [draw.skia.Point], cut: bool) {
+    let max: f32 = 32767.0
+    let fixed = draw.skia.Rect { left: -max, top: -max, right: max, bottom: max }
+    let clip = draw.skia.IntRect { x: 0, y: 0, w: c.w, h: c.h }
+    // a hairline goes half a pixel outside its bounds
+    let r = clip.to_rect()
+    let bounds = draw.skia.Rect { left: r.left - 1.0, top: r.top - 1.0, right: r.right + 1.0, bottom: r.bottom + 1.0 }
+    for i in 0..p.len() - 1 {
+        let q = [draw.skia.ZERO, draw.skia.ZERO]
+        if !draw.skia.line_clipper.intersect([p[i], p[i + 1]], fixed, mut q) { continue }
+        if cut {
+            let tmp = q
+            if !draw.skia.line_clipper.intersect(tmp, bounds, mut q) { continue }
+        }
+        let x0 = (q[0].x * 64.0).to_i32()
+        let y0 = (q[0].y * 64.0).to_i32()
+        let x1 = (q[1].x * 64.0).to_i32()
+        let y1 = (q[1].y * 64.0).to_i32()
+        let sub: Option<draw.skia.IntRect> = .None
+        if cut {
+            let ir = draw.skia.IntRect.from_ltrb(
+                (std.num.min(x0, x1) >> 6) - 1, (std.num.min(y0, y1) >> 6) - 1,
+                (std.num.max(x0, x1) + 63 >> 6) + 1, (std.num.max(y0, y1) + 63 >> 6) + 1,
+            )
+            let .Some(ir) = ir else { return }
+            let .Some(both) = ir.intersect(clip) else { continue }
+            if !clip.contains(ir) { sub = .Some(both) }
+        }
+        anti_hairline(mut c, x0, y0, x1, y1, sub)
+    }
+}
+
+@inline priv fn floor16(x: i32) -> i32 { x >> 16 }
+@inline priv fn ceil16(x: i32) -> i32 { (x + ONE - 1) >> 16 }
+
+/// `v` times `dot6` of 64.
+@inline priv fn small_scale(v: i32, dot6: i32) -> u8 { (v * dot6 >> 6).to_u8() }
+
+/// The part of a pixel up to an end, in 64ths: 64 for a whole one, not 0.
+@inline priv fn contribution_64(x: i32) -> i32 { ((x - 1) & 63) + 1 }
+
+/// One line, in 26.6 fixed point: a pixel of each column (or row, for a steep one) and the pixel
+/// beside it share its cover.
+@overflow(wrap)
+priv fn anti_hairline(
+    mut c: draw.skia.raster.Canvas, ax: i32, ay: i32, bx: i32, by: i32, clip: Option<draw.skia.IntRect>,
+) {
+    if ((ax & -ax) | (ay & -ay) | (bx & -bx) | (by & -by)) < 0 { return }
+    if (bx - ax).abs() > 511 << 6 || (by - ay).abs() > 511 << 6 {
+        let hx = (ax >> 1) + (bx >> 1)
+        let hy = (ay >> 1) + (by >> 1)
+        anti_hairline(mut c, ax, ay, hx, hy, clip)
+        anti_hairline(mut c, hx, hy, bx, by, clip)
+        return
+    }
+    let flat = (bx - ax).abs() > (by - ay).abs()
+    // along the line (u) and across it (v), so one way does for both
+    let (u0, v0, u1, v1) = if flat { (ax, ay, bx, by) } else { (ay, ax, by, bx) }
+    let (u0, v0, u1, v1) = if u0 > u1 { (u1, v1, u0, v0) } else { (u0, v0, u1, v1) }
+    let start = u0 >> 6
+    let stop = (u1 + 63) >> 6
+    let f = v0 << 10
+    let slope: i32 = 0
+    let level = v0 == v1
+    if level {
+        if u0 == u1 { return }
+    } else {
+        slope = (v1 - v0 << 16) / (u1 - u0)
+        f += (slope * (32 - (u0 & 63)) + 32) >> 6
+    }
+    let scale_start = 64 - (u0 & 63)
+    let scale_stop = u1 & 63
+    if stop - start == 1 {
+        scale_start = u1 - u0
+        scale_stop = 0
+    }
+    let clip = clip
+    if clip is .Some(r) {
+        let (r0, r1, s0, s1) = if flat { (r.x, r.right(), r.y, r.bottom()) } else { (r.y, r.bottom(), r.x, r.right()) }
+        if start >= r1 || stop <= r0 { return }
+        if start < r0 {
+            f += slope * (r0 - start)
+            start = r0
+            scale_start = 64
+            if stop - start == 1 {
+                scale_start = contribution_64(u1)
+                scale_stop = 0
+            }
+        }
+        if stop > r1 {
+            stop = r1
+            scale_stop = 0
+        }
+        if start == stop { return }
+        let end = f + (stop - start - 1) * slope
+        let lo = floor16((if slope >= 0 { f } else { end }) - HALF) - 1
+        let hi = ceil16((if slope >= 0 { end } else { f }) + HALF) + 1
+        if lo >= s1 || hi <= s0 { return }
+        if s0 <= lo && s1 >= hi { clip = .None }
+    }
+    let k = Hair { flat, level, slope, clip }
+    f = k.cap(mut c, start.to_u32(), f, scale_start)
+    start += 1
+    let full = stop - start - (if scale_stop > 0 { 1 } else { 0 })
+    if full > 0 { f = k.line(mut c, start.to_u32(), (start + full).to_u32(), f) }
+    if scale_stop > 0 { let _ = k.cap(mut c, (stop - 1).to_u32(), f, scale_stop) }
+}
+
+/// A line being drawn: mostly across (`flat`) or down, dead level or not (`AntiHairBlitter`'s
+/// four kinds).
+@derive(Copy)
+priv struct Hair {
+    flat: bool
+    level: bool
+    slope: i32
+    clip: Option<draw.skia.IntRect>
+}
+
+/// Its first or last pixel, `mod64` of 64 of it; where the line is next.
+@overflow(wrap)
+priv fn Hair.cap(k: Hair, mut c: draw.skia.raster.Canvas, u: u32, f: i32, mod64: i32) -> i32 {
+    let f = std.num.max(f + HALF, 0)
+    let v = (f >> 16).to_u32()
+    let a = f >> 8 & 0xff
+    let near = small_scale(255 - a, mod64)
+    let far = small_scale(a, mod64)
+    if !k.level {
+        k.pair(mut c, u, v, near, far)
+        return f + k.slope - HALF
+    }
+    k.run(mut c, u, v, 1, near, far)
+    f - HALF
+}
+
+/// Its pixels from u to `stop`, whole.
+@overflow(wrap)
+priv fn Hair.line(k: Hair, mut c: draw.skia.raster.Canvas, u: u32, stop: u32, f: i32) -> i32 {
+    if k.level {
+        let f = std.num.max(f + HALF, 0)
+        let a = f >> 8 & 0xff
+        k.run(mut c, u, (f >> 16).to_u32(), stop - u, (255 - a).to_u8(), a.to_u8())
+        return f - HALF
+    }
+    let f = f + HALF
+    for i in u..stop {
+        f = std.num.max(f, 0)
+        let a = f >> 8 & 0xff
+        k.pair(mut c, i, (f >> 16).to_u32(), (255 - a).to_u8(), a.to_u8())
+        f += k.slope
+    }
+    f - HALF
+}
+
+/// The pixel at (u, v) by `far` and the one before it across the line by `near`.
+@inline
+priv fn Hair.pair(k: Hair, mut c: draw.skia.raster.Canvas, u: u32, v: u32, near: u8, far: u8) {
+    let v = std.num.max(v, 1) - 1
+    if k.flat { pair_v(mut c, k.clip, u, v, near, far) } else { pair_h(mut c, k.clip, v, u, near, far) }
+}
+
+/// A level line's `n` pixels from u, at v by `far`, and those before them by `near`.
+priv fn Hair.run(k: Hair, mut c: draw.skia.raster.Canvas, u: u32, v: u32, n: u32, near: u8, far: u8) {
+    if k.flat {
+        if far != 0 { row(mut c, k.clip, u, v, n, far) }
+        if near != 0 && v > 0 { row(mut c, k.clip, u, v - 1, n, near) }
+    } else {
+        if far != 0 { column(mut c, k.clip, v, u, n, far) }
+        if near != 0 { column(mut c, k.clip, std.num.max(v, 1) - 1, u, n, near) }
+    }
+}

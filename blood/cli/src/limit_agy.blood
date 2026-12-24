@@ -1,0 +1,265 @@
+/// Antigravity's (`agy`) usage limits, for limit.blood's `limit_hit`: what its turn ended with
+/// (the error its conversation ends with, else, for a turn that failed or went idle, a line of
+/// the last of its screen that is one of its errors: "Error:" or "Error (", as "Error (429):
+/// ...", or one of its own sentences whole, `ERRORS`, as its answer may quote them; never Rex's
+/// message for its pane, which is the name it gave its task) said in its own words (agy 1.5.27:
+/// "You have exhausted your quota on this model.", "5-hour usage limit reached", a 429's
+/// "Resource has been exhausted"), the model it holds (the agent's own `--model`, else the ID
+/// `agy models` lists for the name its footer shows, else none: every Antigravity agent), and
+/// when it resets ("reset after 2h31m14s", "try again in a minute", "until <time>", else a
+/// rolling 5-hour limit's 5 hours). docs/usage-limit.md (Antigravity's limits) has what was
+/// seen and what wasn't.
+namespace cmd.limit_agy
+
+const SAYS: [str; 7] = [
+    "exhausted your quota",
+    "exhausted your capacity",
+    "usage limit reached",
+    "out of quota",
+    "resource has been exhausted",
+    "resource_exhausted",
+    "experiencing high traffic",
+]
+const ERRORS: [str; 5] = [
+    "you have exhausted your",
+    "5-hour usage limit reached",
+    "5-hour third-party usage limit reached",
+    "our servers are experiencing high traffic",
+    "resource has been exhausted",
+]
+const SCREEN_STATES: [str; 2] = ["error", "idle"]
+const LINES: u64 = 15
+const MODELS_FOR: u64 = 20
+const ROLLING: str = "5-hour"
+const AFTER: [str; 6] = [
+    "reset after ",
+    "resets after ",
+    "reset in ",
+    "resets in ",
+    "try again in ",
+    "retry in ",
+]
+
+pub fn says_limit(text: str) -> bool {
+    let lower = bp.rs.lower(text)
+    for w in SAYS {
+        if lower.contains(w) { return true }
+    }
+    false
+}
+
+pub fn found(
+    repo: bp.repo.Repo,
+    t: [bp.json.Field],
+    who: str,
+    session: str,
+    block: str,
+    state: str,
+    seen: Option<str>,
+) -> Option<cmd.limit.Hit> needs { bp.Sys } fails { bp.Fail } {
+    if !cmd.limit.LIMIT_STATES.any(|s| s == state) { return .None }
+    let ended: Option<str> = .None
+    if transcript(repo, t, who) is .Some(file) {
+        if bp.chat.agy.ended_in_error(file) is .Some(e) { if says_limit(e) { ended = .Some(e.clone()) } }
+    }
+    let screen = cmd.rex.read.read_enough(session, block, .Text, false, { s =>
+        cmd.rex.read.has_filled_lines(s, LINES)
+    })?.stdout
+    if ended.is_none() && SCREEN_STATES.any(|s| s == state) { ended = on_screen(screen) }
+    let .Some(said) = ended else { return .None }
+    let text = bp.task.clip(bp.text.squash(said), 200)
+    if seen is .Some(s) { if s == text { return .None } }
+    let model: Option<str> = .None
+    let own = bp.json.s(if who == "reviewer" { bp.json.obj(t, "review") } else { t }, "model")
+    if !own.is_empty() { model = .Some(own.to_owned()) }
+    if model.is_none() { model = command_model(repo, t, who) }
+    if model.is_none() { if footer_model(screen) is .Some(name) { model = id_of(repo, t, name) } }
+    let resets = reset(text, bp.timeutil.now())
+    .Some(cmd.limit.Hit { scope: bp.limit.agy_scope(model), resets, text })
+}
+
+pub fn footer_model(screen: str) -> Option<str> {
+    let lines = bp.text.splitlines(screen)
+    let footer: view str = ""
+    let found = false
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        let l = bp.text.strip(lines[i])
+        if !l.is_empty() {
+            footer = l
+            found = true
+            break
+        }
+    }
+    if !found { return .None }
+    let pair = std.text.rsplit_once(footer, "  ") ?? { return .None }
+    let parts = std.text.split_views(pair.after, " · ")
+    for part in parts {
+        let t = bp.rs.trim(part)
+        if !t.is_empty() && t.byte(0) >= 'A' && t.byte(0) <= 'Z' && t.contains(" ") {
+            return .Some(t.to_owned())
+        }
+    }
+    .None
+}
+
+pub fn reset(text: str, at: bp.timeutil.Stamp) -> Option<bp.timeutil.Stamp> needs { bp.Sys } {
+    let lower = std.text.ascii_lower_str(text)
+    for w in AFTER {
+        let got = try std.text.split_once(lower, w)
+        if got is .Ok(pair) {
+            if duration(pair.after) is .Some(wait) {
+                return .Some(bp.timeutil.Stamp { ns: at.ns + wait * 1_000_000_000, offset: at.offset })
+            }
+            break
+        }
+    }
+    let until_got = try lower.find("until ")
+    if until_got is .Ok(pos) {
+        let i = pos + "until ".len()
+        let tail: view str = text[i..]
+        let words = bp.rs.words(tail)
+        let word: view str = if words.len() > 0 { words[0] } else { "" }
+        let end = word.len()
+        while end > 0 {
+            let c = word.byte(end - 1)
+            if c == '.' || c == ';' || c == ',' { end -= 1 } else { break }
+        }
+        let w: view str = word[..end]
+        if bp.timeutil.parse(w) is .Some(when) { return .Some(when) }
+    }
+    if cmd.limit.limit_reset(text, .Some(at)) is .Some(when) { return .Some(when) }
+    if lower.contains(ROLLING) {
+        .Some(bp.timeutil.Stamp { ns: at.ns + 5 * 3600 * 1_000_000_000, offset: at.offset })
+    } else {
+        .None
+    }
+}
+
+priv fn duration(text: str) -> Option<i64> {
+    let total: i64 = 0
+    let any = false
+    let rest: view str = bp.rs.trim_start(text)
+    loop {
+        let digits: u64 = 0
+        while digits < rest.len() && std.text.is_ascii_digit(rest.byte(digits)) { digits += 1 }
+        let n: i64 = 0
+        let after: view str = ""
+        if digits == 0 {
+            if rest.starts_with("a ") {
+                n = 1
+                after = rest[2..]
+            } else if rest.starts_with("an ") {
+                n = 1
+                after = rest[3..]
+            } else {
+                break
+            }
+        } else {
+            n = std.text.parse_i64(rest[..digits]) ?? { return .None }
+            after = rest[digits..]
+        }
+        after = bp.rs.trim_start(after)
+        let unit_len: u64 = 0
+        while unit_len < after.len() && std.text.is_ascii_alpha(after.byte(unit_len)) { unit_len += 1 }
+        let unit: view str = after[..unit_len]
+        let seconds: i64 = match unit {
+            "h" | "hr" | "hrs" | "hour" | "hours" => 3600,
+            "m" | "min" | "mins" | "minute" | "minutes" => 60,
+            "s" | "sec" | "secs" | "second" | "seconds" => 1,
+            _ => break,
+        }
+        total += n * seconds
+        any = true
+        rest = after[unit_len..]
+        let k: u64 = 0
+        while k < rest.len() && (rest.byte(k) == ' ' || rest.byte(k) == ',') { k += 1 }
+        rest = rest[k..]
+        while rest.starts_with("and ") { rest = rest[4..] }
+    }
+    if any { .Some(total) } else { .None }
+}
+
+priv fn transcript(repo: bp.repo.Repo, t: [bp.json.Field], who: str) -> Option<str> needs { bp.Sys } {
+    let id = bp.json.s(t, "id").to_owned()
+    let review = who == "reviewer"
+    let whose: bp.chat.Agent = if review { .Reviewer(id) } else { .Worker(id) }
+    let chat = bp.chat.recorded(t, review)
+    try {
+        .Some(bp.chat.agy.find(bp.chat.agy.brain(), chat, bp.json.s(t, "worktree"), whose, repo.dir, .None)?.0)
+    } catch { _ => .None }
+}
+
+priv fn id_of(repo: bp.repo.Repo, t: [bp.json.Field], display: str) -> Option<str> needs { bp.Sys } {
+    let cmd = cmd.start.launch.worker_command(repo, t)
+    let program: str = if cmd.len() > 0 && bp.task.is_antigravity(cmd) {
+        cmd[0].clone()
+    } else {
+        "agy"
+    }
+    let models = std.sys.command(program)
+    std.sys.arg(mut models, "models")
+    let got = try bp.proc.quiet(move models, MODELS_FOR)
+    let listed: Option<bp.proc.Done> = match got {
+        .Ok(d) => {
+            if d.ok() { .Some(d) } else { .None }
+        },
+        .Err(_) => .None,
+    }
+    let .Some(d) = listed else { return .None }
+    bp.limit.agy_id(d.stdout, display)
+}
+
+priv fn command_model(repo: bp.repo.Repo, t: [bp.json.Field], who: str) -> Option<str> {
+    match who {
+        "reviewer" => .None,
+        _ => bp.task.model_in(cmd.start.launch.worker_command(repo, t)),
+    }
+}
+
+priv fn on_screen(screen: str) -> Option<str> {
+    let raw = bp.text.splitlines(screen)
+    let lines: Vec<view str> = []
+    for i in 0..raw.len() {
+        let l = bp.text.strip(raw[i])
+        if !l.is_empty() { lines.push(l) }
+    }
+    let start = if lines.len() > LINES { lines.len() - LINES } else { 0 }
+    let at: Option<u64> = .None
+    let i = lines.len()
+    while i > start {
+        i -= 1
+        if is_error(lines[i]) {
+            at = .Some(i)
+            break
+        }
+    }
+    let .Some(at) = at else { return .None }
+    let upper = std.num.min(at + 2, lines.len())
+    let out: str = ""
+    out.push(lines[at])
+    if at + 1 < upper {
+        out.push(" ")
+        out.push(lines[at + 1])
+    }
+    .Some(out)
+}
+
+priv fn is_error(l: str) -> bool {
+    let lower = bp.rs.lower(l)
+    let marked = if lower.starts_with("error") {
+        let rest: view str = lower["error".len()..]
+        rest.starts_with(":") || bp.rs.trim_start(rest).starts_with("(")
+    } else {
+        false
+    }
+    let own = false
+    for e in ERRORS {
+        if lower.starts_with(e) {
+            own = true
+            break
+        }
+    }
+    (marked || own) && says_limit(l)
+}

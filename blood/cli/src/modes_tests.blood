@@ -1,0 +1,25 @@
+namespace cmd.modes
+
+test "a published task goes by its record" {
+    assert recorded_remote([bp.json.of("local", .Bool(true))]) == .Some(false)
+    assert recorded_remote([bp.json.of("local", .Bool(false))]) == .Some(true)
+    // the record wins over a PR
+    assert recorded_remote([bp.json.of("local", .Bool(true)), bp.json.of("pr", .Str("u"))]) == .Some(false)
+}
+
+test "a pr from before the record is remote mode" {
+    assert recorded_remote([bp.json.of("pr", .Str("https://github.com/me/p/pull/1"))]) == .Some(true)
+    assert recorded_remote([bp.json.of("local", .Null), bp.json.of("pr", .Str("u"))]) == .Some(true)
+}
+
+test "an unpublished task goes by the repo" {
+    assert recorded_remote([]) == .None
+    assert recorded_remote([bp.json.of("local", .Null), bp.json.of("pr", .Null)]) == .None
+}
+
+test "what a failed git said is one line" {
+    let p = bp.proc.Done { code: 1, stdout: "out\n", stderr: "fatal:  no\n  such remote\n" }
+    assert failed(p) == "fatal: no such remote"
+    let q = bp.proc.Done { code: 1, stdout: " only\nout ", stderr: "" }
+    assert failed(q) == "only out"
+}

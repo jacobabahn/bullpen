@@ -1,0 +1,483 @@
+/// Reading a font file: what ttf-parser 0.25 gives the image look, ported from it. A character's
+/// glyph (cmap), its advance (hmtx), its outline and its box (glyf, CFF), its name (post, CFF), and
+/// the font's heights (OS/2, hhea, head). A glyph is its number in the font, 0 the empty box.
+namespace draw.ttf
+
+/// A font, its file with it.
+pub struct Face {
+    priv data: Vec<u8>
+    priv units_per_em: u16
+    priv ascender: i16
+    priv number_of_glyphs: u16
+    priv hmtx: Option<Hmtx>
+    priv glyf: Option<draw.ttf.glyf.Table>
+    priv cff: Option<draw.ttf.cff.Table>
+    priv cmaps: Vec<draw.ttf.cmap.Sub>
+    priv os2: Option<Os2>
+    priv post: Option<Post>
+}
+
+/// Why a file isn't a font (ttf-parser's `FaceParsingError`, as it prints).
+@derive(Eq)
+pub enum Bad {
+    MalformedFont
+    UnknownMagic
+    FaceIndexOutOfBounds
+    NoHeadTable
+    NoHheaTable
+    NoMaxpTable
+}
+
+impl std.Show for Bad {
+    fn show(x: Self, mut s: str) {
+        match x {
+            .MalformedFont => s.push("malformed font"),
+            .UnknownMagic => s.push("unknown magic"),
+            .FaceIndexOutOfBounds => s.push("face index is out of bounds"),
+            .NoHeadTable => s.push("the head table is missing or malformed"),
+            .NoHheaTable => s.push("the hhea table is missing or malformed"),
+            .NoMaxpTable => s.push("the maxp table is missing or malformed"),
+        }
+    }
+}
+
+/// A glyph's box, in font units (y up).
+@derive(Copy, Eq)
+pub struct Box {
+    pub x_min: i16
+    pub y_min: i16
+    pub x_max: i16
+    pub y_max: i16
+}
+
+@derive(Copy, Eq)
+pub struct RectF {
+    priv x_min: f32
+    priv y_min: f32
+    priv x_max: f32
+    priv y_max: f32
+}
+
+pub fn RectF.new() -> RectF {
+    RectF { x_min: std.f32.MAX, y_min: std.f32.MAX, x_max: std.f32.MIN, y_max: std.f32.MIN }
+}
+
+pub fn RectF.is_default(r: RectF) -> bool {
+    r.x_min == std.f32.MAX && r.y_min == std.f32.MAX
+        && r.x_max == std.f32.MIN && r.y_max == std.f32.MIN
+}
+
+pub fn RectF.extend_by(mut r: RectF, x: f32, y: f32) {
+    r.x_min = std.f32.min(r.x_min, x)
+    r.y_min = std.f32.min(r.y_min, y)
+    r.x_max = std.f32.max(r.x_max, x)
+    r.y_max = std.f32.max(r.y_max, y)
+}
+
+pub fn RectF.to_box(r: RectF) -> Option<Box> {
+    .Some(Box {
+        x_min: f32_to_i16(r.x_min)?,
+        y_min: f32_to_i16(r.y_min)?,
+        x_max: f32_to_i16(r.x_max)?,
+        y_max: f32_to_i16(r.y_max)?,
+    })
+}
+
+pub fn f32_to_i32(v: f32) -> Option<i32> {
+    if v >= -2147483648.0 && v < 2147483648.0 { .Some(v.to_i32()) } else { .None }
+}
+
+pub fn f32_to_i16(v: f32) -> Option<i16> {
+    let n = f32_to_i32(v)?
+    if n >= -32768 && n <= 32767 { .Some(n.to_i16()) } else { .None }
+}
+
+@inline
+pub fn u8_at(d: [u8], off: u64) -> Option<u8> {
+    if off < d.len() { .Some(d[off]) } else { .None }
+}
+
+@inline
+pub fn u16_at(d: [u8], off: u64) -> Option<u16> {
+    if off > d.len() || d.len() - off < 2 { return .None }
+    .Some((d[off].to_u16() << 8) | d[off + 1].to_u16())
+}
+
+@inline
+pub fn i16_at(d: [u8], off: u64) -> Option<i16> {
+    .Some(u16_at(d, off)?.to_i16())
+}
+
+@inline
+pub fn u24_at(d: [u8], off: u64) -> Option<u32> {
+    if off > d.len() || d.len() - off < 3 { return .None }
+    .Some(d[off].to_u32() << 16 | d[off + 1].to_u32() << 8 | d[off + 2].to_u32())
+}
+
+@inline
+pub fn u32_at(d: [u8], off: u64) -> Option<u32> {
+    if off > d.len() || d.len() - off < 4 { return .None }
+    .Some(d[off].to_u32() << 24 | d[off + 1].to_u32() << 16
+        | d[off + 2].to_u32() << 8 | d[off + 3].to_u32())
+}
+
+@inline
+pub fn i32_at(d: [u8], off: u64) -> Option<i32> {
+    .Some(u32_at(d, off)?.to_i32())
+}
+
+@derive(Copy, Eq)
+pub struct Stream {
+    pub pos: u64
+}
+
+pub fn Stream.new(pos: u64) -> Stream { Stream { pos } }
+
+pub fn Stream.new_at(d: [u8], off: u64) -> Option<Stream> {
+    if off <= d.len() { .Some(Stream { pos: off }) } else { .None }
+}
+
+pub fn Stream.at_end(s: Stream, d: [u8]) -> bool { s.pos >= d.len() }
+
+pub fn Stream.offset(s: Stream) -> u64 { s.pos }
+
+pub fn Stream.skip(mut s: Stream, n: u64) { s.pos += n }
+
+pub fn Stream.read_u8(mut s: Stream, d: [u8]) -> Option<u8> {
+    let v = u8_at(d, s.pos)?
+    s.pos += 1
+    .Some(v)
+}
+
+pub fn Stream.read_u16(mut s: Stream, d: [u8]) -> Option<u16> {
+    let v = u16_at(d, s.pos)?
+    s.pos += 2
+    .Some(v)
+}
+
+pub fn Stream.read_i16(mut s: Stream, d: [u8]) -> Option<i16> {
+    let v = i16_at(d, s.pos)?
+    s.pos += 2
+    .Some(v)
+}
+
+pub fn Stream.read_u32(mut s: Stream, d: [u8]) -> Option<u32> {
+    let v = u32_at(d, s.pos)?
+    s.pos += 4
+    .Some(v)
+}
+
+pub fn Stream.read_i32(mut s: Stream, d: [u8]) -> Option<i32> {
+    let v = i32_at(d, s.pos)?
+    s.pos += 4
+    .Some(v)
+}
+
+pub fn Stream.read_bytes(mut s: Stream, d: [u8], n: u64) -> Option<u64> {
+    if s.pos > d.len() || n > d.len() - s.pos { return .None }
+    let start = s.pos
+    s.pos += n
+    .Some(start)
+}
+
+pub fn Stream.tail(s: Stream, d: [u8]) -> Option<u64> {
+    if s.pos <= d.len() { .Some(s.pos) } else { .None }
+}
+
+struct Hmtx {
+    off: u64
+    metrics_len: u16
+    number_of_metrics: u16
+}
+
+struct Os2 {
+    off: u64
+    version: u8
+}
+
+struct Post {
+    indexes_off: u64
+    indexes_count: u16
+    names_off: u64
+    names_len: u64
+}
+
+@inline
+priv fn tag_at(d: [u8], off: u64) -> Option<u32> { u32_at(d, off) }
+
+priv fn table_slice(d: [u8], off: u32, len: u32) -> Option<(u64, u64)> {
+    let start = off.to_u64()
+    let length = len.to_u64()
+    let end = start + length
+    if end <= d.len() { .Some((start, length)) } else { .None }
+}
+
+/// The font at `index` in the file (0, but in a collection).
+pub fn Face.parse(move data: Vec<u8>, index: u32) -> Face fails { Bad } {
+    let d: [u8] = data.view_of()
+    let magic = u32_at(d, 0) ?? { fail Bad.UnknownMagic }
+    if magic != 0x00010000 && magic != 0x74727565 && magic != 0x4F54544F
+        && magic != 0x74746366 { fail Bad.UnknownMagic }
+    let face_off: u64 = 0
+    if magic == 0x74746366 {
+        let num_faces = u32_at(d, 8) ?? { fail Bad.MalformedFont }
+        let offsets_len = num_faces.to_u64() * 4
+        if 12 > d.len() || offsets_len > d.len() - 12 { fail Bad.MalformedFont }
+        if index >= num_faces { fail Bad.FaceIndexOutOfBounds }
+        let fo = u32_at(d, 12 + index.to_u64() * 4) ?? { fail Bad.MalformedFont }
+        let after = 12 + offsets_len
+        let foil = fo.to_u64()
+        if foil < after || foil > d.len() { fail Bad.MalformedFont }
+        let m = u32_at(d, foil) ?? { fail Bad.UnknownMagic }
+        if m == 0x74746366 { fail Bad.UnknownMagic }
+        if m != 0x00010000 && m != 0x74727565 && m != 0x4F54544F { fail Bad.UnknownMagic }
+        face_off = foil
+    } else {
+        if index != 0 { fail Bad.FaceIndexOutOfBounds }
+        face_off = 0
+    }
+    let num_tables = u16_at(d, face_off + 4) ?? { fail Bad.MalformedFont }
+    let records_off = face_off + 12
+    let records_len = num_tables.to_u64() * 16
+    if records_off > d.len() || records_len > d.len() - records_off { fail Bad.MalformedFont }
+
+    let head: Option<(u64, u64)> = .None
+    let hhea: Option<(u64, u64)> = .None
+    let maxp: Option<(u64, u64)> = .None
+    let hmtx: Option<(u64, u64)> = .None
+    let loca: Option<(u64, u64)> = .None
+    let glyf: Option<(u64, u64)> = .None
+    let cff: Option<(u64, u64)> = .None
+    let cmap: Option<(u64, u64)> = .None
+    let os2: Option<(u64, u64)> = .None
+    let post: Option<(u64, u64)> = .None
+    for i in 0..num_tables.to_u64() {
+        let rec = records_off + i * 16
+        let tag = tag_at(d, rec) ?? { fail Bad.MalformedFont }
+        let off = u32_at(d, rec + 8) ?? { fail Bad.MalformedFont }
+        let len = u32_at(d, rec + 12) ?? { fail Bad.MalformedFont }
+        let range = table_slice(d, off, len)
+        if tag == 0x68656164 { head = range }
+        else if tag == 0x68686561 { hhea = range }
+        else if tag == 0x6d617870 { maxp = range }
+        else if tag == 0x686d7478 { hmtx = range }
+        else if tag == 0x6c6f6361 { loca = range }
+        else if tag == 0x676c7966 { glyf = range }
+        else if tag == 0x43464620 { cff = range }
+        else if tag == 0x636d6170 { cmap = range }
+        else if tag == 0x4f532f32 { os2 = range }
+        else if tag == 0x706f7374 { post = range }
+    }
+
+    let hr = head ?? { fail Bad.NoHeadTable }
+    if hr.1 < 54 { fail Bad.NoHeadTable }
+    let units = u16_at(d, hr.0 + 18) ?? { fail Bad.NoHeadTable }
+    if units < 16 || units > 16384 { fail Bad.NoHeadTable }
+    let loca_fmt = u16_at(d, hr.0 + 50) ?? { fail Bad.NoHeadTable }
+    let loca_short = if loca_fmt == 0 { true } else if loca_fmt == 1 { false } else {
+        fail Bad.NoHeadTable
+    }
+
+    let hhr = hhea ?? { fail Bad.NoHheaTable }
+    if hhr.1 < 36 { fail Bad.NoHheaTable }
+    let ascender = i16_at(d, hhr.0 + 4) ?? { fail Bad.NoHheaTable }
+    let metrics_count = u16_at(d, hhr.0 + 34) ?? { fail Bad.NoHheaTable }
+
+    let mr = maxp ?? { fail Bad.NoMaxpTable }
+    if mr.1 < 6 { fail Bad.NoMaxpTable }
+    let maxp_ver = u32_at(d, mr.0) ?? { fail Bad.NoMaxpTable }
+    if maxp_ver != 0x00005000 && maxp_ver != 0x00010000 { fail Bad.NoMaxpTable }
+    let glyphs = u16_at(d, mr.0 + 4) ?? { fail Bad.NoMaxpTable }
+    if glyphs == 0 { fail Bad.NoMaxpTable }
+
+    let hmtx_t: Option<Hmtx> = if hmtx is .Some(hm) && metrics_count != 0
+        && hm.1 >= metrics_count.to_u64() * 4 {
+        let number = if glyphs >= metrics_count { glyphs } else { metrics_count }
+        Option.Some(Hmtx { off: hm.0, metrics_len: metrics_count, number_of_metrics: number })
+    } else { Option.None }
+
+    let glyf_t: Option<draw.ttf.glyf.Table> = if loca is .Some(lr) && glyf is .Some(gr) {
+        draw.ttf.glyf.parse(d, lr.0, lr.1, loca_short, glyphs, gr.0, gr.1)
+    } else { Option.None }
+
+    let cmaps: Vec<draw.ttf.cmap.Sub> = if cmap is .Some(cr) {
+        draw.ttf.cmap.parse(d, cr.0, cr.1) ?? []
+    } else { [] }
+
+    let cff_t: Option<draw.ttf.cff.Table> = if cff is .Some(cr) {
+        draw.ttf.cff.parse(d, cr.0, cr.1)
+    } else { Option.None }
+
+    let os2_t: Option<Os2> = if os2 is .Some(or) { parse_os2(d, or.0, or.1) } else { Option.None }
+    let post_t: Option<Post> = if post is .Some(pr) { parse_post(d, pr.0, pr.1) } else { Option.None }
+
+    Face {
+        data,
+        units_per_em: units,
+        ascender,
+        number_of_glyphs: glyphs,
+        hmtx: hmtx_t,
+        glyf: glyf_t,
+        cff: cff_t,
+        cmaps,
+        os2: os2_t,
+        post: post_t,
+    }
+}
+
+priv fn parse_os2(d: [u8], off: u64, len: u64) -> Option<Os2> {
+    let version = u16_at(d, off)?
+    let need: u64 = match version {
+        0 => 78,
+        1 => 86,
+        2 => 96,
+        3 => 96,
+        4 => 96,
+        5 => 100,
+        _ => return .None,
+    }
+    if len < need { return .None }
+    .Some(Os2 { off, version: version.to_u8() })
+}
+
+priv fn parse_post(d: [u8], off: u64, len: u64) -> Option<Post> {
+    if len < 32 { return .None }
+    let version = u32_at(d, off)?
+    if version != 0x00010000 && version != 0x00020000 && version != 0x00025000
+        && version != 0x00030000 && version != 0x00040000 { return .None }
+    let _angle = i32_at(d, off + 4)?
+    let _under_pos = i16_at(d, off + 8)?
+    let _under_thick = i16_at(d, off + 10)?
+    let _fixed = u32_at(d, off + 12)?
+    if version != 0x00020000 {
+        return .Some(Post { indexes_off: 0, indexes_count: 0, names_off: 0, names_len: 0 })
+    }
+    let count = u16_at(d, off + 32)?
+    let bytes = count.to_u64() * 2
+    if 34 > len || bytes > len - 34 { return .None }
+    let names_rel = 34 + bytes
+    .Some(Post {
+        indexes_off: off + 34,
+        indexes_count: count,
+        names_off: off + names_rel,
+        names_len: len - names_rel,
+    })
+}
+
+pub fn Face.units_per_em(f: Face) -> u16 { f.units_per_em }
+
+pub fn Face.ascender(f: Face) -> i16 {
+    let d: [u8] = f.data.view_of()
+    if f.os2 is .Some(os2) {
+        if os2_use_typo(f, os2) {
+            return i16_at(d, os2.off + 68) ?? 0
+        }
+    }
+    let value = f.ascender
+    if value != 0 { return value }
+    if f.os2 is .Some(os2) {
+        let typo = i16_at(d, os2.off + 68) ?? 0
+        if typo == 0 { return i16_at(d, os2.off + 74) ?? 0 }
+        return typo
+    }
+    value
+}
+
+priv fn os2_use_typo(f: Face, os2: Os2) -> bool {
+    if os2.version < 4 { return false }
+    let d: [u8] = f.data.view_of()
+    let sel = u16_at(d, os2.off + 62) ?? 0
+    sel & 0x0080 != 0
+}
+
+pub fn Face.capital_height(f: Face) -> Option<i16> {
+    if f.os2 is .Some(os2) && os2.version >= 2 {
+        let d: [u8] = f.data.view_of()
+        return i16_at(d, os2.off + 88)
+    }
+    .None
+}
+
+pub fn Face.x_height(f: Face) -> Option<i16> {
+    if f.os2 is .Some(os2) && os2.version >= 2 {
+        let d: [u8] = f.data.view_of()
+        return i16_at(d, os2.off + 86)
+    }
+    .None
+}
+
+pub fn Face.number_of_glyphs(f: Face) -> u16 { f.number_of_glyphs }
+
+/// The glyph of a code point; None when the font lacks it.
+pub fn Face.glyph_index(f: Face, c: u32) -> Option<u16> {
+    let d: [u8] = f.data.view_of()
+    draw.ttf.cmap.lookup(d, f.cmaps.view_of(), c)
+}
+
+pub fn Face.glyph_hor_advance(f: Face, glyph: u16) -> Option<u16> {
+    let h = f.hmtx ?? { return .None }
+    if glyph >= h.number_of_metrics { return .None }
+    let d: [u8] = f.data.view_of()
+    if glyph < h.metrics_len {
+        u16_at(d, h.off + glyph.to_u64() * 4)
+    } else {
+        u16_at(d, h.off + h.metrics_len.to_u64() * 4 - 4)
+    }
+}
+
+pub fn Face.glyph_bounding_box(f: Face, glyph: u16) -> Option<Box> {
+    let cmds: Vec<draw.hint.Cmd> = []
+    outline_box(f, glyph, mut cmds)
+}
+
+pub fn Face.glyph_name(f: Face, glyph: u16) -> Option<str> {
+    let d: [u8] = f.data.view_of()
+    if f.post is .Some(p) {
+        if post_name(d, p, glyph) is .Some(name) { return .Some(name) }
+    }
+    if f.cff is .Some(c) { return draw.ttf.cff.glyph_name(d, c, glyph) }
+    .None
+}
+
+priv fn post_name(d: [u8], p: Post, glyph: u16) -> Option<str> {
+    if glyph >= p.indexes_count { return .None }
+    let index = u16_at(d, p.indexes_off + glyph.to_u64() * 2)?
+    if index < 258 {
+        let i = index.to_u64()
+        return .Some(draw.ttf.names.MACINTOSH_NAMES[i])
+    }
+    let target = (index - 258).to_u64()
+    let end = p.names_off + p.names_len
+    let at = p.names_off
+    let n: u64 = 0
+    while at < end {
+        let len = d[at].to_u64()
+        at += 1
+        if len == 0 || at > end || len > end - at { return .None }
+        let bytes = d[at..at + len]
+        at += len
+        if !std.bytes.is_valid_utf8(bytes) { return .None }
+        if n == target { return .Some(std.bytes.to_str(bytes) ?? "") }
+        n += 1
+    }
+    .None
+}
+
+priv fn outline_box(f: Face, glyph: u16, mut cmds: Vec<draw.hint.Cmd>) -> Option<Box> {
+    let d: [u8] = f.data.view_of()
+    if f.glyf is .Some(t) {
+        return draw.ttf.glyf.outline(d, t, glyph, mut cmds)
+    }
+    if f.cff is .Some(t) {
+        return draw.ttf.cff.outline(d, t, glyph, mut cmds)
+    }
+    .None
+}
+
+/// The glyph's outline on the end of `into`, in font units; false when it has none (a space).
+pub fn Face.outline_glyph(f: Face, glyph: u16, mut into: Vec<draw.hint.Cmd>) -> bool {
+    match outline_box(f, glyph, mut into) {
+        .Some(_) => true,
+        .None => false,
+    }
+}

@@ -1,0 +1,124 @@
+/// The keys each task gets, and the y/n questions of an accept or a drop.
+namespace board.model
+
+/// What ⏎ is called for this task, wherever it's named: `reviewer` when it opens its
+/// reviewer's pane (its reviewer's turn), else `open`.
+pub fn enter_name(t: Task) -> str {
+    if t.reviewers_turn() {
+        "reviewer"
+    } else {
+        "open"
+    }
+}
+
+/// The keys that make sense for this task, for the footer: (key, what it does).
+pub fn task_keys(t: Option<Task>) -> Vec<(str, str)> {
+    let out: Vec<(str, str)> = []
+    if t is .Some(task) {
+        let enter = enter_name(task)
+        match task.status {
+            "needs" => {
+                if task.question() is .Some(_) {
+                    out.push(("i", "answer"))
+                    out.push(("⏎", enter))
+                    out.push(("t", "tell"))
+                    out.push(("p", "peek"))
+                } else {
+                    out.push(("⏎", enter))
+                    out.push(("t", "tell"))
+                    out.push(("p", "peek"))
+                }
+            },
+            "triage" => {
+                out.push(("⏎", enter))
+                out.push(("p", "peek"))
+                out.push(("t", "tell"))
+            },
+            "stopped" => {
+                out.push(("r", "resume"))
+                out.push(("p", "peek"))
+                out.push(("d", "drop"))
+            },
+            "review" => {
+                out.push(("⏎", enter))
+                out.push(("g", "tour"))
+                out.push(("p", "peek"))
+            },
+            "ready" => {
+                out.push(("a", "accept"))
+                out.push(("g", "tour"))
+                out.push(("d", "drop"))
+                out.push(("⏎", enter))
+            },
+            "finished" => {
+                out.push(("a", "close"))
+                out.push(("d", "drop"))
+                out.push(("⏎", enter))
+            },
+            "working" => {
+                out.push(("⏎", enter))
+                out.push(("t", "tell"))
+                out.push(("p", "peek"))
+            },
+            "todo" => {
+                out.push(("s", "start"))
+                out.push(("d", "drop"))
+            },
+            _ => {}
+        }
+        if task.worktree is .Some(w) && !w.is_empty() && !task.closed() {
+            out.push(("v", "diff"))
+        }
+    }
+    out
+}
+
+@derive(Copy, Eq, Show)
+pub enum Action {
+    Accept, Close, Drop, DropForce,
+    /// An item of the Later group: its question is `item_confirm`'s.
+    DropItem
+}
+
+/// What could go wrong with an accept or a drop, worst first, each in full and in
+/// short (bullpen-core's, which the page asks too).
+pub fn confirm_risks(action: Action, t: Task, cfg: Config) -> Vec<(str, str)> {
+    if action is .DropItem { return [] }
+    bp.confirm.risks(asked(action), t.obj, cfg.review)
+}
+
+/// Does the confirm turn red: a drop, or an accept with a risk.
+pub fn confirm_risky(action: Action, t: Task, cfg: Config) -> bool {
+    bp.confirm.risky(asked(action), t.obj, cfg.review)
+}
+
+/// The question a task's own row turns into while the board waits for y or n, in
+/// shorter and shorter words: the row shows the first that fits (bullpen-core's).
+pub fn confirm_texts(action: Action, t: Task, cfg: Config) -> Vec<str> {
+    if action is .DropItem {
+        let url: Option<str> = match t.pr {
+            .Some(u) => .Some("$u"),
+            .None => .None,
+        }
+        let pr = pr_short(url)
+        let ask = if pr.is_empty() { "Drop it" } else { "Drop it and close $pr" }
+        let out: Vec<str> = ["${ask}?"]
+        return out
+    }
+    bp.confirm.texts(asked(action), t.obj, cfg.merge, cfg.review)
+}
+
+/// The longest question, as the row says it with all the room it needs.
+pub fn confirm_text(action: Action, t: Task, cfg: Config) -> str {
+    let texts = confirm_texts(action, t, cfg)
+    "${texts[0]}"
+}
+
+priv fn asked(action: Action) -> bp.confirm.Action {
+    match action {
+        .Accept => bp.confirm.Action.Accept,
+        .Close => bp.confirm.Action.Close,
+        .Drop | .DropItem => bp.confirm.Action.Drop,
+        .DropForce => bp.confirm.Action.DropForce,
+    }
+}

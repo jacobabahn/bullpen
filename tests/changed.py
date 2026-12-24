@@ -37,12 +37,13 @@ def remember(units, before, after):
 
 
 def tools():
-    """What the tests run with: another Python or cargo and a pass no longer counts. Which
+    """What the tests run with: another Python, Blood or cargo and a pass no longer counts. Which
     cargo it is, not how it was found (--which says that too): the tests themselves run
     doctor with another HOME, which finds it another way and writes that to target/cargo.env."""
     cargo = subprocess.run([str(ROOT / "bin" / "bullpen-cargo"), "--version", "--verbose"], text=True,
                            capture_output=True).stdout
-    return f"{sys.version}\n{cargo}"
+    blood = subprocess.run([str(ROOT / "bin" / "bullpen-blood"), "--version"], text=True, capture_output=True).stdout
+    return f"{sys.version}\n{cargo}{blood}"
 
 
 def where(paths):
@@ -87,7 +88,8 @@ def said(units, wanted, todo, why):
     modules, crates = (listed([u for u in of if u in todo], of, noun) for of, noun in
                        ((units.modules, "Python modules"), (units.crates, "crates")))
     again = len(wanted) - len(todo)
-    parts = [modules, crates] + (["the page's checks"] if affected.PAGE in todo else [])
+    parts = [modules, crates, *(what for unit, what in ((affected.BLOOD, "blood/'s tests"), (affected.PAGE, "the page's checks"))
+                                if unit in todo)]
     return f"{why}. Running {', '.join(parts[:-1])} and {parts[-1]}" + (f"; {again} more passed with this content" if again else "")
 
 
@@ -119,11 +121,11 @@ def page_result(code, out):
 class Beside:
     """A program that runs beside the Python tests, its output in a log in target/."""
 
-    def __init__(self, log, argv):
+    def __init__(self, log, argv, cwd=ROOT):
         self.log, self.start, self.p = ROOT / "target" / log, time.monotonic(), None
         if argv:
             with self.log.open("w") as out:
-                self.p = subprocess.Popen(argv, cwd=ROOT, stdin=subprocess.DEVNULL, stdout=out,
+                self.p = subprocess.Popen(argv, cwd=cwd, stdin=subprocess.DEVNULL, stdout=out,
                                           stderr=subprocess.STDOUT, start_new_session=True)
 
     def wait(self):
@@ -165,6 +167,22 @@ class Cargo(Beside):
         return bad
 
 
+class Blood(Beside):
+    """The tests of blood/, once the rest is done: they keep every CPU busy, and the others' have
+    limits on time. The compiler keeps the passes of what didn't change."""
+
+    def __init__(self, wanted):
+        super().__init__("tests-blood.log", wanted and [str(ROOT / "bin" / "bullpen-blood"), "test"], ROOT / "blood")
+
+    def failed(self):
+        """Wait for them, print how they went, and return whether any failed."""
+        if not self.p:
+            return False
+        code, out = self.wait()
+        print(out.strip() if code else f"blood: {out.strip().splitlines()[-1]}, {self.took}")
+        return code != 0
+
+
 class Page(Beside):
     """The page's checks (tests/page/run.py)."""
 
@@ -204,7 +222,7 @@ def model_wanted(everything=False, ref=None):
     commit = None if everything else affected.base(ROOT, ref)
     if commit is None:
         return True
-    return any(p.startswith("cli/src/acp/") for p in affected.changed(ROOT, commit))
+    return any(p.startswith(("blood/cli/src/acp/", "cli/src/acp/")) for p in affected.changed(ROOT, commit))
 
 
 def nudge(ref=None):
@@ -230,7 +248,7 @@ def main(args):
     modules = [m for m in units.modules if m in todo]
     cargo = Cargo([c for c in units.crates if c in todo], units.crates)
     page = Page(affected.PAGE in todo)
-    model = None
+    blood = model = None
     try:
         bad, skipped = set(), set()
         if modules:
@@ -243,11 +261,15 @@ def main(args):
         {"failed": bad, "skipped": skipped}.get(result, set()).add(affected.PAGE)
         if model.failed():
             bad |= {"the model check", "test_acp"}
+        blood = Blood(affected.BLOOD in todo)
+        if blood.failed():
+            bad.add(affected.BLOOD)
     finally:
         cargo.stop()
         page.stop()
-        if model:
-            model.stop()
+        for p in (blood, model):
+            if p:
+                p.stop()
     remember(todo - bad - skipped, before, affected.contents(affected.Units(), also=with_))
     if skipped:
         print(f"SKIPPED, in whole or in part, so not kept as passed: {', '.join(sorted(skipped))}")

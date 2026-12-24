@@ -1,0 +1,94 @@
+/// Files, with a failure in words (`bp.Fail`) as Rust's `?` gives a command's: what most of
+/// bullpen does with one.
+namespace bp.files
+
+pub fn make_dirs(dir: str) needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.make_dir_all(dir)? } catch { e => fail bp.io(e) }
+}
+
+/// The text of the file at path; None when there's no file.
+pub fn read(path: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    try { .Some(std.sys.Fs.read_text(path)?) } catch {
+        std.sys.IoError { kind, path } => {
+            if kind is .NotFound { return .None }
+            fail bp.io(std.sys.IoError { kind, path })
+        },
+        std.Malformed { .. } => fail bp.said("stream did not contain valid UTF-8"),
+    }
+}
+
+/// Write text over the file at path, made when missing.
+pub fn write(path: str, text: str) needs { bp.Sys } fails { bp.Fail } { put(path, .Truncate, text)? }
+
+/// Write bytes over the file at path, made when missing.
+pub fn write_bytes(path: str, bytes: [u8]) needs { bp.Sys } fails { bp.Fail } { put(path, .Truncate, bytes)? }
+
+/// Write text at the end of the file at path, made when missing, in one write.
+pub fn append(path: str, text: str) needs { bp.Sys } fails { bp.Fail } { put(path, .Append, text)? }
+
+priv fn put(path: str, how: std.sys.OpenHow, text: [u8]) needs { bp.Sys } fails { bp.Fail } {
+    try { put_raw(path, how, text)? } catch { e => fail bp.io(e) }
+}
+
+priv fn put_raw(path: str, how: std.sys.OpenHow, text: [u8]) needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), how, 0o666)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, text)?
+}
+
+/// `write_bytes`, failing as std does. Not `std.sys.Fs.write`: that makes a file 644 whatever the
+/// umask, where Rust's `fs::write` leaves it to the umask.
+pub fn over(path: str, bytes: [u8]) needs { bp.Sys } fails { std.sys.IoError } { put_raw(path, .Truncate, bytes)? }
+
+/// Set a file's permission bits.
+pub fn chmod(path: str, mode: u32) needs { bp.Sys } fails { bp.Fail } {
+    try { bp.chmod(path, mode)? } catch { e => fail bp.io(e) }
+}
+
+/// Path.touch(): make the file, or update its time when it is there.
+pub fn touch(path: str) needs { bp.Sys } fails { bp.Fail } {
+    try {
+        let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Append, 0o666)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.set_times_fd(fd, .Omit, .Now)?
+    } catch { e => fail bp.io(e) }
+}
+
+pub fn rename(from: str, to: str) needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.rename(from, to)? } catch { e => fail bp.io(e) }
+}
+
+/// Remove the file at path, there or not.
+pub fn remove(path: str) needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.remove(path)? } catch { e => if !(e.kind is .NotFound) { fail bp.io(e) } }
+}
+
+/// What's at path, a link followed (`std.sys.Fs.stat` doesn't follow one); None when it can't be asked.
+pub fn stat(path: str) -> Option<std.sys.Stat> needs { bp.Sys } {
+    let got = try std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(path))
+    if got is .Ok(st) { .Some(st) } else { .None }
+}
+
+/// `Path::exists`.
+pub fn exists(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(_) }
+
+pub fn is_dir(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(st) && st.kind is .Dir }
+
+pub fn is_file(path: str) -> bool needs { bp.Sys } { stat(path) is .Some(st) && st.kind is .File }
+
+/// The file's length; None when it can't be asked.
+pub fn size(path: str) -> Option<u64> needs { bp.Sys } {
+    if stat(path) is .Some(st) { .Some(st.len) } else { .None }
+}
+
+/// The file's bytes from `from` to `to` (its end, when that's sooner).
+pub fn read_part(path: str, from: u64, to: u64) -> std.bytes.Bytes needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Read, 0)?
+    defer std.sys.Fs.close_quiet(move fd)
+    let end = std.num.min(std.sys.Fs.size(fd)?, to)
+    let out = std.bytes.Bytes.new()
+    while from + out.len() < end {
+        if std.sys.Fs.read_at(fd, from + out.len(), end - from - out.len(), mut out)? == 0 { return out }
+    }
+    out
+}

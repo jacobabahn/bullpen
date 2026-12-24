@@ -1,0 +1,19 @@
+/// Tests of stops.blood: a signal held is seen, and cuts a sleep short.
+namespace cmd.news.stops
+
+priv fn me(sig: std.sys.Signal) needs { bp.Sys } {
+    let _ = try std.sys.Process.kill(std.sys.Process.pid().to_u64(), sig.number())
+}
+
+test "a signal held is seen once and doesn't end the program" {
+    provide { bp.Testing } {
+        let s = hold()?
+        assert s.came() is .None
+        me(.Hup)
+        assert s.nap(20.0) is .Some(.Hup)
+        assert s.came() is .None
+        assert s.nap(0.01) is .None
+        end(move s)
+        me(.Int)
+    }
+}

@@ -1,0 +1,97 @@
+/// Whom a usage limit holds (bullpen_core::limit has the scopes): what each agent runs on,
+/// a task's worker by the command it starts with (its model, else the config's), and a
+/// coordinator and the chief by their command's `--model`; and the limit in force that
+/// holds it, in words for `start`, the queue and pickup ("Fable's limit, resets 11:00 AM").
+namespace cmd.limit_scope
+
+pub fn runs_of(cmd: [str]) -> bp.limit.Runs { bp.limit.runs_of(cmd) }
+
+pub fn worker_runs(repo: bp.repo.Repo, t: [bp.json.Field]) -> bp.limit.Runs {
+    runs_of(cmd.start.launch.worker_command(repo, t))
+}
+
+pub fn worker_model(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> {
+    match worker_runs(repo, t) {
+        .Claude(model) => model,
+        .Agy(_) | .OpenCode(_) => .None,
+    }
+}
+
+pub fn coordinator_runs(repo: bp.repo.Repo) -> bp.limit.Runs {
+    runs_of(bp.json.strs(repo.cfg, "coordinator_cmd"))
+}
+
+pub fn chief_runs() -> bp.limit.Runs needs { bp.Sys } {
+    let got = try cmd.chief.start.command()
+    match got {
+        .Ok(cmd) => runs_of(cmd),
+        .Err(_) => .Claude(.None),
+    }
+}
+
+/// A limit in force: whom it holds, and its record.
+pub struct Holding {
+    pub scope: str
+    pub lim: Vec<bp.json.Field>
+}
+
+pub fn holding(runs: bp.limit.Runs) -> Option<Holding> needs { bp.Sys } fails { bp.Fail } {
+    match bp.limit.holding(cmd.limit.limit_file(), runs, .None)? {
+        .Some((scope, lim)) => .Some(Holding { scope, lim }),
+        .None => .None,
+    }
+}
+
+pub fn holding_worker(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<Holding> needs { bp.Sys } fails { bp.Fail } {
+    holding(worker_runs(repo, t))?
+}
+
+pub fn reached(scope: str, lim: [bp.json.Field]) -> str needs { bp.Sys } {
+    let resets: Option<bp.json.Value> = match bp.json.get(lim, "resets") {
+        .Some(v) => .Some(v.to_owned()),
+        .None => .None,
+    }
+    let name = bp.limit.name(scope)
+    let phrase = cmd.limit.limit_phrase(resets, .None)
+    "$name is reached ($phrase)"
+}
+
+pub fn hit_line(
+    id: str,
+    who: str,
+    scope: str,
+    resets: bp.json.Value,
+    waits: bool,
+    first: bool,
+) -> str needs { bp.Sys } {
+    let name = if who == "reviewer" { "${id}'s reviewer" } else { id.clone() }
+    let limit = bp.limit.name(scope)
+    let line = if bp.json.truthy(resets) {
+        let then = if waits { ", it is continued then" } else { "" }
+        let phrase = cmd.limit.limit_phrase(.Some(resets.clone()), .None)
+        "$name stopped at $limit, $phrase: nothing to do$then"
+    } else if who == "reviewer" {
+        let head = "$name stopped at $limit, and its reset time couldn't be read, so it won't be continued by itself: "
+        "${head}tell the person (`bullpen go $id --review` shows it)"
+    } else {
+        let head = "$name stopped at $limit, and its reset time couldn't be read, so it won't be continued by itself: "
+        "${head}tell the person, and `bullpen tell $id continue` when they say the limit has reset"
+    }
+    if !first { return line }
+    let tasks: str = if scope == bp.limit.GLOBAL {
+        ""
+    } else if scope == bp.limit.AGY {
+        " Antigravity's tasks"
+    } else if scope.starts_with(bp.limit.AGY) {
+        let rest: view str = scope[bp.limit.AGY.len() + 1..]
+        " Antigravity's tasks on $rest"
+    } else if scope == bp.limit.OPENCODE {
+        " OpenCode's tasks"
+    } else if scope.starts_with(bp.limit.OPENCODE) {
+        let rest: view str = scope[bp.limit.OPENCODE.len() + 1..]
+        " OpenCode's tasks on $rest"
+    } else {
+        " tasks on ${bp.text.upper_first(scope)}"
+    }
+    "$line. `bullpen start` refuses$tasks meanwhile (`--force` overrides, only if the person asks)"
+}

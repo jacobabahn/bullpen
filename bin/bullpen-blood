@@ -1,0 +1,46 @@
+#!/bin/sh
+here=$(cd "$(dirname "$0")/.." && pwd)
+want=$(sed -n 's|.*ref: "refs/tags/v\([0-9][^"]*\)".*|\1|p' "$here/blood/package.lock" 2>/dev/null | head -n 1)
+account=${BULLPEN_ACCOUNT_HOME:-$(eval echo "~$(id -un 2>/dev/null)" 2>/dev/null)}
+case $account in /*) ;; *) account=$HOME ;; esac
+blood="" version="" tried="" other=""
+
+try() {
+    [ -n "$1" ] && [ -x "$1" ] && [ ! -d "$1" ] || return 1
+    case "; $tried" in *"; $1: "*) return 1 ;; esac
+    if version=$("$1" --version </dev/null 2>/dev/null); then other=$1; else version="it doesn't run"; fi
+    case "$version " in "blood $want "*) blood=$1 && return 0 ;; esac
+    tried="${tried:+$tried; }$1: $version"
+    return 1
+}
+
+lookup() {
+    [ -n "$want" ] || return 1
+    try "${BLOOD-}" && return 0
+    for home in "$HOME" "$account"; do
+        try "$home/.blood/toolchains/v$want/blood" && return 0
+    done
+    rest=$PATH:
+    while [ -n "$rest" ]; do
+        dir=${rest%%:*} rest=${rest#*:}
+        case $dir in /*) try "$dir/blood" && return 0 ;; esac
+    done
+    try "$HOME/.blood/bin/blood" || try "$account/.blood/bin/blood"
+}
+
+if ! lookup; then
+    if [ -z "$want" ]; then
+        echo "bullpen-blood: no Blood works here: $here/blood/package.lock names no version" >&2
+    elif [ -n "$other" ]; then
+        echo "bullpen-blood: no Blood works here: bullpen is built with $want, and there's $tried. Run \`$other toolchain install $want\` (your default stays as it is)" >&2
+    else
+        echo "bullpen-blood: no Blood works here: bullpen is built with $want, and there's ${tried:-none}. Install Blood (https://github.com/anomalyco/blood), then run \`blood toolchain install $want\`" >&2
+    fi
+    exit 127
+fi
+if [ "${1-}" = "--which" ]; then
+    echo "$blood ($version)"
+    exit 0
+fi
+[ -d "$HOME/.cache/blood" ] || [ ! -d "$account" ] || export HOME="$account"
+exec "$blood" "$@"

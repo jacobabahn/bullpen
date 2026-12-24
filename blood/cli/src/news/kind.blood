@@ -1,0 +1,437 @@
+/// The kinds of news line: for each, its event (the word news.log keeps for it), the
+/// row of the coordinator guide's news table it belongs to (or that it says what to do
+/// itself), and so whether it wakes a coordinator (wake.rs): a line whose row asks the
+/// coordinator to act wakes it; one that needs nothing rides along with the next line
+/// that does.
+///
+/// Every call that writes news (`news`, `say`, `tell_coordinator`, `stop`) passes a
+/// kind, so a new line can't be written without one. An event no kind has (an old
+/// log's) still wakes when read back, and record.rs reads an old line of an event since
+/// split by its wording.
+namespace cmd.news.kind
+
+@derive(Copy, Eq)
+pub enum Kind {
+    /// `BP-3 is ready: ...` (ready_news)
+    Ready
+    /// `BP-3 not auto-accepted: ... (nothing to do: the news about that follows)` (prs.rs)
+    NotAutoAccepted
+    /// `BP-3 finished (...)`
+    Finished
+    /// `BP-3 accepted (...)`, to the coordinator that accepted it itself (and every accept
+    /// in a log from before AcceptedElsewhere)
+    Accepted
+    /// the same line, to a coordinator that didn't run the accept: the person did (the
+    /// board, the page, a shell), or another coordinator
+    AcceptedElsewhere
+    /// auto-accept's `BP-3 approved by review and auto-accepted (...)`
+    AutoAccepted
+    /// `BP-3 closed (...)`
+    Closed
+    /// auto-accept's `BP-3 finished (nothing to merge) and was closed by auto-accept: ...`
+    AutoClosed
+    /// `BP-3 closed without merging. ...` (its branch kept)
+    Kept
+    /// `BP-3 dropped`
+    Dropped
+    /// `BP-3 started (...)`
+    Started
+    /// `BP-3 is working again (was ready): ...`
+    Working
+    /// `BP-3 sent back by the person after the tour: ...`
+    TourSent
+    /// `After BP-3: ...` where every task was brought up to date (or left in review)
+    Rebased
+    /// `After BP-3: ...` where a task was `not rebased`, or its push failed
+    NotRebased
+    /// auto-accept's `... Sent back to its worker to rebase (trip 1 of 3)`
+    RebaseSent
+    /// `Keys changed: tell the person to run ...`, `Keys changed, and `rex config reload` failed: ...`
+    Keys
+    /// `... The accept still counts: tell the person`
+    AcceptFailed
+    /// the queue's `BP-4 can start (...), but the usage limit is reached ...`, and
+    /// revert's `BP-9 was added to revert BP-3 but isn't started (...)`
+    Queue
+    /// the queue's `BP-4 couldn't start (...): ... `bullpen start BP-4` tries again`
+    QueueFailed
+    /// pickup's `Pickup started its 4 for today ...: ..., nothing to do`
+    Pickup
+    /// pickup's asks: `Pickup paused: ... Tell the person`, `Room for one from the
+    /// backlog: ... Write its brief`, `Pickup waits for a brief ...`, `... but it didn't start`
+    PickupAsk
+    /// `BP-3 added L4 to the backlog: ... (`bullpen later L4 --keep` ...)`
+    Later
+    /// `BP-3 needs the person: ...`, or a worker or reviewer at a prompt
+    NeedsYou
+    /// `ask`'s `BP-3 needs the person: <question>`
+    Ask
+    /// `BP-3: the person answers ...`
+    Answer
+    /// a worker or reviewer that ended its turn without `ready` or a verdict (stop())
+    Quiet
+    /// a worker's failed turn (stop())
+    Failed
+    /// a worker or reviewer that exited, or whose pane is gone (stop())
+    Stopped
+    /// a message that didn't reach its worker (stop())
+    NotSent
+    /// `BP-3 has shown no progress for 20 min: ...`
+    Stuck
+    /// an agent stopped at the usage limit
+    Limit
+    /// `the usage limit has reset: continued BP-4, BP-6's reviewer: nothing to do`
+    LimitContinued
+    /// `the usage limit has reset: continued ...` where one wasn't: `BP-4 (not continued,
+    /// ...; `bullpen resume BP-4` continues it)`, or `(not continued: ...; tell the person)`
+    LimitReset
+    /// `BP-3 became ready without a risk label, so here it is: ... Tell the person`
+    Risk
+    /// `BP-4 and BP-6 both changed ...`
+    Overlap
+    /// new comments or failed checks on a task's PR: `... Sent back to its worker.`
+    PrSentBack
+    /// the same, kept for a worker on a prompt or stopped mid-turn: `... Not sent to its
+    /// worker, which is on a prompt: `bullpen tell BP-3` it when it's free` (one that
+    /// didn't reach it is a stop: NotSent)
+    PrFeedback
+    /// `BP-3's PR was merged outside bullpen: tell the person; ...`
+    PrMerged
+    /// `BP-3's PR was closed outside bullpen: tell the person; ...`
+    PrClosed
+    /// a background job that failed
+    Job
+    /// `<base> wasn't pushed to <remote>: ...`
+    Push
+    /// `Your coordinator guide changed ...`
+    Guide
+    /// new GitHub issues, or reading them failed
+    Issues
+    /// a judged issue that asks the person (`... It asks the person (...): ask them ...`),
+    /// or the person's yes to one with no brief (`... it needs a brief ...`)
+    IssueAsk
+    /// a write to a GitHub issue that failed (`#12 (BP-3): bullpen couldn't ...`, `BP-3 was
+    /// accepted, but #12 wasn't closed ...`), or a revert that leaves its issue closed
+    IssueWrite
+    /// `BP-5 waits on BP-3, which was dropped, so it stays queued. Ask the person ...`
+    DroppedDependency
+    /// `bullpen wasn't rebuilt: ...`
+    Build
+    /// `the board wasn't rebuilt: ...`
+    Board
+    CoordinatorBlocked
+    CoordinatorGone
+    ChiefAnswer
+    ChiefNudge
+    JobDone
+    AskAnswered
+    Brake
+}
+
+/// What the coordinator guide's news table (prompts/coordinator.md, "News") says of a line.
+@derive(Copy, Eq)
+pub enum Row {
+    /// `starts For the coordinator:`: see Triage (stop() words its lines so; with no
+    /// coordinator running, `needs the person` instead)
+    Triage
+    /// `says a task needs the person, or is at a prompt`: tell them
+    NeedsPerson
+    /// `has the person's answer to your ask`: act on it
+    Answer
+    /// `is ready, finished or auto-accepted`: report it
+    Report
+    /// `BP-3 accepted (...)`: go on with what waited on it
+    Accepted
+    /// the same row, for the coordinator's own accept: it saw the output
+    OwnAccept
+    /// `closed, dropped, started, working again, sent back, After BP-3: ...`: nothing to do
+    Done
+    /// the same row's `In an After line, a task not rebased or whose push failed: see to it`
+    NotRebased
+    /// `two tasks both changed a file`: tell the person in a line
+    BothChanged
+    /// none: the line says what to do itself (a command to run, who to tell), or that
+    /// there is nothing to do (asks: false)
+    Own { asks: bool }
+}
+
+/// The rows of the guide's table, in its order (but its last, `anything else`: a line
+/// that fits none has to say what to do itself). NotRebased shares Done's row, and
+/// OwnAccept shares Accepted's.
+pub const ROWS: [Row; 7] = [
+    .Triage,
+    .NeedsPerson,
+    .Answer,
+    .Report,
+    .Accepted,
+    .Done,
+    .BothChanged,
+]
+
+/// The first cell of its row in the guide's table, as the guide words it, or None for a line
+/// that says what to do itself.
+pub fn Row.cell(r: Row) -> Option<str> {
+    match r {
+        .Triage => .Some("starts `For the coordinator:`"),
+        .NeedsPerson => .Some("says a task `needs the person`, or is at a prompt"),
+        .Answer => .Some("has the person's answer to your `ask` (`BP-3: ...`)"),
+        .Report => .Some("`is ready`, `finished` or auto-accepted"),
+        .Accepted | .OwnAccept => .Some("`BP-3 accepted (...)`"),
+        .Done | .NotRebased => {
+            .Some("`closed`, `dropped`, `started`, `working again`, `sent back`, `After BP-3: ...`")
+        },
+        .BothChanged => .Some("two tasks `both changed` a file"),
+        .Own { .. } => .None,
+    }
+}
+
+/// Does a line in this row ask the coordinator to do something?
+pub fn Row.asks(r: Row) -> bool {
+    match r {
+        .Done | .OwnAccept => false,
+        .Own { asks } => asks,
+        _ => true,
+    }
+}
+
+/// Every kind, for the tests and for reading an event back.
+pub const ALL: [Kind; 56] = [
+    .Ready,
+    .NotAutoAccepted,
+    .Finished,
+    .Accepted,
+    .AcceptedElsewhere,
+    .AutoAccepted,
+    .Closed,
+    .AutoClosed,
+    .Kept,
+    .Dropped,
+    .Started,
+    .Working,
+    .TourSent,
+    .Rebased,
+    .NotRebased,
+    .RebaseSent,
+    .Keys,
+    .AcceptFailed,
+    .Queue,
+    .QueueFailed,
+    .Pickup,
+    .PickupAsk,
+    .Later,
+    .NeedsYou,
+    .Ask,
+    .Answer,
+    .Quiet,
+    .Failed,
+    .Stopped,
+    .NotSent,
+    .Stuck,
+    .Limit,
+    .LimitContinued,
+    .LimitReset,
+    .Risk,
+    .Overlap,
+    .PrSentBack,
+    .PrFeedback,
+    .PrMerged,
+    .PrClosed,
+    .Job,
+    .Push,
+    .Guide,
+    .Issues,
+    .IssueAsk,
+    .IssueWrite,
+    .DroppedDependency,
+    .Build,
+    .Board,
+    .CoordinatorBlocked,
+    .CoordinatorGone,
+    .ChiefAnswer,
+    .ChiefNudge,
+    .JobDone,
+    .AskAnswered,
+    .Brake,
+]
+
+/// The word news.log keeps for it (`<stamp>[ [to]] <task> <event>: <line>`). An
+/// event that meant several things kept its word for one of them, and record.blood
+/// reads an old line of it by its wording.
+pub fn Kind.event(k: Kind) -> str {
+    match k {
+        .Ready => "ready",
+        .NotAutoAccepted => "not-auto-accepted",
+        .Finished => "finished",
+        .Accepted => "accepted",
+        .AcceptedElsewhere => "accepted-elsewhere",
+        .AutoAccepted => "auto-accepted",
+        .Closed => "closed",
+        .AutoClosed => "auto-closed",
+        .Kept => "kept",
+        .Dropped => "dropped",
+        .Started => "started",
+        .Working => "working",
+        .TourSent => "tour-sent",
+        .Rebased => "rebased",
+        .NotRebased => "not-rebased",
+        .RebaseSent => "rebase_sent",
+        .Keys => "keys",
+        .AcceptFailed => "accept_failed",
+        .Queue => "queue",
+        .QueueFailed => "queue-failed",
+        .Pickup => "pickup",
+        .PickupAsk => "pickup-ask",
+        .Later => "later",
+        .NeedsYou => "needs-you",
+        .Ask => "ask",
+        .Answer => "answer",
+        .Quiet => "quiet",
+        .Failed => "failed",
+        .Stopped => "stopped",
+        .NotSent => "not-sent",
+        .Stuck => "stuck",
+        .Limit => "limit",
+        .LimitContinued => "limit-continued",
+        .LimitReset => "limit-reset",
+        .Risk => "risk",
+        .Overlap => "overlap",
+        .PrSentBack => "pr-sent-back",
+        .PrFeedback => "pr-feedback",
+        .PrMerged => "pr-merged",
+        .PrClosed => "pr-closed",
+        .Job => "job",
+        .Push => "push",
+        .Guide => "guide",
+        .Issues => "issues",
+        .IssueAsk => "issue-ask",
+        .IssueWrite => "issue-write",
+        .DroppedDependency => "dropped-dependency",
+        .Build => "build",
+        .Board => "board",
+        .CoordinatorBlocked => "coordinator-blocked",
+        .CoordinatorGone => "coordinator-gone",
+        .ChiefAnswer => "chief-answer",
+        .ChiefNudge => "chief-nudge",
+        .JobDone => "job-done",
+        .AskAnswered => "ask-answered",
+        .Brake => "brake",
+    }
+}
+
+pub fn of_event(event: str) -> Option<Kind> {
+    for k in ALL {
+        if k.event() == event { return .Some(k) }
+    }
+    .None
+}
+
+pub fn Kind.row(k: Kind) -> Row {
+    match k {
+        .Ready | .Finished | .AutoAccepted | .AutoClosed => .Report,
+        .AcceptedElsewhere => .Accepted,
+        .Accepted => .OwnAccept,
+        .Closed | .Kept | .Dropped | .Started | .Working | .TourSent | .Rebased | .RebaseSent | .PrSentBack => .Done,
+        .NotRebased => .NotRebased,
+        .NeedsYou | .Ask => .NeedsPerson,
+        .Answer => .Answer,
+        .Quiet | .Failed | .Stopped | .NotSent => .Triage,
+        .Overlap => .BothChanged,
+        .NotAutoAccepted | .Pickup | .Queue | .Later | .LimitContinued | .CoordinatorBlocked
+            | .CoordinatorGone | .ChiefAnswer | .ChiefNudge | .JobDone | .AskAnswered | .Brake => .Own { asks: false },
+        .Keys | .AcceptFailed | .QueueFailed | .PickupAsk | .Stuck | .Limit | .LimitReset | .Risk
+            | .PrFeedback | .PrMerged | .PrClosed | .Job | .Push | .Guide | .Issues | .IssueAsk
+            | .IssueWrite | .DroppedDependency | .Build | .Board => .Own { asks: true },
+    }
+}
+
+/// Does a line of this kind wake a coordinator by itself? Only when its row asks
+/// something of it.
+pub fn Kind.wakes(k: Kind) -> bool { k.row().asks() }
+
+pub fn Kind.for_chief(k: Kind) -> Chief {
+    match k {
+        .ChiefAnswer | .ChiefNudge | .JobDone | .AskAnswered | .Brake => .Wakes,
+        .Quiet | .Failed | .Stopped | .NotSent => .RidesUnlessTriage,
+        _ => if k.for_chiefs_work() is .Never { .Never } else { .Rides },
+    }
+}
+
+pub fn Kind.for_chiefs_work(k: Kind) -> Chief {
+    match k {
+        .NeedsYou | .Ask | .Limit | .LimitReset | .AcceptFailed | .PrMerged | .PrClosed
+            | .CoordinatorBlocked | .CoordinatorGone | .ChiefAnswer | .ChiefNudge | .JobDone | .AskAnswered
+            | .Brake => .Wakes,
+        .Quiet | .Failed | .Stopped | .NotSent => .UnlessTriage,
+        .Ready | .Finished | .AutoAccepted | .AutoClosed | .LimitContinued | .Accepted | .AcceptedElsewhere
+            | .Closed | .Kept | .Dropped | .Started | .Working | .TourSent | .RebaseSent | .PrSentBack
+            | .Rebased | .Queue | .QueueFailed | .Stuck | .Risk | .Overlap | .Keys | .IssueAsk
+            | .DroppedDependency => .Rides,
+        .NotAutoAccepted | .NotRebased | .Pickup | .PickupAsk | .Later | .Answer | .PrFeedback | .Job
+            | .Push | .Guide | .Issues | .IssueWrite | .Build | .Board => .Never,
+    }
+}
+
+@derive(Copy, Eq)
+pub enum Chief {
+    Wakes
+    Rides
+    Never
+    UnlessTriage
+    RidesUnlessTriage
+}
+
+pub const TRIAGE: str = "For the coordinator:"
+
+pub fn Chief.word(c: Chief) -> str {
+    match c {
+        .Wakes => "wakes",
+        .Rides => "rides",
+        .Never => "never",
+        .UnlessTriage => "wakes unless triage",
+        .RidesUnlessTriage => "rides unless triage",
+    }
+}
+
+pub fn Chief.of_line(c: Chief, text: str) -> Chief {
+    match c {
+        .UnlessTriage => if text.starts_with(TRIAGE) { .Never } else { .Wakes },
+        .RidesUnlessTriage => if text.starts_with(TRIAGE) { .Never } else { .Rides },
+        _ => c,
+    }
+}
+
+priv fn cell_value(r: Row) -> bp.json.Value {
+    match r.cell() {
+        .Some(c) => .Str(c),
+        .None => .Null,
+    }
+}
+
+/// `_news_kinds`: the table as JSON, for the tests (support.py's `check_news` looks a
+/// logged line's row up by its event; test_guide.py holds the guide's table to `rows`).
+pub fn table() -> bp.json.Value {
+    let rows: Vec<bp.json.Value> = []
+    for r in ROWS { rows.push(cell_value(r)) }
+    let kinds: Vec<bp.json.Value> = []
+    for k in ALL {
+        let row = k.row()
+        kinds.push(.Dict([
+            bp.json.Field { key: "event", value: .Str(k.event()) },
+            bp.json.Field { key: "row", value: cell_value(row) },
+            bp.json.Field { key: "asks", value: .Bool(row.asks()) },
+            bp.json.Field { key: "wakes", value: .Bool(k.wakes()) },
+            bp.json.Field { key: "chief", value: .Str(k.for_chief().word()) },
+            bp.json.Field { key: "chiefs_work", value: .Str(k.for_chiefs_work().word()) },
+        ]))
+    }
+    .Dict([
+        bp.json.Field { key: "rows", value: .List(rows) },
+        bp.json.Field { key: "kinds", value: .List(kinds) },
+    ])
+}
+
+pub fn cmd_news_kinds(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("_news_kinds", argv, [])?
+    bp.println(bp.json.dumps(table()))
+    0
+}

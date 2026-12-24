@@ -1,0 +1,277 @@
+/// Whether the watched agent is working, for the line at its chat's end (the `working`
+/// event: `{ms, doing, tool}`, false for no turn, null when that isn't known): how long its
+/// turn has run, whether it thinks or compacts, and the tool it started last. Read once a
+/// second with `bullpen _turn` by one poll however many streams watch it (polls.blood), and at
+/// once when something says that may have changed: a message was typed, or its transcript
+/// says a turn began or ended. What isn't known is null, never what was last read.
+namespace web.workings
+
+/// How far two reads of one turn's start may be apart: the pane's line has whole seconds.
+const SAME: i64 = 1500
+/// A turn seen to begin this long ago or less is the one its transcript then says began; a
+/// start known that's older was the turn's before.
+const JUST: i64 = 2500
+/// The items that begin or end a turn, or stop it at a question.
+const EDGES: [str; 10] = [
+    "brief",
+    "you",
+    "coordinator",
+    "chief",
+    "news",
+    "question",
+    "worked",
+    "interrupted",
+    "compacted",
+    "error",
+]
+/// Those of them that begin one (or come into one that runs).
+const BEGIN: [str; 5] = ["brief", "you", "coordinator", "chief", "news"]
+
+/// Those whose transcript said a turn began, until it's read.
+pub shareable service Begun default Begun.Live {
+    fn add(t: web.chat.Target);
+    /// Was it there? It's gone then.
+    fn take(t: web.chat.Target) -> bool;
+}
+
+pub layer Begun.Live: Begun {
+    let all: std.sync.Mutex<Vec<web.chat.Target>> = std.sync.Mutex.new([])
+    fn add(t: web.chat.Target) { all.with { mut a => if !a.contains(t) { a.push(t.clone()) } } }
+    fn take(t: web.chat.Target) -> bool {
+        all.with { mut a =>
+            let had = a.len()
+            a.retain(|x| x != t)
+            a.len() < had
+        }
+    }
+}
+
+/// Its turn now: `{since, first, doing, tool}`, false when none runs, null when that isn't known.
+/// `was`: what was last read. Whether its transcript said a turn began is taken from `begun`.
+pub fn polled(t: web.chat.Target, was: Option<bp.json.Value>) -> bp.json.Value needs { web.Web } {
+    let began = Begun.take(t)
+    read(web.fleet.parsed(), t, was, began)
+}
+
+/// What its transcript's read brought (`{items, …}`) may begin or end a turn: read it now then.
+pub fn heard(t: web.chat.Target, update: [bp.json.Field]) needs { web.Web } {
+    if has(update, BEGIN) {
+        Begun.add(t)
+    }
+    if has(update, EDGES) {
+        web.polls.nudge(.Working, t)
+    }
+}
+
+/// A task's agents' (or a coordinator's) turns may have: something was typed to one.
+pub fn typed(repo: str, id: str) needs { web.Web } {
+    for reviewer in [false, true] {
+        web.polls.nudge(.Working, web.chat.Target { repo: "$repo", id: "$id", reviewer })
+    }
+}
+
+/// The event for what was read, as it's sent: how long the turn has run by then; false when
+/// none runs, null when that isn't known.
+pub fn event(read: bp.json.Value) -> bp.json.Value needs { web.Web } {
+    event_at(read, now_ms())
+}
+
+priv fn has(update: [bp.json.Field], kinds: [str]) -> bool {
+    if bp.json.list(update, "items") is .Some(items) {
+        for v in items {
+            if v is .Dict(item) {
+                if bp.json.at(item, "kind") is .Some(.Str(k)) {
+                    for want in kinds {
+                        if k == want { return true }
+                    }
+                }
+            }
+        }
+    }
+    false
+}
+
+priv fn read(snapshot: [bp.json.Field], t: web.chat.Target, was: Option<bp.json.Value>, began: bool) -> bp.json.Value
+    needs { web.Web } {
+    let w = web.act.whose(snapshot, t.repo, t.id) ?? { return .Null }
+    if !may_run(snapshot, t) {
+        return .Null
+    }
+    let args: Vec<str> = args_of(w, t)
+    match (try web.chat.locate(snapshot, t)) {
+        .Ok(at) => {
+            if at.turn_transcript() is .Some(file) {
+                args.push("--transcript")
+                args.push(file)
+            }
+        },
+        .Err(_) => (),
+    }
+    let said = web.act.run(w.root, args)
+    let turn: bp.json.Value = if said.ok { bp.json.parse(said.out) ?? .Null } else { .Null }
+    of(turn, was, began, now_ms())
+}
+
+priv fn args_of(w: web.act.Whose, t: web.chat.Target) -> Vec<str> {
+    let args: Vec<str> = ["_turn"]
+    if w.is_chief() {
+        args.push("--chief")
+        return args
+    }
+    if w.coordinator is .Some(_) {
+        args.push("--coordinator")
+    } else if t.reviewer {
+        args.push("--review")
+    }
+    args.push(w.id.clone())
+    args
+}
+
+/// May it have an agent, as far as the snapshot says? A task that's queued or closed has none.
+priv fn may_run(snapshot: [bp.json.Field], t: web.chat.Target) -> bool {
+    let repos = web.dicts(snapshot, "repos")
+    for i in 0..repos.len() {
+        if !(bp.json.at(repos[i], "name") is .Some(.Str(name)) && name == t.repo) {
+            continue
+        }
+        let tasks = web.dicts(repos[i], "tasks")
+        for j in 0..tasks.len() {
+            if bp.json.at(tasks[j], "task") is .Some(.Dict(_)) {
+                let task = bp.json.obj(tasks[j], "task")
+                if bp.json.s(task, "id") == t.id {
+                    let status = bp.json.s(task, "status")
+                    return !(status == "" || status == "todo") && !bp.task.is_closed(status)
+                }
+            }
+        }
+        return true
+    }
+    true
+}
+
+/// What `_turn` said, with when the turn began, by the time on its line; with none there
+/// (Claude Code hides it while it writes), as it was read before in the same turn, or now
+/// when the read before saw none run. A line with no time is a turn's first second, so it
+/// began now, unless the read before had such a line too (`first`), or nothing was known then:
+/// the line may be one that isn't understood. A compaction's isn't told from one within a turn:
+/// nothing is known of it. `began` says its transcript has a turn's first item: with the line
+/// hidden, or still with no time, the start read before is another turn's, unless it was just now.
+priv fn of(turn: bp.json.Value, was: Option<bp.json.Value>, began: bool, now: i64) -> bp.json.Value
+    needs { bp.Sys } {
+    if !(turn is .Dict(_)) {
+        return if turn is .Bool(false) { turn.clone() } else { .Null }
+    }
+    let timeless = bp.json.in_(turn, "line") is .Some(.Bool(true)) && is_null_at(turn, "secs")
+    let first = timeless && bp.json.str_at(turn, "doing") != "compacting"
+    let known: Option<i64> = match was {
+        .Some(w) => i64_at(w, "since"),
+        .None => .None,
+    }
+    let old = match known {
+        .Some(b) => now - b >= JUST,
+        .None => false,
+    }
+    let before: Option<i64> = if first {
+        if was is .Some(w) {
+            let not_first = !(bp.json.in_(w, "first") is .Some(.Bool(true)))
+            let not_null = !(w is .Null)
+            if (not_first && not_null) || (began && old) {
+                .Some(now)
+            } else {
+                known
+            }
+        } else {
+            known
+        }
+    } else if (timeless || began) && old {
+        .None
+    } else {
+        known
+    }
+    let secs = i64_at(turn, "secs")
+    let since: Option<i64> = match secs {
+        .Some(secs) => match before {
+            .Some(b) => {
+                let diff = now - secs * 1000 - b
+                let gap = if diff < 0 { -diff } else { diff }
+                if gap < SAME { .Some(b) } else { .Some(now - secs * 1000) }
+            },
+            .None => .Some(now - secs * 1000),
+        },
+        .None => match before {
+            .Some(b) => .Some(b),
+            .None => if was is .Some(.Bool(false)) { .Some(now) } else { .None },
+        },
+    }
+    let at: Option<i64> = match bp.timeutil.parse(tool_at(turn)) {
+        .Some(stamp) => .Some(stamp.ns / 1_000_000),
+        .None => .None,
+    }
+    let tool: bp.json.Value = match at {
+        .Some(at) => .Dict([
+            bp.json.of("text", json_at(json_at(turn, "tool"), "text")),
+            bp.json.of("at", .Int(at)),
+        ]),
+        .None => .Null,
+    }
+    .Dict([
+        bp.json.of("since", opt_i64(since)),
+        bp.json.of("first", .Bool(first)),
+        bp.json.of("doing", json_at(turn, "doing")),
+        bp.json.of("tool", tool),
+    ])
+}
+
+priv fn event_at(read: bp.json.Value, now: i64) -> bp.json.Value {
+    if !(read is .Dict(_)) {
+        return read.clone()
+    }
+    let ms: Option<i64> = match i64_at(read, "since") {
+        .Some(since) => .Some(std.num.max(now - since, 0)),
+        .None => .None,
+    }
+    .Dict([
+        bp.json.of("ms", opt_i64(ms)),
+        bp.json.of("doing", json_at(read, "doing")),
+        bp.json.of("tool", json_at(read, "tool")),
+    ])
+}
+
+priv fn now_ms() -> i64 needs { bp.Sys } { std.sys.Clock.wall().ns / 1_000_000 }
+
+priv fn is_null_at(v: bp.json.Value, key: str) -> bool {
+    match bp.json.in_(v, key) {
+        .None => true,
+        .Some(.Null) => true,
+        _ => false,
+    }
+}
+
+priv fn i64_at(v: bp.json.Value, key: str) -> Option<i64> {
+    match bp.json.in_(v, key) {
+        .Some(.Int(n)) => .Some(n),
+        _ => .None,
+    }
+}
+
+priv fn json_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn tool_at(turn: bp.json.Value) -> str {
+    let tool = json_at(turn, "tool")
+    match bp.json.in_(tool, "at") {
+        .Some(.Str(at)) => "$at",
+        _ => "",
+    }
+}
+
+priv fn opt_i64(v: Option<i64>) -> bp.json.Value {
+    match v {
+        .Some(n) => .Int(n),
+        .None => .Null,
+    }
+}

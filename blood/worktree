@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+name=${1:?usage: blood/worktree NAME [BASE]: a worktree on a branch of that name, ready to build and test}
+here=$(cd "$(dirname "$0")/.." && pwd)
+made=$(dirname "$here")/$name
+git -C "$here" worktree add -q -b "$name" "$made" "${2:-HEAD}"
+mkdir -p "$made/target/blood"
+for f in "$here"/target/*; do [ -f "$f" ] && cp -p "$f" "$made/target/"; done
+[ -d "$here/blood/.blood" ] && cp -a "$here/blood/.blood" "$made/blood/.blood"
+echo "$made"

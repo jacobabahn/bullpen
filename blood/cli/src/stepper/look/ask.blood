@@ -1,0 +1,83 @@
+/// Asking the terminal, before the tour is drawn as images: whether it draws kitty
+/// graphics, its colours and its cell size (bullpen-draw's questions and answers, as
+/// the board asks), read from standard input in raw mode until its device attributes,
+/// its last answer, come or `WAIT` passes. Keys typed meanwhile are kept for the
+/// stepper. A cell's size is the window's size in pixels over its cells when the
+/// terminal says them, else its answer. Rex opens a pane at 80×24 cells of 8×16 pixels
+/// before it sizes it (`UNSIZED`): the tour waits a moment for its real size there.
+namespace cmd.stepper.look.ask
+
+/// The window's size in pixels and in cells.
+@derive(Copy, Eq)
+pub struct Window {
+    pub w: u32
+    pub h: u32
+    pub cols: u32
+    pub rows: u32
+}
+
+/// Rex's size for a pane it hasn't sized yet (a floating pane just opened): 80×24 cells
+/// of 8×16 pixels. A cell from it isn't the pane's: the pane is sized a moment later.
+pub const UNSIZED: Window = Window { w: 640, h: 384, cols: 80, rows: 24 }
+
+/// What the terminal answered, and the bytes typed meanwhile.
+pub struct Asked {
+    pub answers: draw.answers.Answers
+    pub typed: Vec<u8>
+}
+
+const WAIT: std.time.Duration = std.time.seconds(2)
+
+/// Ask on stdout, and read the answers on fd.
+pub fn ask(fd: i32) -> Asked needs { bp.Sys } {
+    let _ = try std.sys.Stdio.write_out(draw.answers.questions(.Some(cmd.stepper.look.FIRST - 1)))
+    let deadline = std.sys.Clock.now() + WAIT.ns.to_u64()
+    let buf: Vec<u8> = []
+    loop {
+        let a = draw.answers.parse(buf, .Some(cmd.stepper.look.FIRST - 1))
+        let now = std.sys.Clock.now()
+        let left: u64 = if now >= deadline { 0 } else { deadline - now }
+        if a.done || left == 0
+            || !cmd.line_edit.ready(fd, std.num.max(left / 1_000_000, 1u64).to_i32()) {
+            let typed = a.rest.clone()
+            return Asked { answers: a, typed }
+        }
+        let chunk: [u8; 4096] = [0u8; 4096]
+        let got: i64 = try { std.os.Libc.read(fd, mut chunk)? } catch { std.os.Errno { .. } => -1 }
+        if got <= 0 {
+            return Asked { answers: a, typed: [] }
+        }
+        buf.push_bytes(chunk[0..got.to_u64()])
+    }
+}
+
+/// The window's size, when it says it in pixels and in cells.
+pub fn window(fd: i32) -> Option<Window> needs { bp.Sys } {
+    let value: std.os.SockValue = std.os.SockValue { bytes: [0u8; 128] }
+    let ok: bool = try {
+        let _ = std.os.Libc.ioctl(fd, std.os.TIOCGWINSZ, mut value)?
+        true
+    } catch {
+        std.os.Errno { .. } => false,
+    }
+    if !ok { return .None }
+    let cells = std.os.SockValue.load_u32_le(value, 0)
+    let pixels = std.os.SockValue.load_u32_le(value, 4)
+    let cols = cells >> 16
+    let rows = cells & 65535
+    let w = pixels & 65535
+    let h = pixels >> 16
+    if w > 0 && h > 0 && cols > 0 && rows > 0 {
+        .Some(Window { w, h, cols, rows })
+    } else {
+        .None
+    }
+}
+
+pub fn cell_of(w: Window) -> draw.cut.Cell {
+    draw.cut.Cell { w: w.w / std.num.max(w.cols, 1u32), h: w.h / std.num.max(w.rows, 1u32) }
+}
+
+pub fn window_cell(fd: i32) -> Option<draw.cut.Cell> needs { bp.Sys } {
+    if window(fd) is .Some(w) { .Some(cell_of(w)) } else { .None }
+}

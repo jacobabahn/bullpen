@@ -1,0 +1,531 @@
+/// The messages Claude Code has queued (typed while it works, not taken in yet), as its
+/// screen shows them in colour: each a block with a background of its own that starts ❯
+/// (a `!` command's starts !), one under another, a long one cut short with "… +21 lines",
+/// and right under the last, drawn as Claude Code's own (`hint`), "⎿  Queued · ctrl+enter to
+/// send now", which names the key that sends them all now (it can be rebound). And whether
+/// the input box under them is empty: one in shell mode (a ! in place of its ❯) is not.
+/// What can't be read for certain is said (`unsure`), never left out: a press sends it too
+/// (Claude Code 2.1.333; shell mode and the truecolor themes 2.1.334: docs/web.md, Send now).
+namespace cmd.screen.queue
+
+/// A queued message, as far as the screen shows it.
+@derive(Eq)
+pub struct Message {
+    /// its words, without their whitespace (`squeezed`)
+    pub words: str
+    /// what its block starts with: ❯, or ! for a command
+    pub prefix: str
+    /// its end isn't shown ("… +21 lines")
+    pub clipped: bool
+    /// its start isn't: it's above the screen
+    pub headless: bool
+}
+
+priv fn Message.is(m: Message, words: str) -> bool {
+    if m.words.is_empty() || m.prefix != "❯" { return false }
+    match (m.clipped, m.headless) {
+        (false, false) => words == m.words,
+        (true, false) => words.starts_with(m.words),
+        (false, true) => words.ends_with(m.words),
+        (true, true) => words.contains(m.words),
+    }
+}
+
+/// What a pane's screen shows as queued there.
+@derive(Eq)
+pub struct Queue {
+    /// oldest first; the last is right over the line that names the key
+    pub messages: Vec<Message>
+    /// the key that sends them now, as Rex takes it (a chord is several), when the line
+    /// names one to press
+    pub keys: Option<Vec<str>>
+    /// there may be more than these: they reach the top of the screen, or what's above
+    /// them can't be told from a queued one
+    pub unsure: bool
+    /// something is typed in its input box, or the box can't be read
+    pub draft: bool
+    pub sending: bool
+}
+
+/// Is this message one of them, as far as they're shown?
+pub fn Queue.has(q: Queue, words: str) -> bool {
+    let words = squeezed(words)
+    for m in q.messages {
+        if m.is(words) { return true }
+    }
+    false
+}
+
+/// Is something that isn't a message (a `!` command) queued?
+pub fn Queue.other_kind(q: Queue) -> bool {
+    for m in q.messages {
+        if m.prefix != "❯" && !m.headless { return true }
+    }
+    false
+}
+
+/// A message without its whitespace, which wrapping changes, and without the tags Claude
+/// Code's transcript puts around pasted text.
+pub fn squeezed(words: str) -> str {
+    let text = bp.chat.pastes.untagged(words)
+    let out = std.text.with_capacity(text.len())
+    for c in text.chars() {
+        if !std.text.is_whitespace(c) { out.push_char(c) }
+    }
+    out
+}
+
+priv fn text(l: [(str, cmd.news.Style)]) -> str {
+    let out = ""
+    for (t, _) in l { out.push(t) }
+    out
+}
+
+priv fn blank(l: [(str, cmd.news.Style)]) -> bool {
+    let t = text(l)
+    bp.text.strip(t).is_empty()
+}
+
+priv fn lines_of(screen: str) -> Vec<Vec<(str, cmd.news.Style)>> {
+    let style: cmd.news.Style = cmd.news.Style {}
+    let out: Vec<Vec<(str, cmd.news.Style)>> = []
+    for l in bp.text.splitlines(screen) {
+        out.push(cmd.news.styled_line(l, mut style))
+    }
+    out
+}
+
+/// Is the input box on the screen? A prompt or a dialog in its place covers the queue too.
+pub fn has_input_box(screen: str) -> bool {
+    input_box(lines_of(screen)).is_some()
+}
+
+pub fn whole_input_box(screen: str) -> bool {
+    match input_box(lines_of(screen)) {
+        .Some((top, _)) => top > 0,
+        .None => false,
+    }
+}
+
+/// The queue on a captured screen (in colour), or None when it shows none.
+pub fn queue_in(screen: str) -> Option<Queue> {
+    let lines = lines_of(screen)
+    let (top, bottom) = input_box(lines)?
+    // the last line that says so above the input box, with no message between
+    let at: Option<u64> = .None
+    let i = top
+    while i > 0 {
+        i -= 1
+        if in_block(lines[i]) || hint(lines, i, top).is_some() {
+            at = .Some(i)
+            break
+        }
+    }
+    let at = at?
+    let keys = keys_of(hint(lines, at, top)?)
+    let (messages, unsure) = messages_above(lines, at)
+    if messages.is_empty() && !unsure { return .None }
+    let draft = !is_empty(lines[top + 1..bottom])
+    .Some(Queue { messages, keys, unsure, draft, sending: false })
+}
+
+/// What the input box's first line starts with: its ❯, or the ! of shell mode.
+priv const STARTS: [str; 2] = ["❯", "!"]
+
+/// The input box: its upper and its lower rule, the last two, with what it starts with right
+/// under the upper (which may have the session's name in it).
+priv fn input_box(lines: [Vec<(str, cmd.news.Style)>]) -> Option<(u64, u64)> {
+    let bottom: Option<u64> = .None
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if is_rule(lines[i]) {
+            bottom = .Some(i)
+            break
+        }
+    }
+    let bottom = bottom?
+    let top: Option<u64> = .None
+    let i = bottom
+    while i > 0 {
+        i -= 1
+        if is_rule(lines[i]) {
+            top = .Some(i)
+            break
+        }
+    }
+    let top = top?
+    if top + 1 < bottom {
+        let first = text(lines[top + 1])
+        if first.starts_with(STARTS[0]) || first.starts_with(STARTS[1]) {
+            return .Some((top, bottom))
+        }
+    }
+    .None
+}
+
+/// Is the last input box on the screen in shell mode, where what's typed runs as a command?
+pub fn in_shell_mode(screen: str) -> bool {
+    let lines = lines_of(screen)
+    let last: Option<u64> = .None
+    let i = lines.len()
+    while i > 1 {
+        i -= 1
+        let cur = text(lines[i])
+        if cur.starts_with(STARTS[0]) || cur.starts_with(STARTS[1]) {
+            let prev = text(lines[i - 1])
+            if bp.text.strip(prev).ends_with("─") {
+                last = .Some(i)
+                break
+            }
+        }
+    }
+    match last {
+        .Some(i) => text(lines[i]).starts_with("!"),
+        .None => false,
+    }
+}
+
+/// The input box's upper rule, on a screen's plain lines.
+pub fn input_box_in(lines: [str]) -> Option<u64> {
+    let bottom: Option<u64> = .None
+    let i = lines.len()
+    while i > 0 {
+        i -= 1
+        if rule(lines[i]) {
+            bottom = .Some(i)
+            break
+        }
+    }
+    let bottom = bottom?
+    let top: Option<u64> = .None
+    let i = bottom
+    while i > 0 {
+        i -= 1
+        if rule(lines[i]) {
+            top = .Some(i)
+            break
+        }
+    }
+    let top = top?
+    if top + 1 < bottom && (lines[top + 1].starts_with(STARTS[0]) || lines[top + 1].starts_with(STARTS[1])) {
+        .Some(top)
+    } else {
+        .None
+    }
+}
+
+priv fn is_rule(l: [(str, cmd.news.Style)]) -> bool { rule(text(l)) }
+
+priv fn rule(line: str) -> bool {
+    let line = bp.text.strip(line)
+    line.starts_with("───") && line.ends_with("─")
+}
+
+/// Is nothing typed on the input box's lines? Faint text is Claude Code's own, but for the !
+/// of shell mode, which was typed; so is the hint about the queue with the cursor on its first
+/// character, which isn't faint then.
+priv fn is_empty(inside: [Vec<(str, cmd.news.Style)>]) -> bool {
+    let shell = inside.len() > 0 && text(inside[0]).starts_with("!")
+    let hinted = if inside.len() == 1 {
+        let l = inside[0]
+        let line = text(l)
+        let spaced = line.replace("\u{a0}", " ")
+        if spaced.starts_with("❯ Press up to ") && l.len() >= 2 && l[1].0 == "P" && l[1].1.reversed {
+            let rest_ok = true
+            let j = 2
+            while j < l.len() {
+                let t = l[j].0
+                let s = l[j].1
+                let stripped = bp.text.strip(t[..])
+                if !(s.faint || stripped.is_empty()) {
+                    rest_ok = false
+                    break
+                }
+                j += 1
+            }
+            rest_ok
+        } else {
+            false
+        }
+    } else {
+        false
+    }
+    if hinted { return true }
+    if shell { return false }
+    let i = 0
+    while i < inside.len() {
+        let l = inside[i]
+        let j = 0
+        while j < l.len() {
+            let t = l[j].0
+            let s = l[j].1
+            let raw: view str = t[..]
+            let start: u64 = 0
+            if i == 0 {
+                while start < raw.len() && raw[start..].starts_with("❯") { start += "❯".len() }
+            }
+            let typed = raw[start..]
+            let stripped = bp.text.strip(typed)
+            if !(s.faint || stripped.is_empty()) { return false }
+            j += 1
+        }
+        i += 1
+    }
+    true
+}
+
+/// The messages in the blocks above line `end`, and whether there may be more.
+priv fn messages_above(lines: [Vec<(str, cmd.news.Style)>], end: u64) -> (Vec<Message>, bool) {
+    let end = end
+    let found: Vec<Message> = []
+    let unsure = false
+    loop {
+        // what's between two blocks
+        while !found.is_empty() && end > 0 && blank(lines[end - 1]) && !in_block(lines[end - 1]) {
+            end -= 1
+        }
+        let clipped = end > 0 && is_clip(lines[end - 1])
+        let last = if clipped { end - 1 } else { end }
+        let got = block(lines, last)
+        let (top, prefix) = match got {
+            .Some(v) => v,
+            .None => {
+                // a line of the agent's ends the queue; one that hangs on a block (what came of
+                // it, what's attached to it) may be a queued one's
+                if clipped || end == 0 || hangs_on_a_block(lines, end) { unsure = true }
+                break
+            },
+        }
+        let arrow = match prefix {
+            .Some(p) => p == "❯",
+            .None => false,
+        }
+        // the last is queued, whatever its words are drawn like: the line is under it
+        if !found.is_empty() && !clipped && arrow && is_taken_in(lines[top..last]) { break }
+        let joined = ""
+        let k = top
+        while k < last {
+            joined.push(text(lines[k]))
+            k += 1
+        }
+        let words = squeezed(joined)
+        let cut: u64 = match prefix {
+            .Some(p) => p.len(),
+            .None => 0,
+        }
+        let prefix_text: str = match prefix {
+            .Some(p) => p.clone(),
+            .None => "❯",
+        }
+        let headless = prefix.is_none()
+        let rest: view str = words[cut..]
+        found.push(Message {
+            words: rest.to_owned(),
+            prefix: prefix_text,
+            clipped,
+            headless,
+        })
+        end = top
+        if end == 0 {
+            unsure = true
+            break
+        }
+    }
+    found.reverse()
+    (found, unsure)
+}
+
+/// Is it a line of a message's block: is its text, or its blank, on a background?
+priv fn in_block(l: [(str, cmd.news.Style)]) -> bool {
+    l.len() > 0 && l[0].1.background
+}
+
+/// The block that ends above line `end`: its first line, and what it starts with (None
+/// when that's above the screen).
+priv fn block(lines: [Vec<(str, cmd.news.Style)>], end: u64) -> Option<(u64, Option<str>)> {
+    let top = end
+    while top > 0 && in_block(lines[top - 1]) {
+        top -= 1
+        // its other lines are indented
+        let line = text(lines[top])
+        if line.len() > 0 {
+            let d = std.text.decode_char(line, 0)
+            if !std.text.is_whitespace(d.c) {
+                let one: view str = line[0..d.len]
+                return .Some((top, .Some(one.to_owned())))
+            }
+        }
+    }
+    if top < end { .Some((top, .None)) } else { .None }
+}
+
+/// "… +21 lines", under a block that isn't shown whole.
+priv fn is_clip(l: [(str, cmd.news.Style)]) -> bool {
+    if in_block(l) { return false }
+    let line = text(l)
+    let stripped = bp.text.strip(line)
+    if !stripped.starts_with("… +") { return false }
+    let rest: view str = stripped["… +".len()..]
+    rest.len() > 0 && std.text.is_ascii_digit(rest.byte(0))
+}
+
+/// Does the run of lines that ends above `end` have a block right above it?
+priv fn hangs_on_a_block(lines: [Vec<(str, cmd.news.Style)>], end: u64) -> bool {
+    let i = end
+    while i > 0 {
+        i -= 1
+        if blank(lines[i]) || in_block(lines[i]) { return in_block(lines[i]) }
+    }
+    false
+}
+
+/// A message that's queued is drawn as its ❯ is, but for words with colours of their own;
+/// one taken in has one colour, which isn't its ❯'s.
+priv fn is_taken_in(block: [Vec<(str, cmd.news.Style)>]) -> bool {
+    let count: u64 = 0
+    let first_arrow = false
+    let second_long = false
+    let l = block[0]
+    let i = 0
+    while i < l.len() {
+        let t = l[i].0
+        let raw: view str = t[..]
+        let s: view str = bp.text.strip(raw)
+        if !s.is_empty() {
+            if count == 0 {
+                first_arrow = s == "❯"
+            } else if count == 1 {
+                second_long = std.text.char_count(s) > 1
+            }
+            count += 1
+        }
+        i += 1
+    }
+    count == 2 && first_arrow && second_long
+}
+
+/// The key the line at `at` names, when it's the Queued line: no message's own, and drawn as
+/// Claude Code draws its own: faint, or, in a truecolor theme, right under a message, in the
+/// one colour its ❯ has or the input box's (with its start above the screen, the box's).
+priv fn hint(lines: [Vec<(str, cmd.news.Style)>], at: u64, top: u64) -> Option<str> {
+    if in_block(lines[at]) { return .None }
+    let key = key_in(text(lines[at]))?
+    let l = lines[at]
+    let faint = true
+    let j = 0
+    while j < l.len() {
+        let t = l[j].0
+        let s = l[j].1
+        let stripped = bp.text.strip(t[..])
+        if !stripped.is_empty() && !s.faint {
+            faint = false
+            break
+        }
+        j += 1
+    }
+    if faint { return .Some(key) }
+    let end = if at > 0 && is_clip(lines[at - 1]) { at - 1 } else { at }
+    let first: u64 = match block(lines, end) {
+        .Some((first, .Some(_))) => first,
+        .Some((0, .None)) => top + 1,
+        .Some(_) => {
+            if end == 0 { top + 1 } else { return .None }
+        },
+        .None => {
+            if end == 0 { top + 1 } else { return .None }
+        },
+    }
+    let mark1: Option<cmd.news.Colour> = if lines[first].len() > 0 { lines[first][0].1.colour } else { .None }
+    let mark2: Option<cmd.news.Colour> = if lines[top + 1].len() > 0 {
+        lines[top + 1][0].1.colour
+    } else {
+        .None
+    }
+    let marks: [Option<cmd.news.Colour>; 2] = [mark1, mark2]
+    let own = false
+    for m in marks {
+        if m is .Some(_) {
+            let same = true
+            let k = 0
+            while k < l.len() {
+                let t = l[k].0
+                let s = l[k].1
+                let stripped = bp.text.strip(t[..])
+                if !stripped.is_empty() && s.colour != m {
+                    same = false
+                    break
+                }
+                k += 1
+            }
+            if same { own = true }
+        }
+    }
+    if own { .Some(key) } else { .None }
+}
+
+/// The key in "⎿  Queued · ctrl+enter to send now", or in a pane too narrow for that, the end
+/// of it.
+priv fn key_in(line: str) -> Option<str> {
+    let stripped = bp.text.strip(line)
+    let at: u64 = 0
+    while at < stripped.len() && stripped[at..].starts_with("⎿") { at += "⎿".len() }
+    let after = stripped[at..]
+    let b = bp.text.strip(after)
+    let rest: view str = if b.starts_with("Queued · ") { b["Queued · ".len()..] } else { b }
+    if rest.ends_with(" to send now") {
+        let key: view str = rest[..rest.len() - " to send now".len()]
+        .Some(key.to_owned())
+    } else {
+        .None
+    }
+}
+
+/// The key as Rex takes it ("ctrl+enter", or "ctrl+x ctrl+s", pressed one after another),
+/// or None when that isn't one that's safe to press: each has ctrl or alt, so that none is
+/// a letter typed, an Enter, or an Esc.
+pub fn keys_of(named: str) -> Option<Vec<str>> {
+    let keys: Vec<str> = []
+    for part in std.text.split_views(named, move " ") {
+        let k = key_of(part) ?? { return .None }
+        keys.push(k)
+    }
+    if keys.is_empty() { .None } else { .Some(keys) }
+}
+
+priv fn key_of(named: str) -> Option<str> {
+    let lowered = std.text.lower(named)
+    let raw = std.text.split_views(lowered, move "+")
+    let parts: Vec<str> = []
+    for p in raw {
+        if p == "control" {
+            parts.push("ctrl")
+        } else if p == "opt" || p == "option" || p == "meta" {
+            parts.push("alt")
+        } else {
+            parts.push(p.to_owned())
+        }
+    }
+    if parts.is_empty() { return .None }
+    let last = parts.len() - 1
+    let plain = (parts[last].len() == 1 && std.text.is_ascii_alnum(parts[last].byte(0))) ||
+        parts[last] == "enter"
+    let known = true
+    let safe = false
+    let has_ctrl = false
+    let i = 0
+    while i < last {
+        let m = parts[i]
+        if !(m == "ctrl" || m == "alt" || m == "shift") { known = false }
+        if m == "ctrl" || m == "alt" { safe = true }
+        if m == "ctrl" { has_ctrl = true }
+        i += 1
+    }
+    // ctrl+c, ctrl+d and ctrl+z stop it, whatever it's bound to
+    let stops = has_ctrl && (parts[last] == "c" || parts[last] == "d" || parts[last] == "z")
+    if plain && known && safe && !stops {
+        .Some(std.text.join(parts, "+"))
+    } else {
+        .None
+    }
+}

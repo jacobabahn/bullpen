@@ -1,0 +1,254 @@
+/// The routes that act, and those the page reads before it acts (docs/prd/web.md,
+/// Routes): `POST /api/act/{repo}/{id}/{action}` (act.blood runs its command), the chief's,
+/// `POST /api/act/chief/{action}` and its asks' answers (chief.blood), Keep and Drop on a
+/// backlog item (`POST /api/later/{repo}/{item}/{keep|drop}`), Clear on a usage limit
+/// (`POST /api/limit/{scope}/clear`), the prompt a
+/// watched agent is at, a task's diff and its tour. Each is a few lines over act.blood,
+/// prompt.blood and diff.blood, behind the checks in auth.blood like every route.
+namespace web.act_routes
+
+/// A slow action to run, its key taken: a job of the crew's.
+pub struct Slow {
+    name: str
+    key: str
+    root: str
+    args: Vec<str>
+    repo: str
+    id: str
+    action: str
+}
+
+/// Run a slow action, and send how it ended.
+pub fn ended(s: Slow) needs { web.Web } {
+    let ran = web.act.run(s.root, s.args)
+    let said = if s.action == "yes" { ran } else { web.act.told(s.action, ran) }
+    web.act.Runs.free(s.key) // free before the event: the page may act again on hearing it
+    web.act.finished(s.name, s.repo, s.id, s.action, said)
+    web.crew.Bell.ring()
+}
+
+/// `{ok, running: true, act}`, and its `done` later.
+priv fn begun(w: web.act.Whose, action: str, move args: Vec<str>) -> web.sends.Answer needs { web.Web } {
+    let name = web.act.name()
+    let body: Vec<bp.json.Field> = [
+        bp.json.of("ok", .Bool(true)),
+        bp.json.of("running", .Bool(true)),
+        bp.json.of("act", bp.json.text(name)),
+    ]
+    web.crew.Crew.give(.Act(Slow {
+        name, key: w.key(), root: w.root.clone(), args, repo: w.repo.clone(), id: w.id.clone(), action: action.clone(),
+    }))
+    web.sends.Answer { status: 200, body }
+}
+
+priv fn answer_of(said: web.act.Said) -> web.sends.Answer {
+    let body: Vec<bp.json.Field> = match said.json() {
+        .Dict(o) => o,
+        _ => [],
+    }
+    web.sends.Answer { status: 200, body }
+}
+
+priv fn refused(status: i64, error: str) -> web.sends.Refused {
+    web.sends.Refused { answer: web.sends.Answer.refused(status, error) }
+}
+
+/// Whom a route names, from the snapshot now (the chief even before it starts); else a 404.
+priv fn named(repo: str, id: str) -> web.act.Whose needs { web.Web } fails { web.sends.Refused } {
+    let snapshot = web.fleet.parsed()
+    if repo.is_empty() && id == "chief" { return web.chief.whose(snapshot, web.state()) }
+    web.act.whose(snapshot, repo, id) ?? { fail refused(404, "no task or coordinator $id in $repo") }
+}
+
+priv fn aimed(repo: str, id: str, action: str, body: [bp.json.Field]) -> (web.act.Whose, Vec<str>)
+    needs { web.Web } fails { web.sends.Refused } {
+    if action == "up" && web.act.whose_up(web.fleet.parsed(), repo, id) is .Some((w, session)) {
+        return (w, web.act.up(session))
+    }
+    let w = named(repo, id)?
+    let args = commanded(try web.act.command(action, w, body))?
+    (w, args)
+}
+
+/// The command, or a 400 with why there's none.
+priv fn commanded(args: Result<Vec<str>, bp.Fail>) -> Vec<str> fails { web.sends.Refused } {
+    match args {
+        .Ok(a) => a.clone(),
+        .Err(e) => fail refused(400, std.text.show(e)),
+    }
+}
+
+/// Take w for this action, or a 409 with what it's busy with.
+priv fn claim(w: web.act.Whose, action: str) needs { web.Web } fails { web.sends.Refused } {
+    if (try web.act.claim(w.key(), action)) is .Err(e) { fail refused(409, std.text.show(e)) }
+}
+
+/// Run `bullpen ARGS` where w is, one at a time for it.
+priv fn quick(w: web.act.Whose, action: str, args: [str]) -> web.act.Said needs { web.Web } fails { web.sends.Refused } {
+    claim(w, action)?
+    let said = web.act.run(w.root, args)
+    web.act.Runs.free(w.key())
+    said
+}
+
+/// An action: its command, one at a time per task. A quick one answers with what it
+/// said; a slow one answers `{ok, running: true, act}` now, and a `done` event with that
+/// `act` later.
+pub fn act(repo: str, id: str, action: str, body: [bp.json.Field]) -> web.sends.Answer
+    needs { web.Web } fails { web.sends.Refused } {
+    if web.sends.is_send(action) { return send(repo, id, action, body) }
+    let (w, args) = aimed(repo, id, action, body)?
+    if web.act.slow(action) {
+        claim(w, action)?
+        return begun(w, action, args)
+    }
+    let said = quick(w, action, args)?
+    if said.ok { web.workings.typed(w.repo, w.id) }
+    answer_of(said)
+}
+
+pub fn later(repo: str, item: str, action: str) -> web.sends.Answer needs { web.Web } fails { web.sends.Refused } {
+    let args = commanded(try web.act.later(item, action))?
+    let w = web.act.whose_item(web.fleet.parsed(), repo, item) ?? { fail refused(404, "no repository $repo") }
+    answer_of(quick(w, action, args)?)
+}
+
+pub fn limit(scope: str, action: str) -> web.sends.Answer needs { web.Web } fails { web.sends.Refused } {
+    let args = commanded(try web.act.limit(scope, action))?
+    let w = web.act.whose_limit(web.fleet.parsed(), scope)
+        ?? { fail refused(404, "no repository: bullpen knows none to run it in") }
+    answer_of(quick(w, action, args)?)
+}
+
+/// A message: run the first time its ID comes, and answered as it was then any other time.
+priv fn send(repo: str, id: str, action: str, body: [bp.json.Field]) -> web.sends.Answer needs { web.Web } {
+    let post = try { web.sends.Post.new(action, repo, id, body)? } catch {
+        web.sends.Refused { answer } => return answer,
+    }
+    if post.id is .Some(sent) {
+        let taken = try { web.sends.take(sent, post, bp.json.s(body, "text"))? } catch {
+            web.sends.Refused { answer } => {
+                web.sends.note(post, "refused")
+                return answer
+            },
+        }
+        if taken is .Again {
+            web.sends.note(post, "again")
+            return web.sends.answered(sent)
+        }
+        if taken is .Other {
+            web.sends.note(post, "refused")
+            return web.sends.Answer.refused(409, "its ID is another message's: nothing was sent")
+        }
+    }
+    let answer = try { run_send(repo, id, action, body)? } catch {
+        web.sends.Refused { answer } => answer,
+    }
+    web.sends.note_answer(post, answer)
+    if post.id is .Some(sent) { web.sends.say(sent, answer) }
+    answer
+}
+
+priv fn run_send(repo: str, id: str, action: str, body: [bp.json.Field]) -> web.sends.Answer
+    needs { web.Web } fails { web.sends.Refused } {
+    let w = named(repo, id)?
+    let args = commanded(try web.act.command(action, w, body))?
+    let said = quick(w, action, args)?
+    if said.ok { web.workings.typed(w.repo, w.id) }
+    if said.maybe { web.sends.Answer.unknown(said.error) } else { answer_of(said) }
+}
+
+pub fn answer_ask(ask: str, answer: str) -> web.sends.Answer needs { web.Web } fails { web.sends.Refused } {
+    let args = commanded(try web.chief.answer(ask, answer))?
+    let w = named("", "chief")?
+    w.id = ask.clone()
+    if answer == "yes" {
+        claim(w, answer)?
+        w.repo = ""
+        return begun(w, "yes", args)
+    }
+    answer_of(quick(w, answer, args)?)
+}
+
+/// The prompt it's at now: the card, or null.
+pub fn read_prompt(repo: str, id: str) -> bp.json.Value needs { web.Web } fails { web.sends.Refused } {
+    web.prompt.read(named(repo, id)?)
+}
+
+/// What can't be read: `{ok: false, error}`, as an action that's refused.
+priv fn read_out(w: web.act.Whose, args: [str]) -> str needs { web.Web } fails { web.sends.Refused } {
+    let said = web.act.run(w.root, args)
+    if !said.ok { fail refused(409, said.error) }
+    said.out.clone()
+}
+
+/// `bullpen diff ID`: its files and their hunks.
+pub fn read_diff(repo: str, id: str) -> bp.json.Value needs { web.Web } fails { web.sends.Refused } {
+    web.diff.parse(read_out(named(repo, id)?, ["diff", id.clone()])?)
+}
+
+/// `bullpen tour ID --show --json`, or with `step`, that step with its hunks.
+pub fn read_tour(repo: str, id: str, step: Option<str>) -> bp.json.Value needs { web.Web } fails { web.sends.Refused } {
+    let w = named(repo, id)?
+    let args: Vec<str> = ["tour", id.clone(), "--json"]
+    if step is .Some(n) && is_digits(n) {
+        args.push("--step")
+        args.push(n.clone())
+    } else {
+        args.push("--show")
+    }
+    match (try bp.json.parse(read_out(w, args)?)) {
+        .Ok(v) => tour(v),
+        .Err(e) => fail refused(500, "bullpen tour said something else: ${std.text.show(e)}"),
+    }
+}
+
+priv fn is_digits(s: str) -> bool {
+    for i in 0..s.len() { if s.byte(i) < '0' || s.byte(i) > '9' { return false } }
+    !s.is_empty()
+}
+
+/// A tour as the page reads it: each note as HTML (`html`, from markdown.blood) in place of
+/// its Markdown, each check as HTML too (`check_html`, beside its text, which an Ask
+/// quotes), a step's patch as hunks (`change`, diff.blood), and not the tour file's path.
+pub fn tour(v: bp.json.Value) -> bp.json.Value {
+    let copy = v.clone()
+    let o: Vec<bp.json.Field> = match move copy {
+        .Dict(o) => o,
+        _ => return v.clone(),
+    }
+    let _ = web.swapped_out(mut o, "path")
+    if web.swapped_out(mut o, "diff") is .Some(d) {
+        bp.json.set(mut o, "change", web.diff.parse(bp.json.as_str(d) ?? ""))
+    }
+    if bp.json.has(o, "note") {
+        shown(mut o)
+    }
+    let at = bp.json.index(o, "steps")
+    if at < o.len() && o[at].value is .List(_) {
+        if move std.mem.replace(mut o[at].value, .Null) is .List(old) {
+            let steps: Vec<bp.json.Value> = old
+            for i in 0..steps.len() {
+                if !(steps[i] is .Dict(_)) { continue }
+                if move std.mem.replace(mut steps[i], .Null) is .Dict(old) {
+                    let step: Vec<bp.json.Field> = old
+                    shown(mut step)
+                    steps[i] = .Dict(step)
+                }
+            }
+            o[at].value = .List(steps)
+        }
+    }
+    .Dict(o)
+}
+
+priv fn shown(mut o: Vec<bp.json.Field>) {
+    if web.swapped_out(mut o, "note") is .Some(note) {
+        bp.json.set(mut o, "html", .Str(web.markdown.html(bp.json.as_str(note) ?? "")))
+    }
+    let at = bp.json.index(o, "check")
+    if at < o.len() {
+        let html = web.markdown.html(bp.json.as_str(o[at].value) ?? "")
+        bp.json.set(mut o, "check_html", .Str(html))
+    }
+}

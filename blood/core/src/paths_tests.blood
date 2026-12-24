@@ -1,0 +1,58 @@
+namespace bp.paths
+
+test "safe keeps only file name characters" { assert safe("blk/1 é:x.y-z_w") == "blk_1___x.y-z_w" }
+
+test "home is the checkout with the entry" {
+    provide { bp.Testing } {
+        let h = home()
+        assert bp.files.is_file("$h/core/Cargo.toml")
+        assert self_bin() == "$h/bin/bullpen"
+        assert watch_lua() == "$h/lua/watch.lua"
+    }
+}
+
+test "state and rex come from the environment" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert state() == env.state()
+        bp.Env.put("BULLPEN_STATE", .Some(""))
+        assert state() == "${env.dir}/home/.local/state/bullpen"
+        bp.Env.put("BULLPEN_REX", .Some("/x/rex"))
+        assert rex() == "/x/rex"
+        bp.Env.put("BULLPEN_REX", .None)
+        assert rex() == "rex"
+    }
+}
+
+test "paths under home are written with a tilde" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let h = "${env.dir}/home"
+        assert home_path(h) == "~"
+        assert home_path("$h/dev/x") == "~/dev/x"
+        assert home_path("${h}x/dev") == "${h}x/dev"
+        assert home_path("/elsewhere") == "/elsewhere"
+        assert homes("$h/a, $h, ${h}x, $h.d, $h-e, ${h}é $h/é") == "~/a, ~, ${h}x, $h.d, $h-e, ${h}é ~/é"
+        assert homes("$h$h/a") == "~~/a"
+    }
+}
+
+test "a path that isn't there resolves what is" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let tmp = std.sys.Fs.resolve(env.dir)?
+        assert resolve("$tmp/no-such-dir/../keys.lua") == "$tmp/keys.lua"
+        assert resolve("$tmp/nothing-here.lua") == "$tmp/nothing-here.lua"
+        std.sys.Fs.make_dir_all("$tmp/real/in")?
+        std.sys.Fs.symlink("$tmp/real/in", "$tmp/link")?
+        std.sys.Fs.symlink("$tmp/gone", "$tmp/dangling")?
+        assert resolve("$tmp/link/../x") == "$tmp/real/x"
+        assert resolve("$tmp/link/no/./y") == "$tmp/real/in/no/y"
+        assert resolve("$tmp/dangling") == "$tmp/dangling"
+        assert resolve("/") == "/" && resolve("/../..") == "/"
+        assert resolve("core") == "${bp.cwd()}/core"
+    }
+}

@@ -1,0 +1,184 @@
+namespace board.model
+
+priv fn groups_owned(id: str, status: str, o: Option<str>) -> Task {
+    let fields: Vec<bp.json.Field> = [bp.json.of("coordinator", bp.json.opt(o))]
+    board.model.testing.task(id, status).with(.Dict(fields))
+}
+
+/// Two coordinators: c1's and c2's tasks, one with no owner, one whose owner is gone.
+priv fn groups_two_boards() -> (Config, Vec<Task>) {
+    let cfg = board.model.testing.defaults()
+    let cs: Vec<str> = ["c1", "c2"]
+    cfg.coordinators = cs
+    let tasks: Vec<Task> = [
+        groups_owned("BP-1", "working", .Some("c1")),
+        groups_owned("BP-2", "needs", .Some("c2")),
+        groups_owned("BP-3", "ready", .Some("c2")),
+        groups_owned("BP-4", "done", .Some("c2")),
+        groups_owned("BP-5", "todo", .None),
+        groups_owned("BP-6", "review", .Some("c9")),
+    ]
+    (cfg, tasks)
+}
+
+priv fn groups_shown_ids(tasks: [Task], cfg: Config, me: Option<str>, closed: bool) -> Vec<str> {
+    let idxs: Vec<u64> = []
+    for g in shown_groups(tasks, cfg, me, closed) {
+        for i in 0..g.tasks.len() { idxs.push(g.tasks[i]) }
+    }
+    idxs.sort_by { a, b => Task.num(tasks[a]).cmp(Task.num(tasks[b])) }
+    let ids: Vec<str> = []
+    for i in 0..idxs.len() { ids.push("${tasks[idxs[i]].id}") }
+    ids
+}
+
+priv fn groups_group_of(groups: [Group], tasks: [Task], id: str) -> str {
+    for gi in 0..groups.len() {
+        for i in 0..groups[gi].tasks.len() {
+            if tasks[groups[gi].tasks[i]].id == id { return "${groups[gi].heading}" }
+        }
+    }
+    assert false
+    ""
+}
+
+test "ready and closed have marks you tell apart" {
+    assert bp.words.mark("ready") == "✔"
+    assert bp.words.mark("done") == "·"
+}
+
+test "another coordinators task is theirs only while it is listed" {
+    let cfg = board.model.testing.defaults()
+    let cs: Vec<str> = ["c1"]
+    cfg.coordinators = cs
+    // one coordinator: all are its
+    assert !cfg.theirs(groups_owned("BP-1", "working", .Some("c2")), .Some("c1"))
+    let cs: Vec<str> = ["c1", "c2"]
+    cfg.coordinators = cs
+    assert cfg.theirs(groups_owned("BP-1", "working", .Some("c2")), .Some("c1"))
+    assert !cfg.theirs(groups_owned("BP-1", "working", .Some("c1")), .Some("c1"))
+    // its owner is gone: everyone's
+    assert !cfg.theirs(groups_owned("BP-1", "working", .Some("c3")), .Some("c1"))
+    assert !cfg.theirs(groups_owned("BP-1", "working", .None), .Some("c1"))
+    // a board that isn't anyone's
+    assert !cfg.theirs(groups_owned("BP-1", "working", .Some("c2")), .None)
+}
+
+test "a board shows only its own coordinators tasks" {
+    let (cfg, tasks) = groups_two_boards()
+    // c2's are left off c1's board; its own, the ownerless and the gone owner's stay
+    assert groups_shown_ids(tasks, cfg, .Some("c1"), true) == ["BP-1", "BP-5", "BP-6"]
+    assert groups_shown_ids(tasks, cfg, .Some("c2"), false) == ["BP-2", "BP-3", "BP-5", "BP-6"]
+    // a board that isn't anyone's shows everything
+    assert groups_shown_ids(tasks, cfg, .None, false) == ["BP-1", "BP-2", "BP-3", "BP-5", "BP-6"]
+}
+
+test "ownerless and gone owners tasks stay on every board" {
+    let (cfg, tasks) = groups_two_boards()
+    for me in ["c1", "c2"] {
+        let who: str = "$me"
+        let ids = groups_shown_ids(tasks, cfg, .Some(who), false)
+        assert ids.contains("BP-5") && ids.contains("BP-6")
+    }
+    assert shown_title(tasks[4], cfg, .Some("c1")) == ""
+    assert shown_title(tasks[5], cfg, .Some("c1")) == ""
+}
+
+test "showing the others brings their tasks back labelled" {
+    let (cfg, tasks) = groups_two_boards()
+    let others: Vec<str> = ["c1"]
+    cfg.board_others = others
+    assert cfg.shows_others(.Some("c1")) && !cfg.shows_others(.Some("c2"))
+    // c1's board: everything, closed ones only with f
+    assert groups_shown_ids(tasks, cfg, .Some("c1"), false) == ["BP-1", "BP-2", "BP-3", "BP-5", "BP-6"]
+    assert groups_shown_ids(tasks, cfg, .Some("c1"), true) == ["BP-1", "BP-2", "BP-3", "BP-4", "BP-5", "BP-6"]
+    // in their usual groups
+    let groups = shown_groups(tasks, cfg, .Some("c1"), false)
+    assert groups_group_of(groups, tasks, "BP-2") == "Needs you"
+    assert groups_group_of(groups, tasks, "BP-3") == "Ready to accept"
+    // labelled with their coordinator; its own aren't
+    tasks[1].title = "Fix it"
+    assert shown_title(tasks[1], cfg, .Some("c1")) == "c2 · Fix it"
+    tasks[0].title = "Mine"
+    assert shown_title(tasks[0], cfg, .Some("c1")) == "Mine"
+    // c2's board still shows only its own
+    assert groups_shown_ids(tasks, cfg, .Some("c2"), false) == ["BP-2", "BP-3", "BP-5", "BP-6"]
+    assert hidden(tasks, cfg, .Some("c1"), true).is_empty()
+}
+
+test "the header counts what is hidden" {
+    let (cfg, tasks) = groups_two_boards()
+    // BP-2 and BP-3 open; BP-4 is closed, so it counts only with f
+    assert hidden(tasks, cfg, .Some("c1"), false) == [("c2", 2u64)]
+    assert hidden(tasks, cfg, .Some("c1"), true) == [("c2", 3u64)]
+    assert hidden_hint(hidden(tasks, cfg, .Some("c1"), false), true) == "+2 in c2 · o shows"
+    assert hidden_hint(hidden(tasks, cfg, .Some("c1"), false), false) == "+2 in c2"
+    // c2 hides c1's one task
+    assert hidden_hint(hidden(tasks, cfg, .Some("c2"), false), true) == "+1 in c1 · o shows"
+    // several others
+    cfg.coordinators.push("c3")
+    let more = tasks.clone()
+    more.push(groups_owned("BP-7", "working", .Some("c3")))
+    assert hidden_hint(hidden(more, cfg, .Some("c1"), false), true) == "+3 in c2, c3 · o shows"
+    // nothing hidden: nothing said
+    let mine: Vec<Task> = []
+    for i in 0..tasks.len() {
+        let is_c2 = match tasks[i].coordinator {
+            .Some(c) => c == "c2",
+            .None => false,
+        }
+        if !is_c2 { mine.push(tasks[i].clone()) }
+    }
+    assert hidden_hint(hidden(mine, cfg, .Some("c1"), false), true) == ""
+}
+
+test "one coordinator shows everything as before" {
+    let (cfg, tasks) = groups_two_boards()
+    let one: Vec<str> = ["c1"]
+    cfg.coordinators = one
+    // c2 isn't listed: its tasks are everyone's
+    assert groups_shown_ids(tasks, cfg, .Some("c1"), true) == ["BP-1", "BP-2", "BP-3", "BP-4", "BP-5", "BP-6"]
+    assert hidden(tasks, cfg, .Some("c1"), true).is_empty()
+    assert shown_title(tasks[1], cfg, .Some("c1")) == ""
+}
+
+test "groups follow what you do next" {
+    let tasks: Vec<Task> = []
+    let sts = ["todo", "working", "ready", "needs", "stopped", "review", "done", "triage"]
+    for i in 0..sts.len() {
+        tasks.push(board.model.testing.task("BP-${i + 1}", sts[i]))
+    }
+    let groups = board_groups(tasks, false)
+    let got: Vec<(str, Vec<str>)> = []
+    for gi in 0..groups.len() {
+        let ids: Vec<str> = []
+        for ti in 0..groups[gi].tasks.len() {
+            ids.push("${tasks[groups[gi].tasks[ti]].id}")
+        }
+        got.push(("${groups[gi].heading}", ids))
+    }
+    let want: Vec<(str, Vec<str>)> = [
+        ("Needs you", ["BP-4", "BP-5"]),
+        ("Coordinator on it", ["BP-8"]),
+        ("Ready to accept", ["BP-3"]),
+        ("In review", ["BP-6"]),
+        ("Working", ["BP-2"]),
+        ("Queued", ["BP-1"]),
+    ]
+    assert got == want
+    let all = board_groups(tasks, true)
+    assert all[all.len() - 1].heading == "Closed"
+}
+
+test "groups sort by number not text" {
+    let tasks: Vec<Task> = [
+        board.model.testing.task("BP-10", "todo"),
+        board.model.testing.task("BP-9", "todo"),
+    ]
+    let groups = board_groups(tasks, false)
+    let ids: Vec<str> = []
+    for i in 0..groups[0].tasks.len() {
+        ids.push("${tasks[groups[0].tasks[i]].id}")
+    }
+    assert ids == ["BP-9", "BP-10"]
+}

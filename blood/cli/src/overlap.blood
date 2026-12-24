@@ -1,0 +1,243 @@
+/// Overlap: two open tasks whose branches change the same file. Only news, once per
+/// pair of tasks (again when new files join): nothing waits on it, no worker is told,
+/// and no order is forced. It's checked when a worker ends a turn and on `ready`, for
+/// the task that did (`check`); `show` lists a task's overlaps (`overlaps_of`).
+///
+/// What was said is kept in `overlaps.json` in the repo's state folder, by pair
+/// ("BP-3 BP-5": the files said so far). A pair with a task that's no longer open
+/// drops out at the next check, and `show` leaves it out at once.
+///
+/// Room for later: a trial merge of the pair (rebase.blood's `merge-tree`) to tell a real
+/// conflict from files that merge cleanly, telling the workers, ordering accepts.
+namespace cmd.overlap
+
+/// Files that every task may change without it meaning anything (lock files, a
+/// changelog): never an overlap. By name, in any folder.
+const IGNORED: [str; 7] = [
+    "Cargo.lock",
+    "package-lock.json",
+    "yarn.lock",
+    "pnpm-lock.yaml",
+    "poetry.lock",
+    "uv.lock",
+    "CHANGELOG.md",
+]
+
+/// A pair of tasks ("BP-3 BP-5"), and the files said of it so far, in order.
+struct Pair {
+    key: str
+    files: Vec<str>
+}
+
+/// Whether a task is open with a branch of its own to compare: started, not closed or
+/// finished (a finished task leaves nothing to merge), its worktree there.
+pub fn is_open(t: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let status = bp.json.s(t, "status")
+    !bp.task.is_closed(status)
+        && status != "finished"
+        && status != "todo"
+        && bp.json.yes(t, "worktree")
+        && bp.files.is_dir(bp.json.s(t, "worktree"))
+}
+
+/// The news line for a pair: "BP-3 and BP-5 both changed a.blood (and 2 more)", with
+/// "too" when it adds files to what was said before.
+pub fn overlap_line(key: str, new: [str], again: bool) -> str {
+    let (a, b) = ids_of(key) ?? (key, "")
+    let first = if new.is_empty() { "" } else { cmd.git_names.shown(new[0]) }
+    let too = if again { " too" } else { "" }
+    let more = if new.len() < 2 { "" } else { " (and ${new.len() - 1} more)" }
+    "$a and $b both changed $first$too$more"
+}
+
+/// Check the task t against the other open tasks on its base, and say each new overlap.
+/// Best effort: it never stops what called it (a failure is only left unsaid).
+pub fn check(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } {
+    let _ = try check_overlaps(repo, t)
+}
+
+/// An open task that changed the same files, and those files.
+@derive(Eq)
+pub struct Overlap {
+    pub id: str
+    pub files: Vec<str>
+}
+
+/// The open tasks the task overlaps with, and the files said, for `show`.
+pub fn overlaps_of(repo: bp.repo.Repo, tid: str, tasks: [Vec<bp.json.Field>]) -> Vec<Overlap> needs { bp.Sys } {
+    let open = open_ids(tasks)
+    if !open.contains(tid) { return [] }
+    let out: Vec<Overlap> = []
+    for p in load(repo) {
+        let .Some((a, b)) = ids_of(p.key) else { continue }
+        if a != tid && b != tid { continue }
+        let other = if a == tid { b } else { a }
+        if open.contains(other) { out.push(Overlap { id: other.to_owned(), files: p.files.clone() }) }
+    }
+    out.sort_by({ x, y => by_number(x.id, y.id) })
+    out
+}
+
+priv fn ignored(path: str) -> bool {
+    let name: view str = if (try path.rfind("/")) is .Ok(at) { path[at + 1..] } else { path }
+    for i in IGNORED {
+        if i == name { return true }
+    }
+    false
+}
+
+/// A pair's two IDs, or None for a key that isn't a pair's.
+priv fn ids_of(key: str) -> Option<(view str, view str)> from { key } {
+    let at = key.find(" ") ?? { return .None }
+    .Some((key[..at], key[at + 1..]))
+}
+
+/// The open tasks' IDs.
+priv fn open_ids(tasks: [Vec<bp.json.Field>]) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for t in tasks {
+        if is_open(t) { out.push(bp.json.s(t, "id").to_owned()) }
+    }
+    out
+}
+
+/// The files the task's branch changed, against where it left its base (committed work), in order.
+priv fn changed(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let range = "${cmd.modes.task_base_ref(repo, t)?}...HEAD"
+    let args: Vec<str> = ["diff", "--name-only", "--no-renames", range]
+    // no base to compare with (not fetched yet): nothing to say
+    let files = cmd.git_names.names(bp.json.s(t, "worktree"), args)? ?? []
+    files.retain(|f| !ignored(f))
+    files.sort()
+    files.dedup()
+    files
+}
+
+/// Task IDs in their order: BP-9 before BP-10.
+priv fn by_number(a: str, b: str) -> std.Ordering {
+    let by_length = a.len().cmp(b.len())
+    if by_length is .Equal { a.cmp(b) } else { by_length }
+}
+
+/// The key of a pair: its two IDs in order, with a space.
+priv fn pair_key(a: str, b: str) -> str { if by_number(a, b) is .Greater { "$b $a" } else { "$a $b" } }
+
+priv fn store(repo: bp.repo.Repo) -> str { "${repo.dir}/overlaps.json" }
+
+/// The pairs said, by key.
+priv fn load(repo: bp.repo.Repo) -> Vec<Pair> needs { bp.Sys } {
+    let out: Vec<Pair> = []
+    let kept = bp.json.read(store(repo)) ?? { return [] }
+    if kept is .Some(.Dict(o)) {
+        for f in o {
+            let files: Vec<str> = []
+            if f.value is .List(items) {
+                for v in items { files.push(bp.json.py_str(v)) }
+            }
+            files.sort()
+            files.dedup()
+            out.push(Pair { key: f.key.clone(), files })
+        }
+    }
+    out.sort_by({ x, y => x.key.cmp(y.key) })
+    out
+}
+
+priv fn write(repo: bp.repo.Repo, pairs: [Pair]) needs { bp.Sys } fails { bp.Fail } {
+    let o: Vec<bp.json.Field> = []
+    for p in pairs { o.push(bp.json.of(p.key, bp.json.of_strs(p.files))) }
+    bp.files.make_dirs(repo.dir)?
+    try { bp.json.write(store(repo), .Dict(o))? } catch { e => fail bp.io(e) }
+}
+
+/// Add new files to a pair's, keeping both in their order.
+priv fn add(mut pairs: Vec<Pair>, key: str, new: [str]) {
+    for i in 0..pairs.len() {
+        if pairs[i].key == key {
+            for f in new { pairs[i].files.push(f.clone()) }
+            pairs[i].files.sort()
+            return
+        }
+    }
+    pairs.push(Pair { key: key.clone(), files: new.to_vec() })
+    pairs.sort_by({ x, y => x.key.cmp(y.key) })
+}
+
+/// A new overlap to say: its line, and the other task.
+struct New {
+    line: str
+    other: Vec<bp.json.Field>
+}
+
+priv fn check_overlaps(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let open = repo.tasks()?
+    open.retain(|o| is_open(o))
+    open.sort_by({ x, y => bp.json.s(x, "id").cmp(bp.json.s(y, "id")) })
+    let held = try { bp.lock.lock("${repo.dir}/overlaps.lock")? } catch { e => fail bp.io(e) }
+    defer bp.lock.release(move held)
+    let ids: Vec<str> = []
+    for o in open { ids.push(bp.json.s(o, "id").to_owned()) }
+    let pairs = load(repo)
+    let before = pairs.len()
+    pairs.retain(|p| all_open(p.key, ids))
+    let dirty = pairs.len() != before
+    let id = bp.json.s(t, "id")
+    let at = ids.index_of(id) ?? {
+        if dirty { write(repo, pairs)? }
+        return
+    }
+    let me = open[at].clone()
+    let mine = changed(repo, me)?
+    let said: Vec<New> = []
+    if !mine.is_empty() {
+        for i in 0..open.len() {
+            if i == at || !same_base(open[i], me) { continue }
+            let key = pair_key(id, ids[i])
+            let known: Option<Vec<str>> = files_of(pairs, key)
+            let new = changed(repo, open[i])?
+            new.retain(|f| mine.contains(f))
+            if known is .Some(k) { new.retain(|f| !k.contains(f)) }
+            if new.is_empty() { continue }
+            said.push(New { line: overlap_line(key, new, known.is_some()), other: open[i].clone() })
+            add(mut pairs, key, new)
+            dirty = true
+        }
+    }
+    if dirty { write(repo, pairs)? }
+    for n in said {
+        cmd.news.news(repo, me, .Overlap, n.line, cmd.news.Opts { to: whom(repo, me, n.other)? })?
+    }
+}
+
+priv fn all_open(key: str, ids: Vec<str>) -> bool {
+    for id in std.text.split_views(key, " ") {
+        if !ids.contains(id) { return false }
+    }
+    true
+}
+
+priv fn same_base(a: [bp.json.Field], b: [bp.json.Field]) -> bool {
+    bp.json.has(a, "base") == bp.json.has(b, "base") && bp.json.cloned(a, "base") == bp.json.cloned(b, "base")
+}
+
+priv fn files_of(pairs: [Pair], key: str) -> Option<Vec<str>> {
+    for p in pairs {
+        if p.key == key { return .Some(p.files.clone()) }
+    }
+    .None
+}
+
+/// The coordinators that see to either task (none: whoever news() picks for the first).
+priv fn whom(
+    repo: bp.repo.Repo,
+    a: [bp.json.Field],
+    b: [bp.json.Field],
+) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+    let to: Vec<str> = []
+    for c in cmd.coordinators.sees_to(repo, a)? { to.push(bp.json.s(c, "id").to_owned()) }
+    for c in cmd.coordinators.sees_to(repo, b)? {
+        let cid = bp.json.s(c, "id").to_owned()
+        if !to.contains(cid) { to.push(cid) }
+    }
+    to
+}

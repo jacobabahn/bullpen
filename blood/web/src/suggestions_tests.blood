@@ -1,0 +1,86 @@
+/// Tests of when a watched agent may be idle, and its suggestion command.
+namespace web.suggestions
+
+priv fn task(id: str, status: str) -> bp.json.Value {
+    .Dict([
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+    ])
+}
+
+priv fn idle(move task: bp.json.Value) -> bool {
+    let snap: Vec<bp.json.Field> = [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", bp.json.text("proj")),
+                bp.json.of("root", bp.json.text("/src/proj")),
+                bp.json.of("coordinators", .List([])),
+                bp.json.of("tasks", .List([.Dict([bp.json.of("task", move task)])])),
+            ]),
+        ])),
+    ]
+    may_be_idle(snap, web.chat.Target { repo: "proj", id: "BP-1" })
+}
+
+priv fn at_prompt_by(by: str) -> bool {
+    let t: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text("BP-1")),
+        bp.json.of("status", bp.json.text("needs")),
+        bp.json.of("stop", .Dict([
+            bp.json.of("by", bp.json.text(by)),
+            bp.json.of("kind", bp.json.text("prompt")),
+        ])),
+    ])
+    idle(t)
+}
+
+priv fn coordinator_idle(word: str) -> bool {
+    let snap: Vec<bp.json.Field> = [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", bp.json.text("proj")),
+                bp.json.of("coordinators", .List([.Dict([
+                    bp.json.of("id", bp.json.text("c1")),
+                    bp.json.of("word", bp.json.text(word)),
+                ])])),
+                bp.json.of("tasks", .List([])),
+            ]),
+        ])),
+    ]
+    may_be_idle(snap, web.chat.Target { repo: "proj", id: "c1" })
+}
+
+test "a worker may be idle by its tasks status" {
+    for status in ["needs", "stopped", "triage", "review", "ready", "finished"] {
+        assert idle(task("BP-1", status))
+    }
+    for status in ["todo", "working", "done", "dropped"] {
+        assert !idle(task("BP-1", status))
+    }
+    let seen_to: bp.json.Value = .Dict([
+        bp.json.of("id", bp.json.text("BP-1")),
+        bp.json.of("status", bp.json.text("working")),
+        bp.json.of("ok", .Bool(true)),
+    ])
+    assert idle(seen_to)
+    assert !idle(task("BP-2", "ready"))
+}
+
+test "a worker at a prompt isnt idle and its reviewer at one leaves it so" {
+    assert !at_prompt_by("worker")
+    assert at_prompt_by("reviewer")
+}
+
+test "a coordinator is idle by its word" {
+    assert coordinator_idle("idle")
+    for word in ["working", "blocked", "gone", "unknown"] {
+        assert !coordinator_idle(word)
+    }
+}
+
+test "its command names a task or a coordinator" {
+    let none = web.act.Whose { repo: "proj", id: "X", root: "/src/proj", coordinator: .None }
+    assert args(none) == ["_suggestion", "X"]
+    let coord = web.act.Whose { repo: "proj", id: "X", root: "/src/proj", coordinator: .Some("blk1") }
+    assert args(coord) == ["_suggestion", "--coordinator", "X"]
+}

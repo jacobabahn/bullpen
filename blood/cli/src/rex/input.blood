@@ -1,0 +1,88 @@
+/// Typing into a pane: text with no Enter (`rex_send`, an answer's key), keys
+/// (`press`), and a message that's sent (`submit`): pasted and entered as one input by
+/// `rex send --submit` where Rex has it, else typed and then entered; ENTER_AFTER apart
+/// when Claude Code takes the text for a paste (`pastes`: a line break in it, or LONG
+/// bytes or more), as it takes an Enter in the same burst for part of the paste.
+/// Neither path sends the line breaks a message ends with. docs/rex.md (Typing into a
+/// pane) says why each is so.
+namespace cmd.rex.input
+
+pub const ENTER_AFTER: std.time.Duration = std.time.millis(100)
+pub const LONG: u64 = 1024
+
+@derive(Eq)
+pub enum Typing {
+    Entered
+    NotTyped(str)
+    NotEntered(str)
+}
+
+/// Type text into a terminal (no Enter).
+pub fn rex_send(session: str, block: str, text: str) needs { bp.Sys } fails { bp.Fail } {
+    let _ = bp.proc.run(cmd.rex.rex_argv(session, ["send"], ["-b", block.clone(), "--", text.clone()]), true)?
+}
+
+/// Press keys in a pane, one after another. None if it went through, else why not.
+pub fn press(session: str, block: str, keys: [str]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let after: Vec<str> = ["-b", block.clone()]
+    for k in keys { after.push(k.clone()) }
+    let p = bp.proc.run(cmd.rex.rex_argv(session, ["send-key"], after), false)?
+    if p.ok() { .None } else { .Some(why_not(p, "")) }
+}
+
+priv fn said(p: bp.proc.Done) -> str { bp.text.squash(if p.stderr.is_empty() { p.stdout } else { p.stderr }) }
+
+/// Why typing into a pane failed, in a line, never with what was typed.
+priv fn why_not(p: bp.proc.Done, msg: str) -> str {
+    let why = said(p)
+    if why.is_empty() {
+        why = "typing into its pane failed"
+    } else {
+        for l in bp.rs.lines(msg) {
+            let line = bp.text.squash(l)
+            if line.len() >= 4 && why.contains(line) {
+                why = "rex refused it (what it said quotes the message)"
+                break
+            }
+        }
+    }
+    bp.task.clip(why, 160)
+}
+
+/// Type msg into a pane and press Enter. None if it went through, else why not.
+pub fn type_into(session: str, block: str, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    match submit(session, block, msg)? {
+        .Entered => .None,
+        .NotTyped(why) | .NotEntered(why) => .Some(why.clone()),
+    }
+}
+
+pub fn pastes(text: str) -> bool { text.contains("\n") || text.contains("\r") || text.len() >= LONG }
+
+pub fn without_end_breaks(msg: str) -> view str from { msg } {
+    let n = msg.len()
+    while n > 0 && (msg.byte(n - 1) == '\n' || msg.byte(n - 1) == '\r') { n -= 1 }
+    msg[..n]
+}
+
+pub fn submit(session: str, block: str, msg: str) -> Typing needs { bp.Sys } fails { bp.Fail } {
+    let text = without_end_breaks(msg)
+    if cmd.rex.features.submits() {
+        let p = bp.proc.run(cmd.rex.rex_argv(session, ["send"], ["--submit", "-b", block.clone(), "--", text.to_owned()]), false)?
+        if p.ok() { return .Entered }
+        if !cmd.rex.features.is_refusal(said(p)) { return .NotTyped(why_not(p, msg)) }
+        cmd.rex.features.note_refused()
+    }
+    type_then_enter(session, block, text)?
+}
+
+priv fn type_then_enter(session: str, block: str, text: str) -> Typing needs { bp.Sys } fails { bp.Fail } {
+    let p = bp.proc.run(cmd.rex.rex_argv(session, ["send"], ["-b", block.clone(), "--", text.clone()]), false)?
+    if !p.ok() { return .NotTyped(why_not(p, text)) }
+    if pastes(text) { std.sys.Clock.sleep(ENTER_AFTER) }
+    match (try press(session, block, ["enter"])) {
+        .Ok(.None) => .Entered,
+        .Ok(.Some(why)) => .NotEntered(why.clone()),
+        .Err(e) => .NotEntered("$e"),
+    }
+}

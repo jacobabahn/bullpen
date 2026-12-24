@@ -1,0 +1,104 @@
+/// The board's program, and a coordinator's board pane beside it:
+/// `board`, and `ensure_board`, which `go` uses to start a board that was quit.
+namespace cmd.board
+
+const BOARD: [cmd.args.Arg; 1] = [
+    cmd.args.value("--coordinator", "COORDINATOR", "the coordinator it sits beside: its tasks are marked"),
+]
+
+/// Coordinator cid's task board, in a narrow pane to its right. A board running an older
+/// build than `bullpen board` runs now (old_board) is replaced: it never reloads. Says
+/// what it did on stderr, or when quiet leaves that to the caller (`up`): what it returns.
+pub fn ensure_board(
+    mut repo: bp.repo.Repo,
+    session: str,
+    cid: str,
+    quiet: bool,
+) -> Vec<cmd.up.Said> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(found) = cmd.coordinators.coordinator(repo, cid) else { fail bp.said("no coordinator $cid") }
+    let c: Vec<bp.json.Field> = found.to_vec()
+    let b = bp.json.obj(c, "board").to_vec()
+    let label = cmd.rex.board_label(repo)
+    let old = false
+    if !b.is_empty() {
+        if cmd.rex.still_running(bp.json.s(b, "session"), bp.json.s(b, "block"), label)? {
+            if old_board(b)? is .None { return [] }
+            old = true
+        }
+    }
+    let at = cmd.rex.Split {
+        session: session.clone(),
+        beside: bp.json.py_str(bp.json.cloned(c, "block")),
+        ratio: 35,
+        label,
+        cwd: repo.root_str(),
+    }
+    let block = cmd.rex.rex_split(at, [bp.paths.self_bin(), "board", "--coordinator", cid.clone()])?
+    if !b.is_empty() { bp.repo.unindex_block(bp.json.s(b, "block"))? }
+    let now: bp.json.Value =
+        .Dict([bp.json.of("block", bp.json.text(block)), bp.json.of("session", bp.json.text(session))])
+    bp.json.set(mut c, "board", now)
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+    bp.repo.index_block(block, repo, "board")?
+    repo.save()?
+    if old { cmd.rex.rex_close(bp.json.s(b, "session"), bp.json.s(b, "block"))? }
+    let happened: str = if old { "restarted (it ran an older build)" } else { "started" }
+    if !quiet { cmd.lines.eprintln("board $happened: $block") }
+    [cmd.up.Said { happened, what: "board", block }]
+}
+
+/// The program a board's pane runs, as it was started (the path a board reloads from),
+/// or None when Rex can't say or it isn't the board yet.
+priv fn board_program(b: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(p) = cmd.rex.pane_process(bp.json.s(b, "session"), bp.json.s(b, "block"))? else { return .None }
+    let .Some(child) = bp.json.in_(p, "child") else { return .None }
+    let prog = bp.json.str_at(child, "invoked_path").to_owned()
+    if prog.is_empty() { prog = bp.json.str_at(child, "argv0").to_owned() }
+    if !prog.starts_with("/") { prog = bp.json.str_at(child, "path").to_owned() }
+    if prog.is_empty() { return .None } // Rex doesn't say
+    let name = std.path.file_name(prog) ?? ""
+    let ours = std.path.file_name(board_exe()) ?? ""
+    // else it's still `bullpen board`, about to exec it
+    if name == "bullpen-board" || name == ours { .Some(prog) } else { .None }
+}
+
+/// A running board's program, when it isn't the one `bullpen board` runs now: an older
+/// install's path, which a rebuild never replaces, so the board never reloads. (A board
+/// on the right path whose file was rebuilt reloads by itself.) Else None.
+pub fn old_board(b: [bp.json.Field]) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let .Some(prog) = board_program(b)? else { return .None }
+    if realpath(prog) == realpath(board_exe()) { .None } else { .Some(prog) }
+}
+
+/// os.path.realpath: the path with its links resolved, as far as it exists.
+pub fn realpath(p: str) -> str needs { bp.Sys } { bp.paths.resolve(p) }
+
+/// The board program `bullpen board` runs: BULLPEN_BOARD, else the copy bullpen builds
+/// (target/bullpen-board, renamed into place once it's whole, so a board never runs a
+/// half-written file).
+pub fn board_exe() -> str needs { bp.Sys } {
+    let given = bp.Env.var("BULLPEN_BOARD") ?? ""
+    if !given.is_empty() { return given }
+    std.path.join(bp.paths.home(), "target/bullpen-board")
+}
+
+/// `board`: the board is a program of its own (blood/board/): it reads the repo's state directory
+/// and does everything through this command. It execs itself again when its program is
+/// replaced (a rebuild), keeping what it shows.
+pub fn cmd_board(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("board", argv, BOARD)?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let exe = board_exe()
+    if !bp.runnable(exe) {
+        fail bp.said("the board isn't built: run ${bp.paths.home()}/install.sh (needs Blood)")
+    }
+    let args: Vec<str> = [
+        exe.clone(), "--dir", repo.dir.clone(), "--root", repo.root.clone(), "--bullpen", bp.paths.self_bin(),
+    ]
+    if a.opt("--coordinator") is .Some(c) {
+        args.push("--coordinator")
+        args.push("$c")
+    }
+    let code = bp.exec(exe, args)
+    fail bp.said("couldn't run $exe: ${bp.io_text(std.sys.io_of(code, exe))}")
+}

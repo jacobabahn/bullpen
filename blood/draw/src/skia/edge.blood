@@ -1,0 +1,728 @@
+/// The edges a path is filled between (tiny-skia's edge.rs and edge_builder.rs): straight lines
+/// in fixed point, a curve as the lines it steps along.
+namespace draw.skia.edge
+
+@derive(Copy, Eq)
+pub enum Kind {
+    Line
+    Quad
+    Cubic
+}
+
+@derive(Copy, Eq)
+pub enum Combine {
+    No
+    Partial
+    Total
+}
+
+pub const NONE: u32 = 0xffff_ffff
+
+const MAX_COEFF_SHIFT: i32 = 6
+
+/// An edge as it's walked down: `x` at the row it's on and `dx` a row (16.16), the rows it's on,
+/// which way it goes, and its place in the list of edges (NONE: no neighbour). A curve is the line
+/// it's on now, with what it needs to step to the next (`update`).
+@derive(Copy)
+pub struct Edge {
+    pub kind: Kind = .Line
+    pub prev: u32 = NONE
+    pub next: u32 = NONE
+    pub x: i32 = 0
+    pub dx: i32 = 0
+    pub first_y: i32 = 0
+    pub last_y: i32 = 0
+    pub winding: i32 = 0
+    /// a quadratic's counts down to 0, a cubic's up to 0
+    pub curve_count: i32 = 0
+    pub curve_shift: i32 = 0
+    pub dshift: i32 = 0
+    pub cx: i32 = 0
+    pub cy: i32 = 0
+    pub cdx: i32 = 0
+    pub cdy: i32 = 0
+    pub cddx: i32 = 0
+    pub cddy: i32 = 0
+    pub cdddx: i32 = 0
+    pub cdddy: i32 = 0
+    pub last_px: i32 = 0
+    pub last_py: i32 = 0
+}
+
+/// A straight line edge between two points, scaled by `shift`.
+@overflow(wrap)
+pub fn Edge.line_new(p0: draw.skia.Point, p1: draw.skia.Point, shift: i32) -> Option<Edge> {
+    let scale = draw.skia.fixed.left_shift(1, shift + 6).to_f32()
+    let x0 = (p0.x * scale).to_i32()
+    let y0 = (p0.y * scale).to_i32()
+    let x1 = (p1.x * scale).to_i32()
+    let y1 = (p1.y * scale).to_i32()
+    let winding: i32 = 1
+    if y0 > y1 {
+        let tx = x0
+        let ty = y0
+        x0 = x1
+        y0 = y1
+        x1 = tx
+        y1 = ty
+        winding = -1
+    }
+    let top = draw.skia.fixed.fdot6_round(y0)
+    let bottom = draw.skia.fixed.fdot6_round(y1)
+    if top == bottom {
+        return .None
+    }
+    let slope = draw.skia.fixed.fdot6_div(x1 - x0, y1 - y0)
+    let dy = compute_dy(top, y0)
+    let wx = x0 + draw.skia.fixed.fdot16_mul(slope, dy)
+    .Some(Edge {
+        kind: .Line,
+        x: draw.skia.fixed.fdot6_to_fdot16(wx),
+        dx: slope,
+        first_y: top,
+        last_y: bottom - 1,
+        winding,
+    })
+}
+
+pub fn Edge.is_vertical(e: Edge) -> bool {
+    e.dx == 0
+}
+
+@inline
+@overflow(wrap)
+priv fn abs32(x: i32) -> i32 {
+    if x < 0 { -x } else { x }
+}
+
+@inline
+@overflow(wrap)
+priv fn compute_dy(top: i32, y0: i32) -> i32 {
+    draw.skia.fixed.left_shift(top, 6) + 32 - y0
+}
+
+@overflow(wrap)
+priv fn fdot6_to_fixed_div2(value: i32) -> i32 {
+    draw.skia.fixed.left_shift(value, 9)
+}
+
+@overflow(wrap)
+priv fn fdot6_up_shift(x: i32, up_shift: i32) -> i32 {
+    draw.skia.fixed.left_shift(x, up_shift)
+}
+
+@overflow(wrap)
+priv fn cheap_distance(dx0: i32, dy0: i32) -> i32 {
+    let dx = abs32(dx0)
+    let dy = abs32(dy0)
+    if dx > dy {
+        dx + (dy >> 1)
+    } else {
+        dy + (dx >> 1)
+    }
+}
+
+@overflow(wrap)
+priv fn diff_to_shift(dx: i32, dy: i32, shift_aa: i32) -> i32 {
+    let dist0 = cheap_distance(dx, dy)
+    let dist = (dist0 + draw.skia.fixed.left_shift(1, 2 + shift_aa)) >> (3 + shift_aa)
+    let lz = dist.to_u32().leading_zeros().to_i32()
+    (32 - lz) >> 1
+}
+
+@overflow(wrap)
+priv fn cubic_delta_from_line(a: i32, b: i32, c: i32, d: i32) -> i32 {
+    let one_third = ((a * 8 - b * 15 + 6 * c + d) * 19) >> 9
+    let two_third = ((a + 6 * b - c * 15 + d * 8) * 19) >> 9
+    std.num.max(abs32(one_third), abs32(two_third))
+}
+
+@overflow(wrap)
+priv fn line_update(mut e: Edge, x0i: i32, y0i: i32, x1i: i32, y1i: i32) -> bool {
+    let y0 = y0i >> 10
+    let y1 = y1i >> 10
+    let top = draw.skia.fixed.fdot6_round(y0)
+    let bottom = draw.skia.fixed.fdot6_round(y1)
+    if top == bottom {
+        return false
+    }
+    let x0 = x0i >> 10
+    let x1 = x1i >> 10
+    let slope = draw.skia.fixed.fdot6_div(x1 - x0, y1 - y0)
+    let dy = compute_dy(top, y0)
+    let wx = x0 + draw.skia.fixed.fdot16_mul(slope, dy)
+    e.x = draw.skia.fixed.fdot6_to_fdot16(wx)
+    e.dx = slope
+    e.first_y = top
+    e.last_y = bottom - 1
+    true
+}
+
+@overflow(wrap)
+priv fn quad_new2(points: [draw.skia.Point], shift0: i32) -> Option<Edge> {
+    let scale = draw.skia.fixed.left_shift(1, shift0 + 6).to_f32()
+    let x0 = (points[0].x * scale).to_i32()
+    let y0 = (points[0].y * scale).to_i32()
+    let x1 = (points[1].x * scale).to_i32()
+    let y1 = (points[1].y * scale).to_i32()
+    let x2 = (points[2].x * scale).to_i32()
+    let y2 = (points[2].y * scale).to_i32()
+    let winding: i32 = 1
+    if y0 > y2 {
+        let tx = x0
+        let ty = y0
+        x0 = x2
+        y0 = y2
+        x2 = tx
+        y2 = ty
+        winding = -1
+    }
+    let top = draw.skia.fixed.fdot6_round(y0)
+    let bottom = draw.skia.fixed.fdot6_round(y2)
+    if top == bottom {
+        return .None
+    }
+    let dx = (draw.skia.fixed.left_shift(x1, 1) - x0 - x2) >> 2
+    let dy = (draw.skia.fixed.left_shift(y1, 1) - y0 - y2) >> 2
+    let shift = diff_to_shift(dx, dy, shift0)
+    if shift == 0 {
+        shift = 1
+    } else if shift > MAX_COEFF_SHIFT {
+        shift = MAX_COEFF_SHIFT
+    }
+    let curve_count = 1 << shift
+    let curve_shift = shift - 1
+    let ax = fdot6_to_fixed_div2(x0 - x1 - x1 + x2)
+    let bx = draw.skia.fixed.fdot6_to_fdot16(x1 - x0)
+    let qx = draw.skia.fixed.fdot6_to_fdot16(x0)
+    let qdx = bx + (ax >> shift)
+    let qddx = ax >> (shift - 1)
+    let ay = fdot6_to_fixed_div2(y0 - y1 - y1 + y2)
+    let by = draw.skia.fixed.fdot6_to_fdot16(y1 - y0)
+    let qy = draw.skia.fixed.fdot6_to_fdot16(y0)
+    let qdy = by + (ay >> shift)
+    let qddy = ay >> (shift - 1)
+    .Some(Edge {
+        kind: .Quad,
+        winding,
+        curve_count,
+        curve_shift,
+        cx: qx,
+        cy: qy,
+        cdx: qdx,
+        cdy: qdy,
+        cddx: qddx,
+        cddy: qddy,
+        last_px: draw.skia.fixed.fdot6_to_fdot16(x2),
+        last_py: draw.skia.fixed.fdot6_to_fdot16(y2),
+    })
+}
+
+/// A quadratic curve edge, as the first line it starts with.
+pub fn Edge.quad_new(points: [draw.skia.Point], shift: i32) -> Option<Edge> {
+    let e = match quad_new2(points, shift) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if e.quad_update() { .Some(e) } else { .None }
+}
+
+/// Step a quadratic edge to its next line that isn't level.
+@overflow(wrap)
+pub fn Edge.quad_update(mut e: Edge) -> bool {
+    let count = e.curve_count
+    let oldx = e.cx
+    let oldy = e.cy
+    let dx = e.cdx
+    let dy = e.cdy
+    let shift = e.curve_shift
+    let newx: i32 = 0
+    let newy: i32 = 0
+    let success = false
+    loop {
+        count -= 1
+        if count > 0 {
+            newx = oldx + (dx >> shift)
+            dx += e.cddx
+            newy = oldy + (dy >> shift)
+            dy += e.cddy
+        } else {
+            newx = e.last_px
+            newy = e.last_py
+        }
+        success = line_update(mut e, oldx, oldy, newx, newy)
+        oldx = newx
+        oldy = newy
+        if count == 0 || success {
+            break
+        }
+    }
+    e.cx = newx
+    e.cy = newy
+    e.cdx = dx
+    e.cdy = dy
+    e.curve_count = count
+    success
+}
+
+@overflow(wrap)
+priv fn cubic_new2(points: [draw.skia.Point], shift0: i32, sort_y: bool) -> Option<Edge> {
+    let scale = draw.skia.fixed.left_shift(1, shift0 + 6).to_f32()
+    let x0 = (points[0].x * scale).to_i32()
+    let y0 = (points[0].y * scale).to_i32()
+    let x1 = (points[1].x * scale).to_i32()
+    let y1 = (points[1].y * scale).to_i32()
+    let x2 = (points[2].x * scale).to_i32()
+    let y2 = (points[2].y * scale).to_i32()
+    let x3 = (points[3].x * scale).to_i32()
+    let y3 = (points[3].y * scale).to_i32()
+    let winding: i32 = 1
+    if sort_y && y0 > y3 {
+        let tx = x0
+        let ty = y0
+        x0 = x3
+        y0 = y3
+        x3 = tx
+        y3 = ty
+        let tx = x1
+        let ty = y1
+        x1 = x2
+        y1 = y2
+        x2 = tx
+        y2 = ty
+        winding = -1
+    }
+    let top = draw.skia.fixed.fdot6_round(y0)
+    let bot = draw.skia.fixed.fdot6_round(y3)
+    if sort_y && top == bot {
+        return .None
+    }
+    let dx = cubic_delta_from_line(x0, x1, x2, x3)
+    let dy = cubic_delta_from_line(y0, y1, y2, y3)
+    let shift = diff_to_shift(dx, dy, 2) + 1
+    if shift > MAX_COEFF_SHIFT {
+        shift = MAX_COEFF_SHIFT
+    }
+    let up_shift0 = 6
+    let down_shift = shift + up_shift0 - 10
+    let up_shift = up_shift0
+    if down_shift < 0 {
+        down_shift = 0
+        up_shift = 10 - shift
+    }
+    let curve_count = draw.skia.fixed.left_shift(-1, shift).to_i8().to_i32()
+    let curve_shift = shift
+    let dshift = down_shift
+    let bx = fdot6_up_shift(3 * (x1 - x0), up_shift)
+    let cx0 = fdot6_up_shift(3 * (x0 - x1 - x1 + x2), up_shift)
+    let dx0 = fdot6_up_shift(x3 + 3 * (x1 - x2) - x0, up_shift)
+    let cx = draw.skia.fixed.fdot6_to_fdot16(x0)
+    let cdx = bx + (cx0 >> shift) + (dx0 >> (2 * shift))
+    let cddx = 2 * cx0 + ((3 * dx0) >> (shift - 1))
+    let cdddx = (3 * dx0) >> (shift - 1)
+    let by = fdot6_up_shift(3 * (y1 - y0), up_shift)
+    let cy0 = fdot6_up_shift(3 * (y0 - y1 - y1 + y2), up_shift)
+    let dy0 = fdot6_up_shift(y3 + 3 * (y1 - y2) - y0, up_shift)
+    let cy = draw.skia.fixed.fdot6_to_fdot16(y0)
+    let cdy = by + (cy0 >> shift) + (dy0 >> (2 * shift))
+    let cddy = 2 * cy0 + ((3 * dy0) >> (shift - 1))
+    let cdddy = (3 * dy0) >> (shift - 1)
+    .Some(Edge {
+        kind: .Cubic,
+        winding,
+        curve_count,
+        curve_shift,
+        dshift,
+        cx,
+        cy,
+        cdx,
+        cdy,
+        cddx,
+        cddy,
+        cdddx,
+        cdddy,
+        last_px: draw.skia.fixed.fdot6_to_fdot16(x3),
+        last_py: draw.skia.fixed.fdot6_to_fdot16(y3),
+    })
+}
+
+/// A cubic curve edge, as the first line it starts with.
+pub fn Edge.cubic_new(points: [draw.skia.Point], shift: i32) -> Option<Edge> {
+    let e = match cubic_new2(points, shift, true) {
+        .Some(v) => v,
+        .None => return .None,
+    }
+    if e.cubic_update() { .Some(e) } else { .None }
+}
+
+/// Step a cubic edge to its next line that isn't level.
+@overflow(wrap)
+pub fn Edge.cubic_update(mut e: Edge) -> bool {
+    let count = e.curve_count
+    let oldx = e.cx
+    let oldy = e.cy
+    let newx: i32 = 0
+    let newy: i32 = 0
+    let ddshift = e.curve_shift
+    let dshift = e.dshift
+    let success = false
+    loop {
+        count += 1
+        if count < 0 {
+            newx = oldx + (e.cdx >> dshift)
+            e.cdx += e.cddx >> ddshift
+            e.cddx += e.cdddx
+            newy = oldy + (e.cdy >> dshift)
+            e.cdy += e.cddy >> ddshift
+            e.cddy += e.cdddy
+        } else {
+            newx = e.last_px
+            newy = e.last_py
+        }
+        if newy < oldy {
+            newy = oldy
+        }
+        success = line_update(mut e, oldx, oldy, newx, newy)
+        oldx = newx
+        oldy = newy
+        if count == 0 || success {
+            break
+        }
+    }
+    e.cx = newx
+    e.cy = newy
+    e.curve_count = count
+    success
+}
+
+/// Step a curve to its next line that isn't level; false when it has none (`QuadraticEdge::update`
+/// or `CubicEdge::update`).
+pub fn Edge.update(mut e: Edge) -> bool {
+    match e.kind {
+        .Quad => e.quad_update(),
+        .Cubic => e.cubic_update(),
+        .Line => false,
+    }
+}
+
+/// A rectangle whose coordinates were shifted left by `shift`.
+pub struct ShiftedIntRect {
+    pub shifted: draw.skia.IntRect
+    pub shift: i32
+}
+
+priv fn screen_rect_from_xywh(x: u32, y: u32, w: u32, h: u32) -> Option<draw.skia.IntRect> {
+    if x > 2147483647 || y > 2147483647 || w > 2147483647 || h > 2147483647 {
+        return .None
+    }
+    if w == 0 || h == 0 {
+        return .None
+    }
+    if x.to_u64() + w.to_u64() > 4294967295 || y.to_u64() + h.to_u64() > 4294967295 {
+        return .None
+    }
+    .Some(draw.skia.IntRect { x: x.to_i32(), y: y.to_i32(), w, h })
+}
+
+pub fn ShiftedIntRect.new(rect: draw.skia.IntRect, shift: i32) -> Option<ShiftedIntRect> {
+    let x = rect.x.to_u32() << shift.to_u32()
+    let y = rect.y.to_u32() << shift.to_u32()
+    let w = rect.w << shift.to_u32()
+    let h = rect.h << shift.to_u32()
+    match screen_rect_from_xywh(x, y, w, h) {
+        .Some(shifted) => .Some(ShiftedIntRect { shifted, shift }),
+        .None => .None,
+    }
+}
+
+pub fn ShiftedIntRect.shifted(r: ShiftedIntRect) -> draw.skia.IntRect {
+    r.shifted
+}
+
+pub fn ShiftedIntRect.recover(r: ShiftedIntRect) -> draw.skia.IntRect {
+    match screen_rect_from_xywh(
+        r.shifted.x.to_u32() >> r.shift.to_u32(),
+        r.shifted.y.to_u32() >> r.shift.to_u32(),
+        r.shifted.w >> r.shift.to_u32(),
+        r.shifted.h >> r.shift.to_u32(),
+    ) {
+        .Some(out) => out,
+        // cannot fail, because the original rect was valid
+        .None => r.shifted,
+    }
+}
+
+/// A path segment, its start and control points.
+@derive(Copy, Eq)
+pub enum PathEdge {
+    LineTo(draw.skia.Point, draw.skia.Point)
+    QuadTo(draw.skia.Point, draw.skia.Point, draw.skia.Point)
+    CubicTo(draw.skia.Point, draw.skia.Point, draw.skia.Point, draw.skia.Point)
+}
+
+/// Path segments in order, auto-closing each contour.
+pub struct PathEdgeIter {
+    pub verb_index: u64
+    pub points_index: u64
+    pub move_to: draw.skia.Point
+    pub needs_close_line: bool
+}
+
+pub fn edge_iter(path: draw.skia.Path) -> PathEdgeIter {
+    let _ = path
+    PathEdgeIter {
+        verb_index: 0,
+        points_index: 0,
+        move_to: draw.skia.ZERO,
+        needs_close_line: false,
+    }
+}
+
+priv fn close_line(mut it: PathEdgeIter, path: draw.skia.Path) -> Option<PathEdge> {
+    it.needs_close_line = false
+    let edge = PathEdge.LineTo(path.points[it.points_index - 1], it.move_to)
+    .Some(edge)
+}
+
+pub fn PathEdgeIter.next(mut it: PathEdgeIter, path: draw.skia.Path) -> Option<PathEdge> {
+    loop {
+        if it.verb_index < path.verbs.len() {
+            let verb = path.verbs[it.verb_index]
+            it.verb_index += 1
+            if verb == draw.skia.Verb.Move {
+                if it.needs_close_line {
+                    let res = close_line(mut it, path)
+                    it.move_to = path.points[it.points_index]
+                    it.points_index += 1
+                    return res
+                }
+                it.move_to = path.points[it.points_index]
+                it.points_index += 1
+                continue
+            }
+            if verb == draw.skia.Verb.Close {
+                if it.needs_close_line {
+                    return close_line(mut it, path)
+                }
+                continue
+            }
+            it.needs_close_line = true
+            if verb == draw.skia.Verb.Line {
+                let edge = PathEdge.LineTo(path.points[it.points_index - 1], path.points[it.points_index])
+                it.points_index += 1
+                return .Some(edge)
+            }
+            if verb == draw.skia.Verb.Quad {
+                let edge = PathEdge.QuadTo(
+                    path.points[it.points_index - 1],
+                    path.points[it.points_index],
+                    path.points[it.points_index + 1],
+                )
+                it.points_index += 2
+                return .Some(edge)
+            }
+            let edge = PathEdge.CubicTo(
+                path.points[it.points_index - 1],
+                path.points[it.points_index],
+                path.points[it.points_index + 1],
+                path.points[it.points_index + 2],
+            )
+            it.points_index += 3
+            return .Some(edge)
+        }
+        if it.needs_close_line {
+            return close_line(mut it, path)
+        }
+        return .None
+    }
+}
+
+/// Combine two vertical lines of the same X into one.
+@overflow(wrap)
+pub fn combine_vertical(edge: Edge, mut last: Edge) -> Combine {
+    if last.dx != 0 || edge.x != last.x {
+        return Combine.No
+    }
+    if edge.winding == last.winding {
+        if edge.last_y + 1 == last.first_y {
+            last.first_y = edge.first_y
+            return Combine.Partial
+        }
+        if edge.first_y == last.last_y + 1 {
+            last.last_y = edge.last_y
+            return Combine.Partial
+        }
+        return Combine.No
+    }
+    if edge.first_y == last.first_y {
+        if edge.last_y == last.last_y {
+            return Combine.Total
+        }
+        if edge.last_y < last.last_y {
+            last.first_y = edge.last_y + 1
+            return Combine.Partial
+        }
+        last.first_y = last.last_y + 1
+        last.last_y = edge.last_y
+        last.winding = edge.winding
+        return Combine.Partial
+    }
+    if edge.last_y == last.last_y {
+        if edge.first_y > last.first_y {
+            last.last_y = edge.first_y - 1
+        } else {
+            last.last_y = last.first_y - 1
+            last.first_y = edge.first_y
+            last.winding = edge.winding
+        }
+        return Combine.Partial
+    }
+    Combine.No
+}
+
+pub struct BasicEdgeBuilder {
+    pub edges: Vec<Edge>,
+    pub clip_shift: i32,
+}
+
+pub fn BasicEdgeBuilder.new(clip_shift: i32) -> BasicEdgeBuilder {
+    BasicEdgeBuilder { edges: Vec.with_capacity(64), clip_shift }
+}
+
+pub fn BasicEdgeBuilder.build(
+    mut b: BasicEdgeBuilder,
+    path: draw.skia.Path,
+    clip: Option<ShiftedIntRect>,
+    can_cull_to_the_right: bool,
+) -> bool {
+    match clip {
+        .Some(c) => {
+            let clip_rect = ShiftedIntRect.recover(c).to_rect()
+            let it = draw.skia.edge_clipper.EdgeClipperIter.new(path, clip_rect, can_cull_to_the_right)
+            loop {
+                match it.next(path) {
+                    .Some(edges) => {
+                        for i in 0..edges.len {
+                            match edges.edges[i] {
+                                .LineTo(p0, p1) => {
+                                    if !p0.is_finite() || !p1.is_finite() {
+                                        return false
+                                    }
+                                    b.push_line([p0, p1])
+                                },
+                                .QuadTo(p0, p1, p2) => {
+                                    if !p0.is_finite() || !p1.is_finite() || !p2.is_finite() {
+                                        return false
+                                    }
+                                    b.push_quad([p0, p1, p2])
+                                },
+                                .CubicTo(p0, p1, p2, p3) => {
+                                    if !p0.is_finite()
+                                        || !p1.is_finite()
+                                        || !p2.is_finite()
+                                        || !p3.is_finite()
+                                    {
+                                        return false
+                                    }
+                                    b.push_cubic([p0, p1, p2, p3])
+                                },
+                            }
+                        }
+                    },
+                    .None => break,
+                }
+            }
+        },
+        .None => {
+            let it = edge_iter(path)
+            loop {
+                match it.next(path) {
+                    .Some(edge) => match edge {
+                        .LineTo(p0, p1) => b.push_line([p0, p1]),
+                        .QuadTo(p0, p1, p2) => {
+                            let points = [p0, p1, p2]
+                            let mono_x: [draw.skia.Point; 5] = [draw.skia.ZERO; 5]
+                            let n = draw.skia.chop.chop_quad_at_y_extrema(points, mut mono_x)
+                            for i in 0..=n {
+                                b.push_quad(mono_x[i * 2..])
+                            }
+                        },
+                        .CubicTo(p0, p1, p2, p3) => {
+                            let points = [p0, p1, p2, p3]
+                            let mono_y: [draw.skia.Point; 10] = [draw.skia.ZERO; 10]
+                            let n = draw.skia.chop.chop_cubic_at_y_extrema(points, mut mono_y)
+                            for i in 0..=n {
+                                b.push_cubic(mono_y[i * 3..])
+                            }
+                        },
+                    },
+                    .None => break,
+                }
+            }
+        },
+    }
+    true
+}
+
+pub fn BasicEdgeBuilder.push_line(mut b: BasicEdgeBuilder, points: [draw.skia.Point; 2]) {
+    match Edge.line_new(points[0], points[1], b.clip_shift) {
+        .Some(edge) => {
+            let combine = if edge.is_vertical() && !b.edges.is_empty() {
+                let n = b.edges.len()
+                if b.edges[n - 1].kind == Kind.Line {
+                    combine_vertical(edge, mut b.edges[n - 1])
+                } else {
+                    Combine.No
+                }
+            } else {
+                Combine.No
+            }
+            match combine {
+                .Total => {
+                    let _ = b.edges.try_pop()
+                },
+                .Partial => {},
+                .No => b.edges.push(edge),
+            }
+        },
+        .None => {},
+    }
+}
+
+pub fn BasicEdgeBuilder.push_quad(mut b: BasicEdgeBuilder, points: [draw.skia.Point]) {
+    match Edge.quad_new(points, b.clip_shift) {
+        .Some(edge) => b.edges.push(edge),
+        .None => {},
+    }
+}
+
+pub fn BasicEdgeBuilder.push_cubic(mut b: BasicEdgeBuilder, points: [draw.skia.Point]) {
+    match Edge.cubic_new(points, b.clip_shift) {
+        .Some(edge) => b.edges.push(edge),
+        .None => {},
+    }
+}
+
+/// The path's edges, in its order; None for fewer than two. `clip` (in pixels, not shifted) cuts
+/// them to it; `shift` is the supersampling's: 2.
+pub fn build_edges(path: draw.skia.Path, clip: Option<draw.skia.IntRect>, shift: i32) -> Option<Vec<Edge>> {
+    let can_cull_to_the_right = false
+    let shifted: Option<ShiftedIntRect> = match clip {
+        .Some(r) => {
+            let s = match ShiftedIntRect.new(r, shift) {
+                .Some(v) => v,
+                .None => return .None,
+            }
+            Option.Some(s)
+        },
+        .None => Option.None,
+    }
+    let builder = BasicEdgeBuilder.new(shift)
+    if !builder.build(path, shifted, can_cull_to_the_right) {
+        return .None
+    }
+    if builder.edges.len() < 2 {
+        return .None
+    }
+    .Some(builder.edges)
+}

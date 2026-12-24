@@ -1,5 +1,8 @@
-- Run cargo as `bin/bullpen-cargo` (`bin/bullpen-cargo test -p bullpen-cli <name>`): plain
-  `cargo` isn't on an agent's PATH. Ask the person before adding a crate.
+- bullpen is Blood, in `blood/`: change that, not the Rust it was ported from (`core/`, `draw/`,
+  `cli/`, `board/`, `web/` but for `web/src/page/`). Read `docs/code.md`, then `blood/PORTING.md`.
+- Run the compiler as `bin/bullpen-blood`, from `blood/` (its `check` and `test FILE`), and
+  cargo as `bin/bullpen-cargo`: neither is on an agent's PATH. Ask the person before adding a
+  package or a crate.
 - Right before `ready` run `python3 tests/run.py --changed`: it runs this repository's checks
   on what your change can affect, and it must pass.
 - Here `--changed` passing is the full suite: cite its line in your summary.

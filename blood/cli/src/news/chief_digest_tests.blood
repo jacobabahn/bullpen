@@ -1,0 +1,71 @@
+/// Tests of chief_digest.blood: one digest grouped by repository, first come first, and who wakes.
+namespace cmd.news.chief_digest
+
+priv fn repo(name: str) -> bp.repo.Repo {
+    bp.repo.Repo { root: "/$name", dir: "/$name", cfg: [], own: Set.new() }
+}
+
+priv fn at(stamp: str) -> bp.timeutil.Stamp needs { bp.Sys } fails { NotFound } {
+    bp.timeutil.parse(stamp) ?? { fail NotFound {} }
+}
+
+priv fn news(repo: bp.repo.Repo, lines: [str]) -> Unread fails { NotFound } {
+    let records: Vec<cmd.news.record.Record> = []
+    for l in lines {
+        records.push(cmd.news.record.parse(l) ?? { fail NotFound {} })
+    }
+    Unread { repo: repo.clone(), start: 0, end: 1, records, chiefs: Set.new() }
+}
+
+priv fn chiefs_news(repo: bp.repo.Repo, lines: [str], chiefs: [str]) -> Unread fails { NotFound } {
+    let records: Vec<cmd.news.record.Record> = []
+    for l in lines {
+        records.push(cmd.news.record.parse(l) ?? { fail NotFound {} })
+    }
+    let ch: Set<str> = Set.new()
+    for c in chiefs { let _ = ch.insert(c.clone()) }
+    Unread { repo: repo.clone(), start: 0, end: 1, records, chiefs: ch }
+}
+
+test "a batch across repositories is one message grouped by repository first come first" {
+    provide { bp.Testing } {
+        let read: Vec<Unread> = []
+        read.push(news(repo("tally"), [
+            "2026-11-15T14:03:00-06:00 [c1] BP-41 ready: bullpen · BP-41 is ready: Retry the import",
+            "2026-11-15T14:04:00-06:00 [c1] BP-44 started: bullpen · BP-44 started",
+        ])?)
+        read.push(chiefs_news(
+            repo("orchard"),
+            ["2026-11-15T14:02:00-06:00 [chief] c1 coordinator-blocked: bullpen · c1 is blocked at a prompt: Allow?"],
+            ["c1"],
+        )?)
+        read.push(news(repo("quiet"), [])?)
+        let said = digest(read, at("2026-11-15T14:05:00-06:00")?) ?? { fail NotFound {} }
+        let lines = bp.rs.lines(said)
+        assert lines.len() > 0 && lines[0].starts_with("bullpen · news from 2 repositories since ")
+        let rest: Vec<str> = []
+        for i in 1..lines.len() { rest.push(lines[i].to_owned()) }
+        assert rest == [
+            "│ orchard: c1 is blocked at a prompt: Allow?",
+            "│ tally: BP-41 is ready: Retry the import",
+            "│ tally: BP-44 started",
+        ]
+        assert first_wake(read) == .Some("2026-11-15T14:02:00-06:00")
+        assert first_wake(read[..1]) is .None
+    }
+}
+
+test "lines that only ride along wake nobody and nothing makes no message" {
+    provide { bp.Testing } {
+        let rides: Vec<Unread> = []
+        rides.push(news(repo("tally"), [
+            "2026-11-15T14:04:00-06:00 [c1] BP-44 started: bullpen · BP-44 started",
+        ])?)
+        assert first_wake(rides) is .None
+        let said = digest(rides, at("2026-11-15T14:05:00-06:00")?) ?? { fail NotFound {} }
+        assert said.starts_with("bullpen · news from 1 repository since ")
+        let quiet: Vec<Unread> = []
+        quiet.push(news(repo("tally"), [])?)
+        assert digest(quiet, at("2026-11-15T14:05:00-06:00")?) is .None
+    }
+}

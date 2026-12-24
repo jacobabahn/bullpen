@@ -1,0 +1,745 @@
+/// Building bullpen's programs from its own checkout: the command line, the board and
+/// bullpen web's server. `build` (install.sh runs it), `_build_board` (the background
+/// build `up` and accept start, given the build lock by fd), their rebuild_if_stale,
+/// and the catch-up of an internal command this build doesn't have yet (catch_up).
+///
+/// bullpen's own checkout (HOME) has one Blood workspace, blood/: core/, draw/ (what
+/// both draw images with), cli/ (the command line, bin/bullpen runs it), board/ and
+/// web/. Each program's source has a hash (its packages', draw's among them), and its
+/// build records the hash it was built from (its stamp). `up`, and an accept in
+/// HOME's own repo, start a build in the background when a source no longer matches. An
+/// accept that merged into another copy of bullpen that runs from its own build starts
+/// that copy's build the same way, run by that copy (rebuild_merged_into). A running
+/// board, or `bullpen web`, sees its program replaced and execs the new one; a command
+/// runs the new build from its next call. A build that fails, or one skipped because the
+/// source has uncommitted changes, is one news line per source hash, and the old program
+/// keeps running. The watcher's periodic check does the same for its own copy
+/// (build_watch.rs).
+namespace cmd.build
+
+const SHARED: [str; 3] = ["blood/workspace.blood", "blood/package.lock", "blood/build"]
+
+/// One of the workspace's programs: its packages, and where its build goes. What runs is
+/// a copy of the compiler's output (installed), renamed into place once it's whole.
+@derive(Copy, Eq)
+pub enum Program {
+    Cli
+    Board
+    Web
+}
+
+pub fn Program.name(p: Program) -> str {
+    match p {
+        .Cli => "bullpen",
+        .Board => "bullpen-board",
+        .Web => "bullpen-web",
+    }
+}
+
+/// The folders its source is in; the page is the server's too, built into it.
+pub fn Program.crates(p: Program) -> Vec<str> {
+    match p {
+        .Cli => ["blood/core", "blood/draw", "blood/cli"].to_vec(),
+        .Board => ["blood/core", "blood/draw", "blood/board"].to_vec(),
+        .Web => ["blood/core", "web/src/page", "blood/web"].to_vec(),
+    }
+}
+
+/// "bullpen's command line", "the board"
+pub fn Program.what(p: Program) -> str {
+    match p {
+        .Cli => "bullpen's command line",
+        .Board => "the board",
+        .Web => "bullpen web",
+    }
+}
+
+priv fn Program.keeps(p: Program) -> str {
+    match p {
+        .Cli => "Commands keep running the old build",
+        .Board => "Boards keep running the old one",
+        .Web => "A running `bullpen web` keeps running the old one",
+    }
+}
+
+/// the news log's task column and kind for its news
+priv fn Program.news_as(p: Program) -> (str, cmd.news.kind.Kind) {
+    match p {
+        .Cli => ("bullpen", .Build),
+        .Board => ("board", .Board),
+        .Web => ("web", .Build),
+    }
+}
+
+pub struct Built {
+    pub failed: Vec<Program> = []
+    pub why: Option<str> = .None
+    pub built: Vec<Program> = []
+}
+
+/// The build folder.
+pub fn target() -> str needs { bp.Sys } { target_in(bp.paths.home()) }
+
+/// The build folder of the copy of bullpen at root (this one's, or the checkout an accept merged into).
+priv fn target_in(root: str) -> str {
+    std.path.join(root, "target")
+}
+
+pub fn build_lock() -> str needs { bp.Sys } { std.path.join(target(), "build.lock") }
+
+pub fn build_log() -> str needs { bp.Sys } { std.path.join(target(), "build.log") }
+
+/// What runs: the compiler's output, copied and renamed into place.
+pub fn Program.installed(p: Program) -> str needs { bp.Sys } {
+    Program.installed_in(p, bp.paths.home())
+}
+
+priv fn Program.installed_in(p: Program, root: str) -> str {
+    std.path.join(target_in(root), Program.name(p))
+}
+
+priv fn Program.made(p: Program) -> str needs { bp.Sys } {
+    std.path.join(std.path.join(target(), "blood"), Program.name(p))
+}
+
+/// {"source": the hash it was built from, "failed": a hash whose build failed,
+/// "skipped": one not built because the source had uncommitted changes}
+priv fn Program.stamp_path(p: Program) -> str needs { bp.Sys } {
+    Program.stamp_path_in(p, bp.paths.home())
+}
+
+priv fn Program.stamp_path_in(p: Program, root: str) -> str {
+    std.path.join(target_in(root), "${Program.name(p)}.json")
+}
+
+pub fn Program.stamp(p: Program) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    Program.stamp_in(p, bp.paths.home())?
+}
+
+pub fn Program.stamp_in(p: Program, root: str) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
+    bp.json.read_obj(Program.stamp_path_in(p, root))? ?? []
+}
+
+/// What its source is, relative to HOME: its folders, and the workspace's files.
+priv fn Program.paths(p: Program) -> Vec<str> {
+    let out: Vec<str> = []
+    for s in SHARED { out.push(s.clone()) }
+    out.append_move(Program.crates(p))
+    out
+}
+
+priv fn Program.files(p: Program, root: str) -> Vec<str> needs { bp.Sys } {
+    let out: Vec<str> = []
+    for rel in Program.paths(p) {
+        let path = std.path.join(root, rel)
+        if bp.files.is_dir(path) {
+            let found: Vec<str> = []
+            walk(path, mut found)
+            found.sort()
+            out.append_move(move found)
+        } else if bp.files.is_file(path) {
+            out.push(path)
+        }
+    }
+    out
+}
+
+/// A hash of its source, by path (tests/support.py's source_hash is the same).
+pub fn Program.source_hash(p: Program) -> str needs { bp.Sys } fails { bp.Fail } {
+    Program.source_hash_in(p, bp.paths.home())?
+}
+
+pub fn Program.source_hash_in(p: Program, root: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let parts: Vec<(str, str)> = []
+    for f in Program.files(p, root) {
+        let rel: str = if f.starts_with(root) {
+            let start = root.len()
+            let at = if start < f.len() && f.byte(start) == '/' { start + 1 } else { start }
+            let part: view str = f[at..]
+            part.to_owned()
+        } else {
+            let part: view str = f
+            part.to_owned()
+        }
+        parts.push((rel, bp.proc.file_hash(f)?))
+    }
+    parts.sort()
+    let map: Vec<bp.json.Field> = []
+    for pair in parts {
+        let (rel, hash) = pair
+        map.push(bp.json.of("$rel", .Str("$hash")))
+    }
+    bp.sha256.hex(std.bytes.of_str(bp.json.dumps_line(.Dict(map))))
+}
+
+/// Does HOME have uncommitted changes to its source (new files too)?
+pub fn Program.dirty(p: Program) -> bool needs { bp.Sys } fails { bp.Fail } {
+    Program.dirty_in(p, bp.paths.home())?
+}
+
+priv fn Program.dirty_in(p: Program, root: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let args: Vec<str> = ["status", "--porcelain", "--"]
+    for rel in Program.paths(p) { args.push(rel.clone()) }
+    let out = bp.proc.git(root, args, false)?
+    out.ok() && !bp.text.strip(out.stdout).is_empty()
+}
+
+/// Its name to start a sentence with: "The board", "bullpen's command line".
+pub fn Program.subject(p: Program) -> str {
+    let what = Program.what(p)
+    if what.starts_with("the ") { bp.text.upper_first(what) } else { "$what" }
+}
+
+/// Set these keys of its stamp (a key set to "" goes).
+priv fn Program.set_stamp(p: Program, key: str, v: str) needs { bp.Sys } fails { bp.Fail } {
+    Program.set_stamp_in(p, bp.paths.home(), key, v)?
+}
+
+priv fn Program.set_stamp_in(p: Program, root: str, key: str, v: str) needs { bp.Sys } fails { bp.Fail } {
+    let st = Program.stamp_in(p, root)?
+    bp.json.set(mut st, key, .Str("$v"))
+    st.retain({ f => bp.json.truthy(f.value) })
+    try { bp.json.write_obj(Program.stamp_path_in(p, root), st)? } catch { e => fail bp.io(e) }
+}
+
+/// Its source is neither what it was built from nor a source whose build failed.
+pub fn Program.stale(p: Program) -> bool needs { bp.Sys } fails { bp.Fail } {
+    Program.stale_in(p, bp.paths.home())?
+}
+
+priv fn Program.stale_in(p: Program, root: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let st = Program.stamp_in(p, root)?
+    let source = Program.source_hash_in(p, root)?
+    bp.json.cloned(st, "source") != .Str("$source") && bp.json.cloned(st, "failed") != .Str("$source")
+}
+
+/// Every file under dir, as Path.rglob("*") finds them: links to folders aren't followed.
+priv fn walk(dir: str, mut out: Vec<str>) needs { bp.Sys } {
+    let entries: Vec<std.sys.DirEntry> = try {
+        std.sys.Fs.list(dir)?
+    } catch {
+        _ => return
+    }
+    for e in entries {
+        let p = std.path.join(dir, e.name)
+        if e.kind is .Dir {
+            walk(p, mut out)
+        } else if bp.files.is_file(p) {
+            out.push(p)
+        }
+    }
+}
+
+/// The programs HOME has the source of. In the background (`up`, accept), not the board
+/// when BULLPEN_BOARD names a board of the person's own choosing.
+pub fn programs(background: bool) -> Vec<Program> needs { bp.Sys } {
+    programs_in(bp.paths.home(), background)
+}
+
+priv fn programs_in(h: str, background: bool) -> Vec<Program> needs { bp.Sys } {
+    if !bp.files.exists(std.path.join(h, "blood/workspace.blood")) { return [] }
+    let own_board = if bp.Env.var("BULLPEN_BOARD") is .Some(b) { !b.is_empty() } else { false }
+    let out: Vec<Program> = []
+    for p in [Program.Cli, Program.Board, Program.Web] {
+        let crates = Program.crates(p)
+        let leaf = crates[crates.len() - 1]
+        if !bp.files.exists(std.path.join(std.path.join(h, leaf), "package.blood")) { continue }
+        if background && own_board && p == .Board { continue }
+        out.push(p)
+    }
+    out
+}
+
+/// A test's fixture (tests/support.py) sets BULLPEN_NO_BUILD:
+/// bullpen never builds, or takes the build lock in, the checkout it runs from.
+pub fn no_build() -> bool needs { bp.Sys } {
+    bp.Env.var("BULLPEN_NO_BUILD") is .Some(v) && !v.is_empty()
+}
+
+const NO_BUILD: str = "builds are off here (BULLPEN_NO_BUILD is set: a test's fixture)"
+
+/// The build lock's open file, locked, or None when another build holds it (wait=false).
+priv fn lock_build(wait: bool) -> Option<bp.lock.Held> needs { bp.Sys } fails { bp.Fail } {
+    try { bp.lock.take(build_lock(), wait)? } catch { e => fail bp.io(e) }
+}
+
+/// Write the build's pid in the lock file it holds, for a call that waits on it to name.
+priv fn mark(fd: i32, pid: u32) needs { bp.Sys } fails { bp.Fail } {
+    let held = bp.lock.known(fd)
+    let put: Result<(), std.sys.IoError> = try held.put("$pid\n")
+    let _ = bp.lock.number(move held) // still held: whoever gave the number lets go of it
+    if put is .Err(e) { fail bp.io(e) }
+}
+
+/// The pid in the lock file, when that process is running: the build that holds it.
+pub fn holder() -> Option<i32> needs { bp.Sys } {
+    let text: Option<str> = try { .Some(std.sys.Fs.read_text(build_lock())?) } catch { _ => .None }
+    let .Some(given) = text else { return .None }
+    let n = std.num.parse_i64(bp.text.strip(given)) ?? { return .None }
+    if n <= 0 || n > 2147483647 { return .None }
+    let pid = n.to_i32()
+    // signal 0 only asks whether the process is there
+    let alive: Result<(), std.os.Errno> = try std.sys.Process.kill(pid.to_u64(), 0)
+    if alive is .Ok(_) { .Some(pid) } else { .None }
+}
+
+/// How long a call waits for a build that's running before it says it's stuck (the tests set it).
+priv fn build_wait() -> f64 needs { bp.Sys } {
+    let given = bp.Env.var("BULLPEN_BUILD_WAIT") ?? { return 600.0 }
+    std.num.parse_f64(given) ?? 600.0
+}
+
+/// The build lock, once the build that's running is done: never longer than build_wait().
+/// Past it, the build is stuck (or its holder isn't building): say so.
+priv fn wait_for_build() -> bp.lock.Held needs { bp.Sys } fails { bp.Fail } {
+    let wait = build_wait()
+    let deadline = std.sys.Clock.now() + (wait * 1000000000.0).to_u64()
+    loop {
+        if lock_build(false)? is .Some(lock) { return lock }
+        if std.sys.Clock.now() > deadline {
+            let who: str = ""
+            let stop: str = "stop it"
+            if holder() is .Some(pid) {
+                who = " (pid $pid)"
+                stop = "stop it (`kill $pid`)"
+            }
+            let secs = ""
+            secs.push_f64_shortest_compact(wait)
+            let log = build_log()
+            let message = "the build that's running$who still isn't done after ${secs}s: if it's stuck, $stop"
+            message.push(" and run this again (log: $log)")
+            fail bp.said(message)
+        }
+        std.time.sleep(std.time.millis(100))
+    }
+}
+
+/// Is a build running (holding the lock)?
+pub fn building() -> bool needs { bp.Sys } fails { bp.Fail } {
+    if no_build() || !bp.files.exists(build_lock()) { return false }
+    if lock_build(false)? is .Some(held) {
+        bp.lock.release(move held)
+        return false
+    }
+    true
+}
+
+priv fn names(progs: [Program]) -> str {
+    let out: Vec<str> = []
+    for p in progs { out.push("${Program.what(p)}") }
+    std.text.join(out, " and ")
+}
+
+/// `up`: when a program's source isn't what it was built from, build it in the
+/// background. Says what it started; never fails.
+pub fn rebuild_if_stale(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    checked(try start_rebuild(repo, bp.paths.home()))
+}
+
+priv fn checked(started: Result<Option<str>, bp.Fail>) -> Option<str> needs { bp.Sys } {
+    match started {
+        .Ok(said) => if said is .Some(s) { .Some("$s") } else { .None },
+        .Err(e) => {
+            cmd.lines.eprintln("bullpen: couldn't check bullpen's build: $e")
+            .None
+        },
+    }
+}
+
+/// Is root a copy of bullpen that runs from its own build: the entry (bin/bullpen), the
+/// workspace's source, and a command line built there before (target/bullpen)? A clone
+/// of bullpen's source that was never built or installed isn't one.
+pub fn runs_itself(root: str) -> bool needs { bp.Sys } {
+    if !bp.files.is_file(std.path.join(root, "bin/bullpen")) { return false }
+    if !programs_in(root, false).contains(.Cli) { return false }
+    executable(Program.installed_in(.Cli, root))
+}
+
+/// Accept, after a merge into repo: when the checkout merged into is a copy of bullpen
+/// that runs from its own build (this one, or another: runs_itself), its programs are
+/// rebuilt in the background when their source changed, by its own bullpen. This copy
+/// isn't rebuilt for a merge into another. Says what it started; never fails.
+pub fn rebuild_merged_into(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
+    let root: str = try {
+        std.sys.Fs.resolve(repo.root)?
+    } catch {
+        _ => "${repo.root}"
+    }
+    let home = bp.paths.home()
+    let home_real: str = try {
+        std.sys.Fs.resolve(home)?
+    } catch {
+        _ => "$home"
+    }
+    if root == home_real { return rebuild_if_stale(repo) }
+    if !runs_itself(root) { return .None }
+    if checked(try start_rebuild(repo, root)) is .Some(said) {
+        .Some("$said: $root, this repository's own copy of bullpen")
+    } else {
+        .None
+    }
+}
+
+/// Start the background build of the copy of bullpen at root (this one, or the checkout
+/// an accept merged into): root's own bullpen builds it, holding root's build lock.
+pub fn start_rebuild(repo: bp.repo.Repo, root: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    if no_build() { return .None }
+    let stale: Vec<Program> = []
+    for p in programs_in(root, true) {
+        if !Program.stale_in(p, root)? { continue } // current, or its build failed already: doctor says so
+        if Program.dirty_in(p, root)? {
+            let src = Program.source_hash_in(p, root)?
+            let st = Program.stamp_in(p, root)?
+            let same = bp.json.get(st, "skipped") is .Some(.Str(s)) && s == src
+            if !same {
+                Program.set_stamp_in(p, root, "skipped", src)?
+                let crates = std.text.join(Program.crates(p), ", ")
+                let text: str = ""
+                text.push("${Program.subject(p)} wasn't rebuilt: $root has uncommitted changes to $crates, ")
+                text.push("and a build would take them in. ${Program.keeps(p)}. ")
+                text.push("Tell the person: once they are committed or dropped, `bullpen up` builds it ")
+                text.push("(or `bullpen build`, as they are).")
+                say(repo, p, text)?
+            }
+            continue
+        }
+        stale.push(p)
+    }
+    if stale.is_empty() { return .None }
+    let lock_path = std.path.join(target_in(root), "build.lock")
+    let lock = (try { bp.lock.take(lock_path, false)? } catch { e => fail bp.io(e) }) ?? { return .None }
+    let fd = bp.lock.number(move lock)
+    {
+        let closing = bp.lock.known(fd)
+        // the job keeps it; this command's copy closes here
+        defer bp.lock.release(move closing)
+        let log = std.path.join(repo.dir, "jobs.log")
+        let job = cmd.jobs.Job {
+            argv: [std.path.join(root, "bin/bullpen"), "_build_board", "--lock-fd", "$fd"],
+            cwd: repo.root.clone(),
+            log,
+            what: "Rebuilding ${names(stale)}",
+            pass_fds: [fd],
+        }
+        mark(fd, std.sys.Process.pid())?
+        if cmd.jobs.background(job, false) is .Some(pid) {
+            mark(fd, pid.to_u32())?
+        }
+    }
+    let their = if stale.len() > 1 { "their source" } else { "its source" }
+    let boards: str = if stale.contains(.Board) && stale.contains(.Web) {
+        "; running boards and `bullpen web` reload when it's done"
+    } else if stale.contains(.Board) {
+        "; running boards reload when it's done"
+    } else if stale.contains(.Web) {
+        "; a running `bullpen web` reloads when it's done"
+    } else {
+        ""
+    }
+    .Some("rebuilding ${names(stale)} in the background ($their changed)$boards")
+}
+
+/// A program's news: for every coordinator.
+pub fn say(repo: bp.repo.Repo, p: Program, text: str) needs { bp.Sys } fails { bp.Fail } {
+    let (tid, kind) = Program.news_as(p)
+    let task: Vec<bp.json.Field> = [bp.json.of("id", .Str("$tid"))]
+    cmd.news.news(repo, task, kind, text, cmd.news.Opts { everyone: true })?
+}
+
+/// The one lookup of the compiler every build uses (bin/bullpen-blood): it runs the Blood that
+/// blood/package.lock names, and when there's none says what it tried.
+pub fn bullpen_blood() -> str needs { bp.Sys } {
+    std.path.join(std.path.join(bp.paths.home(), "bin"), "bullpen-blood")
+}
+
+/// What bin/bullpen-blood says when there's none: its stderr line starts with it.
+const NO_BLOOD: str = "bullpen-blood: no Blood works here"
+
+priv fn executable(p: str) -> bool needs { bp.Sys } { bp.runnable(p) }
+
+/// Build these programs (blood/build), its output appended to log: Ok, or why not.
+priv fn run_blood(log: std.os.Fd, progs: [Program], nice: bool) -> Result<(), str>
+    needs { bp.Sys } fails { bp.Fail } {
+    let argv: Vec<str> = [std.path.join(bp.paths.home(), "blood/build")]
+    for p in progs { argv.push(Program.name(p)) }
+    let run_argv: Vec<str> = []
+    if nice {
+        run_argv.push("nice")
+        for a in argv { run_argv.push(a.clone()) }
+    } else {
+        for a in argv { run_argv.push(a.clone()) }
+    }
+    let proc = bp.proc.run_with(run_argv, .Some(bp.paths.home()), .None, false)?
+    let header = "$ ${std.text.join(argv, " ")}\n${proc.stdout}${proc.stderr}"
+    try { std.sys.Fs.write_all(log, header)? } catch { e => fail bp.io(e) }
+    if proc.ok() { return .Ok(()) }
+    let out = "${proc.stdout}${proc.stderr}"
+    let lines: Vec<str> = []
+    for l in bp.text.splitlines(out) {
+        let s: view str = bp.text.strip(l)
+        if !s.is_empty() { lines.push(l.to_owned()) }
+    }
+    let none_here: Option<str> = .None
+    for l in lines {
+        if l.starts_with(NO_BLOOD) {
+            none_here = .Some(l.clone())
+            break
+        }
+    }
+    if none_here is .Some(none) {
+        let tail: view str = none["bullpen-blood: ".len()..]
+        return .Err(bp.text.strip(tail).to_owned())
+    }
+    let err_line: Option<str> = .None
+    for l in lines {
+        if l.starts_with("error") || l.contains("] rejected ") {
+            err_line = .Some(l.clone())
+            break
+        }
+    }
+    if err_line is .None && !lines.is_empty() {
+        err_line = .Some(lines[lines.len() - 1].clone())
+    }
+    let err: str = if err_line is .Some(l) {
+        bp.text.strip(l).to_owned()
+    } else {
+        "exit ${proc.code}"
+    }
+    .Err("the build failed: $err")
+}
+
+/// Build these programs and put them in place. In the background, it builds only the
+/// ones whose source still needs it and has no uncommitted changes.
+pub fn build(progs: Vec<Program>, background: bool, nice: bool) -> Built needs { bp.Sys } fails { bp.Fail } {
+    let chosen: Vec<Program> = []
+    if background {
+        for p in progs {
+            if Program.stale(p)? && !Program.dirty(p)? { chosen.push(p) }
+        }
+    } else {
+        for p in progs { chosen.push(p) }
+    }
+    if chosen.is_empty() { return Built { failed: [], why: .None, built: [] } }
+    let srcs: Vec<str> = []
+    for p in chosen { srcs.push(Program.source_hash(p)?) }
+    bp.files.make_dirs(target())?
+    let log_fd = try {
+        std.sys.Fs.open_mode_os(std.path.OsPath.from_str(build_log()), .Truncate, 0o666)?
+    } catch {
+        e => fail bp.io(e)
+    }
+    defer std.sys.Fs.close_quiet(move log_fd)
+    let start = "${bp.timeutil.iso_now()} building ${names(chosen)} from ${bp.paths.home()}\n"
+    try { std.sys.Fs.write_all(log_fd, start)? } catch { e => fail bp.io(e) }
+    let res = run_blood(log_fd, chosen, nice)?
+    if res.is_ok() {
+        for p in chosen {
+            if !executable(Program.made(p)) {
+                res = .Err("it made no ${Program.made(p)}")
+                break
+            }
+        }
+    }
+    if res is .Err(why) {
+        try { std.sys.Fs.write_all(log_fd, "failed: $why\n")? } catch { e => fail bp.io(e) }
+        for i in 0..chosen.len() {
+            let p = chosen[i]
+            let src = srcs[i]
+            Program.set_stamp(p, "failed", src)?
+        }
+        return Built { failed: chosen, why: .Some(why), built: [] }
+    }
+    for i in 0..chosen.len() {
+        let p = chosen[i]
+        let src = srcs[i]
+        let tmp = std.path.join(target(), ".${Program.name(p)}.${std.sys.Process.pid()}")
+        try { std.sys.Fs.copy_file(Program.made(p), tmp)? } catch { e => fail bp.io(e) }
+        let installed = Program.installed(p)
+        bp.files.rename(tmp, installed)?
+        let stamp: Vec<bp.json.Field> = [bp.json.of("source", .Str("$src"))]
+        try { bp.json.write_obj(Program.stamp_path(p), stamp)? } catch { e => fail bp.io(e) }
+        try { std.sys.Fs.write_all(log_fd, "built $installed\n")? } catch { e => fail bp.io(e) }
+    }
+    Built { failed: [], why: .None, built: chosen }
+}
+
+/// `build`: build bullpen's command line, the board and bullpen web now, whatever their source
+/// holds (install.sh runs this).
+pub fn cmd_build(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let _ = cmd.args.Args.parse("build", argv, [])?
+    if no_build() { fail bp.said(NO_BUILD) }
+    let progs = programs(false)
+    if progs.is_empty() { fail bp.said("${bp.paths.home()} has no blood/workspace.blood: nothing to build") }
+    let lock = (try { bp.lock.take(build_lock(), false)? } catch { e => fail bp.io(e) }) ?? {
+        bp.println("another build of bullpen is running: waiting for it")
+        wait_for_build()?
+    }
+    let fd = bp.lock.number(move lock)
+    let done = {
+        let closing = bp.lock.known(fd)
+        defer bp.lock.release(move closing)
+        mark(fd, std.sys.Process.pid())?
+        build(progs, false, false)?
+    }
+    if done.why is .Some(why) {
+        let were = if done.failed.len() > 1 { "weren't" } else { "wasn't" }
+        let log = build_log()
+        fail bp.said("${names(done.failed)} $were built: $why (log: $log)")
+    }
+    for p in done.built {
+        bp.println("built ${Program.what(p)}: ${Program.installed(p)}")
+    }
+    watcher_after(done.built)
+    0
+}
+
+const BUILD_BG: [cmd.args.Arg; 1] = [cmd.args.value("--lock-fd", "LOCK_FD", cmd.args.SUPPRESS)]
+
+/// `_build_board`: `up` or accept started this, holding the build lock for it
+/// (--lock-fd), which it keeps until it's done, news included.
+pub fn cmd_build_bg(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_build_board", argv, BUILD_BG)?
+    let v = a.opt("--lock-fd") ?? {
+        return cmd.args.usage_error(
+            "_build_board",
+            BUILD_BG,
+            "the following arguments are required: --lock-fd",
+        )?
+    }
+    let n = std.num.parse_i64(bp.text.strip(v)) ?? {
+        return cmd.args.usage_error(
+            "_build_board",
+            BUILD_BG,
+            "argument --lock-fd: invalid int value: '$v'",
+        )?
+    }
+    if n < -2147483648 || n > 2147483647 {
+        return cmd.args.usage_error(
+            "_build_board",
+            BUILD_BG,
+            "argument --lock-fd: invalid int value: '$v'",
+        )?
+    }
+    let fd = n.to_i32()
+    let ok_fd: Result<i32, std.os.Errno> = try std.os.Libc.fcntl(fd, 1, 0)
+    if ok_fd is .Err(_) { fail bp.said("[Errno 9] Bad file descriptor: $fd") }
+    // the fd was passed to this program to own: the build lock, held for it
+    let _lock = std.os.from_raw(fd)
+    defer std.sys.Fs.close_quiet(move _lock)
+    let progs = programs(true)
+    let done: Built = try { build(progs, true, false)? } catch {
+        e => {
+            let failed: Vec<Program> = []
+            for p in progs {
+                let stale_res: Result<bool, bp.Fail> = try Program.stale(p)
+                let stale = if stale_res is .Ok(v) { v } else { true }
+                if stale {
+                    let src_res: Result<str, bp.Fail> = try Program.source_hash(p)
+                    if src_res is .Ok(src) {
+                        let _ = try Program.set_stamp(p, "failed", src)
+                    }
+                    failed.push(p)
+                }
+            }
+            Built { failed, why: .Some("$e"), built: [] }
+        },
+    }
+    watcher_after(done.built)
+    if done.failed.is_empty() { return 0 }
+    let repo: bp.repo.Repo = try {
+        bp.repo.Repo.new(bp.repo.repo_root()?)?
+    } catch {
+        _ => return 1
+    }
+    let why = done.why ?? ""
+    for p in done.failed {
+        let log = build_log()
+        let text: str = ""
+        text.push("${Program.subject(p)} wasn't rebuilt: $why. ${Program.keeps(p)}. Log: $log. ")
+        text.push("Tell the person: once it is fixed, `bullpen build` builds it.")
+        say(repo, p, text)?
+    }
+    1
+}
+
+/// A call for an internal command (a job's, or the watcher's from a newer watch.lua)
+/// this build doesn't have, when the build is older than its source: the window between
+/// an accept's merge and its new build, or a build that never ran. Wait for the build
+/// that's running (never for ever), or build what's stale now, then run the call again
+/// with the new build (exec, so the pid stays). Returns only when it can't: Ok(true)
+/// when the build is behind its source (the call isn't in this build), Ok(false) when
+/// the build is its source's (the name is simply unknown). A person's command gets the
+/// unknown-command line at once: a typo never sets off a build.
+pub fn catch_up(argv: [str]) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let name = argv[0]
+    if no_build() || !name.starts_with("_") || !programs(false).contains(.Cli) ||
+        !executable(Program.installed(.Cli)) {
+        return false
+    }
+    let source = Program.source_hash(.Cli)?
+    let st = Program.stamp(.Cli)?
+    if bp.json.get(st, "source") is .Some(.Str(v)) && v == source { return false }
+    let me = "${std.sys.Process.pid()}"
+    if (bp.json.get(st, "failed") is .Some(.Str(v)) && v == source) ||
+        (bp.Env.var("BULLPEN_CAUGHT_UP") is .Some(v) && v == me) {
+        return true
+    }
+    let was_stat = try {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(Program.installed(.Cli)))?
+    } catch {
+        e => fail bp.io(e)
+    }
+    let was = was_stat.inode // a new build is a new file (renamed into place)
+    let lock = (try { bp.lock.take(build_lock(), false)? } catch { e => fail bp.io(e) }) ?? {
+        cmd.lines.eprintln("bullpen: `$name` is in the build that's running: waiting for it")
+        wait_for_build()?
+    }
+    let fd = bp.lock.number(move lock)
+    {
+        let closing = bp.lock.known(fd)
+        defer bp.lock.release(move closing)
+        if Program.stale(.Cli)? && !Program.dirty(.Cli)? {
+            cmd.lines.eprintln(
+                "bullpen: `$name` is newer than this build: building it first (log: ${build_log()})",
+            )
+            mark(fd, std.sys.Process.pid())?
+            let done = build(programs(true), true, false)?
+            watcher_after(done.built)
+            if done.failed.contains(.Cli) { return true }
+        }
+    }
+    let st_after = Program.stamp(.Cli)?
+    let source_after = Program.source_hash(.Cli)?
+    let built = bp.json.get(st_after, "source") is .Some(.Str(v)) && v == source_after
+    let now_stat = try {
+        std.sys.Fs.stat_follow_os(std.path.OsPath.from_str(Program.installed(.Cli)))?
+    } catch {
+        e => fail bp.io(e)
+    }
+    if now_stat.inode == was || !built { return true } // no new build: it would say the same again
+    bp.Env.put("BULLPEN_CAUGHT_UP", .Some("$me"))
+    let bin = bp.paths.self_bin()
+    let again: Vec<str> = [bin.clone()]
+    for a in argv { again.push(a.clone()) }
+    let code = bp.exec(bin, again)
+    fail bp.said("couldn't run $bin: ${bp.io_text(std.sys.io_of(code, bin))}")
+}
+
+/// What a call for a command this build doesn't have says, when the build is behind its source.
+pub fn not_in_build(name: str) -> str needs { bp.Sys } {
+    let st_res: Result<Vec<bp.json.Field>, bp.Fail> = try Program.stamp(.Cli)
+    let failed = if st_res is .Ok(st) { bp.json.has(st, "failed") } else { false }
+    let log: str = ""
+    if failed { log = " (its last build failed: ${build_log()})" }
+    "bullpen: `$name` isn't in this build of bullpen: rebuild it with `bullpen build`$log"
+}
+
+/// A new command line: a running watcher is replaced, so it runs the new build.
+priv fn watcher_after(built: [Program]) needs { bp.Sys } {
+    for p in built {
+        if p == .Cli {
+            cmd.watcher.restart_watcher()
+            break
+        }
+    }
+}

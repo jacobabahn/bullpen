@@ -1,0 +1,120 @@
+/// `bullpen doctor --all-repos --json` for the Health panel (docs/prd/mission-web.md,
+/// decision 38): run in the background, one at a time, at most every 10 minutes while the
+/// panel is wanted, and at once on "Check now". What it found is kept as lines, its FAIL
+/// and WARN checks with their fix, until the next run says otherwise.
+namespace web.mission.doctor
+
+pub const EVERY: u64 = 600_000_000_000
+
+pub struct Run {
+    /// when it last began (std.sys.Clock.now)
+    pub started: Option<u64> = .None
+    pub running: bool = false
+    pub at: Option<str> = .None
+    pub lines: Vec<bp.json.Value> = []
+    pub error: Option<str> = .None
+}
+
+pub shareable service Doctor default Doctor.Live {
+    fn last() -> Run;
+    /// Run it now (`due`: only when it's time): false when it already runs, or it isn't.
+    fn begin(now: u64, due: bool) -> bool;
+    fn end(at: str, found: Result<Vec<bp.json.Value>, str>);
+}
+
+pub layer Doctor.Live: Doctor {
+    let run: std.sync.Mutex<Run> = std.sync.Mutex.new(Run {})
+    fn last() -> Run { run.with { mut r => r.clone() } }
+    fn begin(now: u64, due: bool) -> bool {
+        run.with { mut r =>
+            if r.running || (due && r.started is .Some(s) && now - s < EVERY) { return false }
+            r.running = true
+            r.started = .Some(now)
+            true
+        }
+    }
+    fn end(at: str, found: Result<Vec<bp.json.Value>, str>) {
+        run.with { mut r =>
+            r.running = false
+            r.at = .Some(at.clone())
+            match found {
+                .Ok(lines) => {
+                    r.lines = lines.clone()
+                    r.error = .None
+                },
+                .Err(e) => { r.error = .Some(e.clone()) },
+            }
+        }
+    }
+}
+
+pub fn when_due() needs { web.Web } {
+    if Doctor.begin(std.sys.Clock.now(), true) { web.crew.Crew.give(.Doctor) }
+}
+
+pub fn run_now() needs { web.Web } {
+    if Doctor.begin(std.sys.Clock.now(), false) { web.crew.Crew.give(.Doctor) }
+}
+
+/// Run it, and keep what it found: a job of the crew's.
+pub fn work() needs { web.Web } {
+    let found: Result<Vec<bp.json.Value>, str> = match (try doctor()) {
+        .Ok(l) => .Ok(l),
+        .Err(e) => .Err(std.text.show(e)),
+    }
+    Doctor.end(bp.timeutil.iso_now(), found)
+}
+
+priv fn doctor() -> Vec<bp.json.Value> needs { web.Web } fails { bp.Fail } {
+    let ran = try { web.ran(web.state(), ["doctor", "--all-repos", "--json"])? } catch {
+        e => fail bp.said("couldn't run bullpen doctor: ${bp.io_text(e)}"),
+    }
+    match (try bp.json.parse(ran.out)) {
+        .Ok(v) => lines(v),
+        .Err(_) => fail bp.said("bullpen doctor said no JSON: ${bp.rs.trim(ran.err)}"),
+    }
+}
+
+/// What `bullpen doctor --json` found, as the panel's lines: its FAIL and WARN checks.
+pub fn lines(doctor: bp.json.Value) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    if bp.json.in_(doctor, "shared") is .Some(.List(checks)) {
+        for c in checks {
+            if check_line(.Null, c) is .Some(line) { out.push(line) }
+        }
+    }
+    if bp.json.in_(doctor, "repos") is .Some(.List(repos)) {
+        for r in repos {
+            let repo: bp.json.Value = match r {
+                .Dict(o) => bp.json.cloned(o, "name"),
+                _ => .Null,
+            }
+            if bp.json.in_(r, "checks") is .Some(.List(checks)) {
+                for c in checks {
+                    if check_line(repo, c) is .Some(line) { out.push(line) }
+                }
+            }
+        }
+    }
+    out
+}
+
+priv fn check_line(repo: bp.json.Value, c: bp.json.Value) -> Option<bp.json.Value> {
+    if c is .Dict(o) {
+        let level: str = match bp.json.at(o, "state") {
+            .Some(.Str(s)) if s == "fail" || s == "warn" => s.clone(),
+            _ => return .None,
+        }
+        let name = bp.json.s(o, "name")
+        let text = bp.json.s(o, "text")
+        .Some(.Dict([
+            bp.json.of("level", .Str(level)),
+            bp.json.of("kind", .Str("doctor")),
+            bp.json.of("repo", repo.clone()),
+            bp.json.of("id", .Null),
+            bp.json.of("text", .Str("$name: $text")),
+        ]))
+    } else {
+        .None
+    }
+}

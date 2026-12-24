@@ -1,0 +1,87 @@
+/// Tests of nudge.blood.
+namespace cmd.chief.nudge
+
+const NOW: str = "2026-12-03T20:30:00Z"
+
+priv fn at(t: str) -> bp.timeutil.Stamp needs { bp.Sys } {
+    bp.timeutil.parse(t) ?? { bp.timeutil.Stamp { ns: 0, offset: 0 } }
+}
+
+priv fn asked(at: str, line: str, nudged: bool) -> cmd.chief.waits.Asked {
+    cmd.chief.waits.Asked { at: at.clone(), line: line.clone(), nudged }
+}
+
+priv fn pane(state: str, age: f64) -> cmd.host.State {
+    cmd.host.State { state: state.clone(), kind: "", msg: "", age: .Some(age) }
+}
+
+priv fn quiet(since: str) -> Option<Quiet> needs { bp.Sys } { .Some(Quiet { since: at(since), turn_ended: .None }) }
+
+test "a message is due once it and the quiet are ten minutes old and only once" {
+    provide { bp.Testing } {
+        let list = [
+            asked("2026-12-03T20:15:00Z", "old", false),
+            asked("2026-12-03T20:15:00Z", "nudged already", true),
+            asked("2026-12-03T20:25:00Z", "new", false),
+        ]
+        assert due(list, quiet("2026-12-03T20:19:00Z"), at(NOW)) == [0u64]
+        assert due(list, quiet("2026-12-03T20:21:00Z"), at(NOW)).is_empty()
+        assert due(list, .None, at(NOW)).is_empty()
+    }
+}
+
+test "only a message a turn ended after is due when its turn end is all there is" {
+    provide { bp.Testing } {
+        let list = [
+            asked("2026-12-03T20:05:00Z", "before its turn ended", false),
+            asked("2026-12-03T20:12:00Z", "after it", false),
+        ]
+        let end = at("2026-12-03T20:10:00Z")
+        assert due(list, .Some(Quiet { since: end, turn_ended: .Some(end) }), at("2026-12-03T20:40:00Z")) == [0u64]
+    }
+}
+
+test "quiet is from the latest of its pane's idle, its last turn's end and its conversation's last write" {
+    provide { bp.Testing } {
+        let now = at(NOW)
+        let turn: Option<bp.timeutil.Stamp> = .Some(at("2026-12-03T20:00:00Z"))
+        let idle = pane("idle", 900.0)
+        assert quiet_since(.Some(idle.clone()), false, [turn, .None], now) == quiet("2026-12-03T20:15:00Z")
+        assert quiet_since(.Some(idle.clone()), false, [.None, .None], now) == quiet("2026-12-03T20:15:00Z")
+        let written: Option<bp.timeutil.Stamp> = .Some(at("2026-12-03T20:20:00Z"))
+        assert quiet_since(.Some(idle.clone()), false, [turn, written], now) == quiet("2026-12-03T20:20:00Z")
+        assert quiet_since(.Some(pane("shell", 60.0)), false, [turn, .None], now) == quiet("2026-12-03T20:29:00Z")
+        for state in ["working", "blocked", "gone"] {
+            assert quiet_since(.Some(pane(state, 900.0)), false, [turn, .None], now) is .None
+        }
+        assert quiet_since(.None, false, [turn, .None], now) is .None
+    }
+}
+
+test "an antigravity pane that works is quiet only after a turn end and its conversation still" {
+    provide { bp.Testing } {
+        let now = at(NOW)
+        let end = at("2026-12-03T20:00:00Z")
+        let turn: Option<bp.timeutil.Stamp> = .Some(end)
+        let after = quiet_since(.Some(pane("working", 5.0)), true, [turn, .None], now)
+        assert after == .Some(Quiet { since: end, turn_ended: turn })
+        assert quiet_since(.Some(pane("working", 5.0)), true, [.None, turn], now) is .None
+        let late: Option<bp.timeutil.Stamp> = .Some(at("2026-12-03T20:28:00Z"))
+        let busy = quiet_since(.Some(pane("working", 5.0)), true, [turn, late], now)
+        assert busy is .Some(b) && b.since.ns == at("2026-12-03T20:28:00Z").ns
+        assert due([asked("2026-12-03T19:50:00Z", "look at BP-3", false)], busy, now).is_empty()
+        assert due([asked("2026-12-03T20:05:00Z", "look at BP-3", false)], after, now).is_empty()
+    }
+}
+
+test "the reminder says how to answer and the chief hears what came of it" {
+    let lines = ["look at BP-3"]
+    let r = reminder(lines)
+    assert r.starts_with("bullpen · The chief's message \"look at BP-3\" still waits")
+    assert r.contains("`bullpen say --chief \"...\"`")
+    let want = "c1 has been quiet for 10 minutes without answering your message \"look at BP-3\": bullpen reminded it, "
+        .concat("once, to answer with `say --chief`")
+    assert for_the_chief("c1", lines, .None) == want
+    let two = for_the_chief("c1", ["a", "b"], .Some("its pane is gone"))
+    assert two.ends_with("your messages \"a\" and \"b\", and bullpen couldn't remind it: its pane is gone")
+}

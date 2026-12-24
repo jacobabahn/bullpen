@@ -1,0 +1,208 @@
+/// bullpen's background jobs: the push, the build, an auto-accept, a
+/// tour, a gone coordinator's look. Each is started so that it outlives the command and
+/// the pane it runs in, with its output in a log (the repo's jobs.log) and its failure
+/// in the news.
+///
+/// A command often runs in an agent's pane (Claude Code's Bash tool), and may close that
+/// pane last. When a pane's program ends, it kills the whole tree of the command it ran,
+/// by parent: a new session isn't enough, a job that is still the command's child dies
+/// with it (BP-118). So a job is started by a supervisor that leaves the command's tree
+/// at once (a double fork: its parent exits, and init adopts it), runs the job with its
+/// output in the log, and says a failure the job didn't say itself. Never start a job
+/// with a bare detached spawn.
+namespace cmd.jobs
+
+/// The log is cut to its last half past this.
+const LOG_MAX: u64 = 256 * 1024
+
+pub struct Job {
+    pub argv: Vec<str>
+    pub cwd: str
+    pub log: str
+    /// "Pushing main to backup": its failure is "<what> failed: …"
+    pub what: str
+    /// the task it is for: its failure is news to that task's coordinator
+    pub task: Option<str> = .None
+    /// open fds the job keeps (a lock it holds for the command)
+    pub pass_fds: Vec<i32> = []
+}
+
+/// Start the job: it outlives this command and its pane. Its output goes to its log;
+/// if it fails without saying so (it was killed, or it ended non-zero with output),
+/// "<what> failed: …" is news. A job that says its own failure (in the news) prints
+/// nothing and exits 1. wait (the tests): run it here and wait for it. Returns the
+/// job's pid, or None.
+pub fn background(job: Job, wait: bool) -> Option<i64> needs { bp.Sys } {
+    if wait { return supervise(job, .None) }
+    let ends = std.sys.PipePair { read: -1, write: -1 }
+    if bp.LibC.pipe(mut ends) != 0 { return .None }
+    close_on_exec(ends.read, true)
+    close_on_exec(ends.write, true)
+    let status = std.sys.SpawnStatus { value: 0 }
+    // the command line runs on one thread, so the child has all of it; it leaves by exit_now,
+    // never back into the command's code
+    let pid = bp.LibC.fork()
+    if pid == 0 {
+        std.sys.close_raw(ends.read)
+        let _ = bp.LibC.setsid()
+        if bp.LibC.fork() != 0 { bp.LibC.exit_now(0) }
+        quiet()
+        let _ = supervise(job, .Some(ends.write))
+        bp.LibC.exit_now(0)
+    }
+    std.sys.close_raw(ends.write)
+    if pid > 0 { let _ = bp.LibC.waitpid(pid, mut status, 0) }
+    let from = std.os.from_raw(ends.read)
+    let said = std.bytes.Bytes.new()
+    while (try std.sys.Fs.read_some(from, mut said)) is .Ok(n) && n > 0 {}
+    std.sys.Fs.close_quiet(move from)
+    let text = bp.rs.lossy(said)
+    let pid: Option<i64> = try std.num.parse_i64(bp.text.strip(text))
+    pid
+}
+
+/// Whether what this process starts is without its fd.
+priv fn close_on_exec(fd: i32, on: bool) needs { bp.Sys } {
+    let _ = try std.os.Libc.fcntl(fd, std.os.F_SETFD, if on { std.os.FD_CLOEXEC } else { 0 })
+}
+
+/// The supervisor's stdin, stdout and stderr away from the pane's terminal.
+priv fn quiet() needs { bp.Sys } {
+    let null = try { std.os.into_raw(std.os.open("/dev/null", std.os.O_RDWR, 0)?) } catch { _ => return }
+    for fd in 0..3i32 { let _ = bp.LibC.dup2(null, fd) }
+    std.sys.close_raw(null)
+}
+
+/// Run the job, its output appended to its log; say its failure. tell: a pipe to write
+/// its pid to.
+priv fn supervise(job: Job, tell: Option<i32>) -> Option<i64> needs { bp.Sys } {
+    let log = job.log
+    if std.path.parent_view(log) is .Some(dir) { let _ = try std.sys.Fs.make_dir_all(dir) }
+    trim(log)
+    if !logged(log, "${bp.timeutil.iso_now()} ${bp.text.shell_join(job.argv)}") {
+        if tell is .Some(w) { std.sys.close_raw(w) }
+        return .None
+    }
+    let start = bp.files.size(log) ?? 0
+    let pid: Option<i64> = .None
+    let why: Option<str> = .None
+    for fd in job.pass_fds { close_on_exec(fd, false) }
+    let child: Result<std.sys.IoChild, bp.Fail> = try start_logged(job.argv, job.cwd, [], job.log)
+    if tell is .None { for fd in job.pass_fds { close_on_exec(fd, true) } }
+    match move child {
+        .Ok(c) => {
+            pid = .Some(c.pid().to_i64())
+            say_pid(tell, "${c.pid()}")
+            let end: Result<std.sys.Exit, std.sys.IoError> = try (move c).wait()
+            why = match end {
+                .Ok(.Code { code }) => reason(log, start, code.to_i32()),
+                .Ok(.Signal { number }) => reason(log, start, -number.to_i32()),
+                .Ok(.Unknown) => .None,
+                .Err(e) => .Some("it couldn't be waited for: ${bp.io_text(e)}"),
+            }
+        }
+        .Err(e) => {
+            say_pid(tell, "")
+            why = .Some("it didn't start: $e")
+        }
+    }
+    if tell.is_some() { for fd in job.pass_fds { std.sys.close_raw(fd) } }
+    if why is .Some(w) {
+        let _ = logged(log, "${bp.timeutil.iso_now()} failed: $w")
+        let line = "${job.what} failed: $w. Log: $log. Tell the person if it isn't yours to settle"
+        if (try job_failed(job.cwd, job.task, line)) is .Err(e) {
+            let _ = logged(log, "${bp.timeutil.iso_now()} and saying so failed: $e")
+        }
+    }
+    pid
+}
+
+/// Tell the command that waits for it the job's pid, and that there's no more to hear.
+priv fn say_pid(tell: Option<i32>, pid: str) needs { bp.Sys } {
+    let .Some(w) = tell else { return }
+    let _ = try std.os.Libc.write(w, pid)
+    std.sys.close_raw(w)
+}
+
+/// A line at the end of the log, in one write; false when the log can't be opened.
+priv fn logged(log: str, line: str) -> bool needs { bp.Sys } {
+    let f = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(log), .Append, 0o666) ?? { return false }
+    let _ = try cmd.lines.line_to(f, line)
+    std.sys.Fs.close_quiet(move f)
+    true
+}
+
+/// Start a program in cwd, its output at the end of the log and nothing to read, with more's
+/// `KEY=VALUE`s set. Why it can't be started is said as Python says it: "[Errno 2] No such file or
+/// directory: 'x'".
+pub fn start_logged(
+    argv: [str],
+    cwd: str,
+    more: [str],
+    log: str,
+) -> std.sys.IoChild needs { bp.Sys } fails { bp.Fail } {
+    if argv.is_empty() { fail bp.said("no command") }
+    let program = argv[0]
+    let c = std.sys.command(program)
+    for i in 1..argv.len() { std.sys.arg(mut c, argv[i]) }
+    c.cwd = "$cwd"
+    c.env = .Some(bp.child_env_with(more))
+    c.stdout = .File { path: "$log", append: true }
+    c.stderr = c.stdout.clone()
+    let how = std.sys.SpawnOptions {
+        stdin: .Null,
+        stdout: c.stdout.clone(),
+        stderr: c.stderr.clone(),
+        own_group: false,
+        reset_sigpipe: true,
+    }
+    try { std.sys.spawn_io(c, how)? } catch {
+        e => {
+            let said = bp.io_text(e)
+            let at = said.find(" (os error ") ?? { fail bp.said(said) }
+            let code = said[at + " (os error ".len()..said.len() - 1]
+            fail bp.said("[Errno $code] ${said[..at]}: '$program'")
+        }
+    }
+}
+
+/// Why the job failed, from its exit code (minus the signal that killed it) and what it
+/// wrote, or None when it didn't (or said so itself: non-zero with no output).
+pub fn reason(log: str, start: u64, code: i32) -> Option<str> needs { bp.Sys } {
+    if code == 0 { return .None }
+    if code < 0 { return .Some("it was killed (signal ${-code})") }
+    let end = bp.files.size(log) ?? start
+    let out = bp.rs.lossy(bp.files.read_part(log, start, std.num.max(start, end)) ?? std.bytes.Bytes.new())
+    let last = ""
+    for l in bp.text.splitlines(out) {
+        let line = bp.text.strip(l)
+        if !line.is_empty() { last = line.to_owned() }
+    }
+    if last.is_empty() { .None } else { .Some("$last (exit $code)") }
+}
+
+/// Keep the log small: past LOG_MAX, only its last half (from a line's start).
+pub fn trim(log: str) needs { bp.Sys } {
+    let size = bp.files.size(log) ?? { return }
+    if size <= LOG_MAX { return }
+    let tail = (bp.files.read_part(log, size - LOG_MAX / 2, size) ?? { return }).into_vec()
+    let from: u64 = 0
+    for i in 0..tail.len() {
+        if tail[i] == '\n' {
+            from = i + 1
+            break
+        }
+    }
+    let _ = try std.sys.Fs.write(log, tail.slice(from, tail.len()))
+}
+
+/// A background job failed without saying so: news to the task's coordinator, or to
+/// everyone.
+priv fn job_failed(cwd: str, tid: Option<str>, line: str) needs { bp.Sys } fails { bp.Fail } {
+    let repo = bp.repo.Repo.new(bp.repo.repo_root_of(cwd)?)?
+    let task: Vec<bp.json.Field> = []
+    if tid is .Some(t) && !t.is_empty() { task = repo.task(t) catch { _ => [] } }
+    let everyone = task.is_empty()
+    if everyone { task.push(bp.json.of("id", .Str("job"))) }
+    cmd.news.news(repo, task, .Job, line, cmd.news.Opts { everyone })?
+}

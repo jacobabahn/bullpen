@@ -1,0 +1,72 @@
+namespace cmd.acp.reload
+
+priv fn program(path: str, body: str) needs { bp.Sys } fails { std.sys.IoError } {
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(path), .Truncate, 0o755)?
+    defer std.sys.Fs.close_quiet(move fd)
+    std.sys.Fs.write_all(fd, body)?
+}
+
+test "a program renamed into place is rebuilt once and not while a build runs" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let exe = "${env.dir}/bullpen"
+        program(exe, "#!/bin/sh\n")?
+        let p = Program.at(exe)
+        assert !p.rebuilt(|| false)
+        let tmp = "${env.dir}/.bullpen.1"
+        program(tmp, "#!/bin/sh\necho new\n")?
+        std.sys.Fs.rename(tmp, exe)?
+        assert !p.rebuilt(|| true)
+        assert p.rebuilt(|| false)
+        assert !p.rebuilt(|| false)
+    }
+}
+
+test "a missing empty or unexecutable program isn't rebuilt" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let exe = "${env.dir}/bullpen"
+        program(exe, "#!/bin/sh\n")?
+        let p = Program.at(exe)
+        std.sys.Fs.remove(exe)?
+        assert !p.rebuilt(|| false)
+        std.sys.write_text(exe, "")?
+        assert !p.rebuilt(|| false)
+        std.sys.write_text(exe, "#!/bin/sh\necho half\n")?
+        assert !p.rebuilt(|| false)
+    }
+}
+
+test "a carry comes back whole from its file, which goes" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/carry"
+        let c = Carry.none()
+        let _ = c.sessions.insert("bullpen-1", "/p")
+        // cut in the middle of the last letter
+        c.pending.push_str("{\"id\":1}\n{\"id\":2,\"text\":\"half a lin\u{e9}")
+        let whole = c.pending.len()
+        c.pending.truncate(whole - 1)
+        c.save(file)?
+        let back = Carry.take(file)
+        assert back.pending.view_of() == c.pending.view_of()
+        assert back.sessions.len() == 1 && (back.sessions.get("bullpen-1") ?? "") == "/p"
+        assert !std.sys.Fs.exists(file)?
+        let gone = Carry.take(file)
+        assert gone.pending.is_empty() && gone.sessions.is_empty()
+    }
+}
+
+test "a carry whose sessions aren't all folders keeps what was read" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let file = "${env.dir}/carry"
+        std.sys.write_text(file, "{\"a\": \"/p\", \"b\": 1}\nrest")?
+        let c = Carry.take(file)
+        assert c.sessions.is_empty() && c.pending.len() == 4
+    }
+}

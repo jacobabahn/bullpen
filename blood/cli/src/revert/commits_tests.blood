@@ -1,0 +1,43 @@
+namespace cmd.revert.commits
+
+priv fn task(fields: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let t = fields.to_vec()
+    bp.json.set(mut t, "id", .Str("BP-3"))
+    t
+}
+
+priv fn how(how: str) -> bp.json.Field { bp.json.of("merged_how", .Str(how.clone())) }
+
+priv fn n(key: str, n: i64) -> bp.json.Field { bp.json.of(key, .Int(n)) }
+
+priv fn refused(t: [bp.json.Field], parents: u64) -> str {
+    try {
+        let _ = shape(t, parents)?
+        "not refused"
+    } catch { e => "$e" }
+}
+
+test "a recorded merge method says the shape" {
+    let rebase = task([how("rebase"), bp.json.of("merged_from", .Str("abc")), n("commits", 3)])
+    assert shape(rebase, 1)? == .Since("abc")
+    // a PR: what was merged, not what the last `ready` counted
+    assert shape(task([how("rebase"), n("commits", 3), n("merged_commits", 4)]), 1)? == .Last(4)
+    assert shape(task([how("squash"), n("commits", 3)]), 1)? == .One
+    assert shape(task([how("merge"), n("commits", 3)]), 2)? == .Merge
+}
+
+test "a record that doesn't fit its commit is refused" {
+    let merge = refused(task([how("merge"), n("commits", 1)]), 1)
+    assert merge.contains("merged by a merge commit") && merge.contains("1 parent,")
+    assert refused(task([how("squash")]), 2).contains("2 parents, not 1")
+    assert refused(task([how("rebase"), n("commits", 3)]), 1).contains("how many commits its PR had")
+}
+
+test "an older record gives only what is certain" {
+    assert shape(task([n("commits", 4)]), 2)? == .Merge
+    assert shape(task([n("commits", 1)]), 1)? == .One
+    assert refused(task([n("commits", 1), n("merged_commits", 2)]), 1).contains("2 commits")
+    let four = refused(task([n("commits", 4)]), 1)
+    assert four.contains("doesn't say how it was merged") && four.contains("4 commits")
+    assert refused(task([]), 1).contains("an unknown number of commits")
+}

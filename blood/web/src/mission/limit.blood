@@ -1,0 +1,104 @@
+/// The Usage limit panel (docs/prd/mission-web.md, decision 11): the limits noted in
+/// <state>/limit.json that are in force, a scope each (bp.limit: a model's, or
+/// the global one), the last one noted (it stays in the file once it has reset), the
+/// tasks waiting for a reset, and how many agents are at work now, since that's what
+/// spends it. Read again each second it's wanted: the file is small, and the snapshot is
+/// the server's already.
+namespace web.mission.limit
+
+pub fn panel(file: str, snapshot: [bp.json.Field], at: bp.timeutil.Stamp) -> bp.json.Value needs { bp.Sys } {
+    let noted: Vec<(str, Vec<bp.json.Field>)> = match (try bp.limit.noted(file)) {
+        .Ok(n) => n,
+        .Err(_) => [],
+    }
+    let best: Option<u64> = .None
+    for i in 0..noted.len() {
+        if best is .None {
+            best = .Some(i)
+        } else {
+            let j = best ?? 0
+            if bp.json.s(noted[i].1, "at") >= bp.json.s(noted[j].1, "at") { best = .Some(i) }
+        }
+    }
+    let last: bp.json.Value = match best {
+        .Some(i) => .Dict(noted[i].1.clone()),
+        .None => .Null,
+    }
+    let limits: Vec<bp.json.Value> = []
+    for i in 0..noted.len() {
+        if bp.limit.holds(noted[i].1, .Some(at)) {
+            let scope = noted[i].0.clone()
+            let l = noted[i].1.clone()
+            bp.json.set(mut l, "scope", .Str(scope.clone()))
+            bp.json.set(mut l, "name", .Str(bp.limit.name(scope)))
+            limits.push(.Dict(l))
+        }
+    }
+    .Dict([
+        bp.json.of("limited", .Bool(!limits.is_empty())),
+        bp.json.of("limits", .List(limits)),
+        bp.json.of("last", last),
+        bp.json.of("waiting", .List(waiting(snapshot))),
+        bp.json.of("agents", agents(snapshot)),
+    ])
+}
+
+priv fn open_tasks(r: [bp.json.Field]) -> Vec<[bp.json.Field]> from { r } {
+    let out: Vec<[bp.json.Field]> = []
+    if bp.json.list(r, "tasks") is .Some(tasks) {
+        for t in tasks {
+            if t is .Dict(o) && bp.json.s(o, "group") != "done" {
+                if bp.json.at(o, "task") is .Some(.Dict(_)) { out.push(bp.json.obj(o, "task")) }
+            }
+        }
+    }
+    out
+}
+
+priv fn waiting(snapshot: [bp.json.Field]) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    for r in web.dicts(snapshot, "repos") {
+        let name = bp.json.cloned(r, "name")
+        for t in open_tasks(r) {
+            if bp.task.is_limited(t) {
+                let scope = bp.limit.scope_in(bp.json.obj(t, "limit"))
+                out.push(.Dict([
+                    bp.json.of("repo", name.clone()),
+                    bp.json.of("id", bp.json.text(bp.json.s(t, "id"))),
+                    bp.json.of("title", bp.json.text(bp.json.s(t, "title"))),
+                    bp.json.of("scope", bp.json.text(scope)),
+                ]))
+            }
+        }
+    }
+    out
+}
+
+priv fn agents(snapshot: [bp.json.Field]) -> bp.json.Value {
+    let workers: i64 = 0
+    let reviewers: i64 = 0
+    let coordinators: i64 = 0
+    for r in web.dicts(snapshot, "repos") {
+        for t in open_tasks(r) {
+            if !bp.task.is_limited(t) {
+                match bp.json.s(t, "status") {
+                    "working" => workers += 1,
+                    "review" => reviewers += 1,
+                    _ => (),
+                }
+            }
+        }
+        if bp.json.list(r, "coordinators") is .Some(cs) {
+            for c in cs {
+                if bp.json.str_at(c, "word") == "working" { coordinators += 1 }
+            }
+        }
+    }
+    let chief = bp.json.s(bp.json.obj(snapshot, "chief"), "state") == "working"
+    .Dict([
+        bp.json.of("workers", .Int(workers)),
+        bp.json.of("reviewers", .Int(reviewers)),
+        bp.json.of("coordinators", .Int(coordinators)),
+        bp.json.of("chief", .Int(if chief { 1 } else { 0 })),
+    ])
+}

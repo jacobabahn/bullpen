@@ -1,0 +1,117 @@
+/// Tests of chief/agy.blood: which tools write, its settings, hooks, and inherited flags.
+namespace cmd.chief.agy
+
+priv fn cmd_of(a: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in a { out.push(w.clone()) }
+    out
+}
+
+priv fn group_fields(h: [bp.json.Field], name: str, event: str) -> Vec<bp.json.Field> {
+    let hook_fields = bp.json.obj(h, name)
+    let events = bp.json.list(hook_fields, event) ?? []
+    if events.is_empty() { return [] }
+    let gv = events[0].clone()
+    match move gv {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+priv fn handler_of(h: [bp.json.Field], name: str, event: str) -> Vec<bp.json.Field> {
+    let item = group_fields(h, name, event)
+    let hooks = bp.json.list(item, "hooks") ?? []
+    if hooks.is_empty() { return item }
+    let hv = hooks[0].clone()
+    match move hv {
+        .Dict(o) => o,
+        _ => [],
+    }
+}
+
+priv fn command_of(h: [bp.json.Field], name: str, event: str) -> str {
+    let handler = handler_of(h, name, event)
+    bp.json.s(handler, "command").to_owned()
+}
+
+priv fn after_marker(text: str, marker: str) -> str {
+    let parts = std.text.split(text, marker)
+    if parts.len() > 1 { parts[1].clone() } else { "" }
+}
+
+test "a tool that writes files is told by its name" {
+    for tool in [
+        "write_to_file",
+        "replace_file_content",
+        "multi_replace_file_content",
+        "edit_file",
+        "write_file",
+        "edit_notebook",
+        "delete_directory",
+        "move",
+        "code_action",
+        "file_change",
+        "propose_code",
+        "write_blob",
+        "git_commit",
+        "Write_To_File",
+    ] {
+        assert writes(tool)
+    }
+    for tool in [
+        "run_command",
+        "view_file",
+        "list_directory",
+        "grep_search",
+        "find",
+        "read_url_content",
+        "command_status",
+        "",
+    ] {
+        assert !writes(tool)
+    }
+}
+
+test "its own settings are refused" {
+    assert (try check(cmd_of(["agy", "--model", "gemini-4-neon"]))) is .Ok(_)
+    assert (try check(cmd_of(["agy", "--settings", "{}"]))) is .Err(_)
+    assert (try check(cmd_of(["agy", "--settings={}"]))) is .Err(_)
+}
+
+test "the hooks are a tool check before every tool and a stop" {
+    provide { bp.Testing } {
+        let h = hooks()
+        let group = group_fields(h, TOOLS, "PreToolUse")
+        assert bp.json.s(group, "matcher") == "*"
+        let cmd = command_of(h, TOOLS, "PreToolUse")
+        let fallback = after_marker(cmd, "_chief_tool 2>/dev/null || ")
+        let said = bp.proc.run(["sh", "-c", fallback], false)?
+        let val = bp.json.parse(said.stdout)?
+        assert bp.json.str_at(val, "decision") == "deny"
+        assert bp.json.str_at(val, "reason") == "bullpen's check of the chief's tools failed"
+        let stop = command_of(h, NEWS, "Stop")
+        let fallback = after_marker(stop, "_chief_agy_stop 2>/dev/null || ")
+        let said = bp.proc.run(["sh", "-c", fallback], false)?
+        assert said.stdout == "{}\n"
+        let s = settings()
+        let all: Vec<bp.json.Field> = match move s {
+            .Dict(o) => o,
+            _ => [],
+        }
+        let perms = bp.json.obj(all, "permissions")
+        let allow = bp.json.cloned(perms, "allow")
+        assert !bp.json.compact(allow).contains("git diff")
+    }
+}
+
+test "skipped permissions come only from its own command" {
+    let agy = cmd_of(["agy", SKIP, "--model", "m"])
+    let copy = agy.clone()
+    assert inherited(move copy) == cmd_of(["agy", "--model", "m"])
+    assert unasked(agy)
+    let stripped = inherited(move agy)
+    assert !unasked(stripped)
+    let claude = cmd_of(["claude", SKIP])
+    let same = claude.clone()
+    assert inherited(move same) == claude
+}

@@ -1,0 +1,157 @@
+/// Tests of shown.blood: the images sent, kept and placed.
+namespace board.image.shown
+
+/// An image `w` by `h` pixels, in one piece (its PNG's bytes don't matter here).
+priv fn png(w: u32, h: u32) -> draw.cut.Pngs {
+    let data: Vec<u8> = b"png"
+    draw.cut.Pngs {
+        cell: draw.cut.Cell { w: 10, h: 20 },
+        pieces: [draw.cut.Png { piece: draw.cut.Piece { x: 0, y: 0, w, h }, png: data }],
+    }
+}
+
+priv fn want(slot: Slot, key: u64) -> Want {
+    Want { slot: slot.clone(), key, png: .Some(png(10, 10)), places: [] }
+}
+
+test "the images kept are the latest few" {
+    let s = Screen.new(1)
+    let out = std.bytes.Bytes.new()
+    for k in 1u64..=(KEEP + 3) {
+        s.preload([want(Slot.Sel, k)], mut out)
+    }
+    assert s.kept_ids().len() == KEEP
+    assert !s.has(Slot.Sel, 3) && s.has(Slot.Sel, 4) && s.has(Slot.Sel, KEEP + 3)
+    // the oldest three were deleted
+    let text = out.to_str() ?? bp.never("utf-8 output")
+    assert std.text.count(text, "a=d,d=I,") == 3
+    // and so many bytes: one image as big as the budget leaves just itself
+    let out2 = std.bytes.Bytes.new()
+    s.preload([Want { png: .Some(png(10_000, 2_400)), ..want(Slot.Foot, 1) }], mut out2)
+    assert s.kept_ids().len() == 1
+}
+
+test "one of the lists images is kept its latest" {
+    let s = Screen.new(1)
+    for k in 1u64..=3 {
+        let out = std.bytes.Bytes.new()
+        s.preload([
+            Want { png: .Some(png(3_000, 3_000)), ..want(Slot.List, k) },
+            want(Slot.Sel, k),
+        ], mut out)
+    }
+    assert s.has(Slot.List, 3) && !s.has(Slot.List, 2) && !s.has(Slot.List, 1)
+    for k in 1u64..=3 { assert s.has(Slot.Sel, k) }
+}
+
+/// The list's big four-piece image.
+priv fn list_png() -> draw.cut.Pngs {
+    let pieces: Vec<draw.cut.Png> = []
+    for k in 0u32..4 {
+        let data: Vec<u8> = b"png"
+        pieces.push(draw.cut.Png {
+            piece: draw.cut.Piece { x: 0, y: k * 900, w: 2_500, h: 950 },
+            png: data,
+        })
+    }
+    draw.cut.Pngs { cell: draw.cut.Cell { w: 10, h: 20 }, pieces }
+}
+
+test "the images on the terminal stay under the budget and room is made before a send" {
+    let s = Screen.new(1)
+    let out0 = std.bytes.Bytes.new()
+    s.show([Want { png: .Some(list_png()), places: [at(1, 0, 0, 10)], ..want(Slot.List, 1) }], mut out0)
+    for k in 2u64..=5 {
+        let out = std.bytes.Bytes.new()
+        s.preload([
+            want(Slot.Sel, k),
+            Want { png: .Some(list_png()), ..want(Slot.List, k) },
+        ], mut out)
+        assert s.bytes() <= draw.cut.BUDGET
+        let text = out.to_str() ?? bp.never("utf-8 output")
+        // past the second, what's kept is deleted before the list is sent, not after
+        if k > 2 {
+            let deleted = text.find("a=d,d=I,") ?? bp.never("a delete")
+            let list_sent = text.rfind("a=t,") ?? bp.never("an upload")
+            assert deleted < list_sent
+        }
+    }
+    assert s.has(Slot.List, 1) && s.has(Slot.List, 5)
+}
+
+test "a list window fits beside what is shown and kept but another list" {
+    // a list's window shown (38 MB) and a key's block kept
+    let s = Screen.new(1)
+    let out0 = std.bytes.Bytes.new()
+    s.show([Want { png: .Some(list_png()), places: [at(1, 0, 0, 10)], ..want(Slot.List, 1) }], mut out0)
+    let out1 = std.bytes.Bytes.new()
+    s.preload([Want { png: .Some(png(2_500, 1_000)), ..want(Slot.Sel, 2) }], mut out1)
+    // another window as big fits; one that would push the block out doesn't
+    assert s.fits(2_500 * 3_800)
+    assert !s.fits(2_500 * 5_400)
+    // a kept list's window doesn't count: the next replaces it
+    let out2 = std.bytes.Bytes.new()
+    s.preload([Want { png: .Some(list_png()), ..want(Slot.List, 3) }], mut out2)
+    assert s.fits(2_500 * 3_800)
+}
+
+test "what a key needs isnt dropped to keep the rest of it" {
+    let s = Screen.new(1)
+    for k in 1u64..=KEEP {
+        let out = std.bytes.Bytes.new()
+        s.preload([want(Slot.Sel, k)], mut out)
+    }
+    // the oldest kept is this key's block; its key row is new
+    let out = std.bytes.Bytes.new()
+    s.preload([Want { png: .None, ..want(Slot.Sel, 1) }, want(Slot.Foot, 99)], mut out)
+    assert s.has(Slot.Sel, 1) && s.has(Slot.Foot, 99) && !s.has(Slot.Sel, 2)
+}
+
+/// An image cut in three strips, each a cell over the next, for a cell 10 by 20.
+priv fn strip(y: u32, h: u32) -> draw.cut.Png {
+    let data: Vec<u8> = b"png"
+    draw.cut.Png { piece: draw.cut.Piece { x: 0, y, w: 100, h }, png: data }
+}
+
+priv fn strips() -> draw.cut.Pngs {
+    draw.cut.Pngs {
+        cell: draw.cut.Cell { w: 10, h: 20 },
+        pieces: [strip(0, 120), strip(100, 120), strip(200, 100)],
+    }
+}
+
+priv fn at(p: u32, row: u16, crop_y: u32, rows: u16) -> draw.kitty.Place {
+    draw.kitty.Place {
+        id: 0, p, col: 0, row, crop_x: 0, crop_y, crop_w: 100, crop_h: rows.to_u32() * 20,
+        cols: 10, rows, z: 0,
+    }
+}
+
+test "an image in pieces is sent and placed as its pieces" {
+    let s = Screen.new(1)
+    let out = std.bytes.Bytes.new()
+    s.show([Want { slot: Slot.List, key: 1, png: .Some(strips()), places: [at(1, 0, 0, 15)] }], mut out)
+    let text = out.to_str() ?? bp.never("utf-8 output")
+    assert std.text.count(text, "a=t,f=100") == 3
+    // its 15 rows: 5 from the first strip, 5 from the second, 5 from the third
+    for id in [1u32, 2, 3] {
+        assert text.contains("a=p,i=${id},p=1,x=0,y=0,w=100,h=100,c=10,r=5,")
+    }
+    // scrolled by half a cell: the cells straddling a strip's edge are in the one above
+    let out2 = std.bytes.Bytes.new()
+    s.show([Want { slot: Slot.List, key: 1, png: .None, places: [at(1, 0, 10, 14)] }], mut out2)
+    let text2 = out2.to_str() ?? bp.never("utf-8 output")
+    assert text2.contains("a=p,i=1,p=1,x=0,y=10,w=100,h=100,c=10,r=5,")
+    assert text2.contains("a=p,i=2,p=1,x=0,y=10,w=100,h=100,c=10,r=5,")
+    assert text2.contains("a=p,i=3,p=1,x=0,y=10,w=100,h=80,c=10,r=4,")
+    assert !text2.contains("a=d,")
+    // fewer rows: the third strip's placement is taken off; hiding takes off every piece
+    let out3 = std.bytes.Bytes.new()
+    s.show([Want { slot: Slot.List, key: 1, png: .None, places: [at(1, 0, 0, 8)] }], mut out3)
+    let text3 = out3.to_str() ?? bp.never("utf-8 output")
+    assert text3.contains("a=d,d=i,i=3,p=1,")
+    let out4 = std.bytes.Bytes.new()
+    s.clear(mut out4)
+    let text4 = out4.to_str() ?? bp.never("utf-8 output")
+    assert std.text.count(text4, "a=d,d=I,") == 3
+}

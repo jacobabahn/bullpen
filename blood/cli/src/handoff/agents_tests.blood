@@ -1,0 +1,62 @@
+/// Tests of agents.blood: each agent's command, names, record and resume.
+namespace cmd.handoff.agents
+
+priv fn rec(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad, NotFound } {
+    let v = bp.json.parse(text)?
+    match bp.json.as_obj(v) {
+        .Some(o) => o.to_vec(),
+        .None => fail NotFound {},
+    }
+}
+
+test "every agent runs its own default command and no other" {
+    for k in KINDS {
+        let c = default_cmd(k)
+        assert k.runs(c)
+        let others: Vec<str> = []
+        for o in KINDS {
+            if o.runs(c) { others.push(o.name()) }
+        }
+        assert others == [k.name()]
+        let listed: bool = false
+        for n in NAMES {
+            if n == k.name() { listed = true }
+        }
+        assert listed
+    }
+}
+
+test "named takes the other names too" {
+    assert named("agy") is .Some(k) && k.name() == "agy"
+    assert named("antigravity") is .Some(k) && k.name() == "agy"
+    assert named("claude") is .Some(k) && k.name() == "claude"
+    assert named("codex") is .None
+    assert named("opencode") is .Some(k) && k.name() == "opencode"
+    assert named("") is .None
+}
+
+test "a record without an agent is claude codes" {
+    let c1 = rec(r#"{"id": "c1"}"#)?
+    assert of_record(c1).name() == "claude"
+    let c2 = rec(r#"{"id": "c1", "agent": "agy"}"#)?
+    assert of_record(c2).name() == "agy"
+    let c3 = rec(r#"{"id": "c1", "agent": "opencode"}"#)?
+    assert of_record(c3).name() == "opencode"
+}
+
+test "each resumes its conversation by its own flag" {
+    assert named("claude") is .Some(k) && k.resume("abc") == ["--resume", "abc"]
+    assert named("agy") is .Some(k) && k.resume("abc") == ["--conversation", "abc"]
+    assert named("opencode") is .Some(k) && k.resume("ses_a") == ["--session", "ses_a"]
+    assert named("claude") is .Some(k) && k.first() is .None
+    assert named("agy") is .Some(k) && k.first() == .Some("--prompt-interactive")
+    assert named("opencode") is .Some(k) && k.first() == .Some("--prompt")
+}
+
+test "every name handoff takes is one of its kinds" {
+    for name in NAMES {
+        let kind = named(name) ?? { fail NotFound {} }
+        let expected = bp.task.AgentKind.named(name)
+        assert expected is .Some(a) && a == kind.agent
+    }
+}

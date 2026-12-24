@@ -1,0 +1,94 @@
+/// OpenCode's usage limits, for limit.blood's `limit_hit`: read from its session, never its
+/// screen (docs/opencode.md, Its usage limits). A turn its provider refused ends in an `idle`
+/// that failed with the error (opencode 2.5.1's free gateway: `provider.free-limit`, status
+/// 429, `retryAfterMs`), and it is a limit while that is the last thing in the session. It
+/// holds the model the turn ran on (`opencode:<provider/model>`) and resets `retryAfterMs`
+/// after it was written. Its own retries (a session status of `retry`) end no turn, and
+/// aren't one.
+namespace cmd.limit_opencode
+
+pub fn found(t: [bp.json.Field], who: str, state: str) -> Option<cmd.limit.Hit> needs { bp.Sys } {
+    if !cmd.limit.LIMIT_STATES.any(|s| s == state) { return .None }
+    let chat = bp.chat.recorded(t, who == "reviewer")
+    if !bp.chat.opencode.is_id(chat) { return .None }
+    hit(bp.chat.opencode.failed(bp.chat.opencode.session_path(bp.chat.opencode.db(), chat))?)
+}
+
+pub fn hit(f: bp.chat.opencode.Failed) -> Option<cmd.limit.Hit> needs { bp.Sys } {
+    let e = f.error
+    if !is_limit(e) { return .None }
+    let said: Option<str> = .None
+    match field_str(e, "message") {
+        .Some(t) => {
+            if !bp.rs.trim(t).is_empty() { said = .Some(t) }
+        },
+        .None => {},
+    }
+    if said is .None {
+        match field_str(e, "type") {
+            .Some(t) => {
+                if !bp.rs.trim(t).is_empty() { said = .Some(t) }
+            },
+            .None => {},
+        }
+    }
+    let said: str = said ?? { return .None }
+    let text = bp.task.clip(bp.text.squash(said), 200)
+    let after: Option<i64> = match field_i64(e, "retryAfterMs") {
+        .Some(ms) if ms > 0 => .Some(ms),
+        _ => .None,
+    }
+    let from_ms: Option<bp.timeutil.Stamp> = match after {
+        .Some(ms) => at_ms(f.at + ms),
+        .None => .None,
+    }
+    let resets: Option<bp.timeutil.Stamp> = match from_ms {
+        .Some(t) => .Some(t),
+        .None => cmd.limit.limit_reset(text, .None),
+    }
+    .Some(cmd.limit.Hit {
+        scope: bp.limit.opencode_scope(f.model),
+        resets,
+        text,
+    })
+}
+
+pub fn is_limit(e: bp.json.Value) -> bool {
+    let kind: str = std.text.ascii_lower_str(field_str(e, "type") ?? "")
+    let status = match field_i64(e, "status") {
+        .Some(429) => true,
+        _ => false,
+    }
+    let limit_kind = kind.contains("limit") && !kind.contains("context")
+    let said = bp.limit.says_limit(field_str(e, "message") ?? "")
+    status || limit_kind || said
+}
+
+priv fn field_str(v: bp.json.Value, key: str) -> Option<str> {
+    match v {
+        .Dict(o) => {
+            match bp.json.get(o, key) {
+                .Some(.Str(t)) => .Some(t.clone()),
+                _ => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+priv fn field_i64(v: bp.json.Value, key: str) -> Option<i64> {
+    match v {
+        .Dict(o) => {
+            match bp.json.get(o, key) {
+                .Some(.Int(n)) => .Some(n),
+                _ => .None,
+            }
+        },
+        _ => .None,
+    }
+}
+
+priv fn at_ms(ms: i64) -> Option<bp.timeutil.Stamp> {
+    let ns: i64 = std.i64.checked_mul(ms, 1_000_000) ?? { return .None }
+    .Some(bp.timeutil.Stamp { ns, offset: 0 })
+}

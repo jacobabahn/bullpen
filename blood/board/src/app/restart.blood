@@ -1,0 +1,140 @@
+/// Reloading the board when its program is replaced: telling one program file from
+/// another, and the command line the new one starts with (and `--render`'s).
+namespace board.app
+
+/// What tells one program file from another: a rebuild renames a new file into place,
+/// so its inode (and size or mtime) changes.
+@derive(Copy, Eq, Show)
+pub struct ExeId {
+    pub dev: u64
+    pub ino: u64
+    pub len: u64
+    /// Nanoseconds since the epoch.
+    pub changed: i64
+}
+
+/// The file at path, if it's a whole program (executable, not empty).
+pub fn ExeId.of(path: str) -> Option<ExeId> needs { bp.Sys } {
+    let st = bp.files.stat(path) ?? { return .None }
+    if !(st.kind is .File) || st.len == 0 || st.mode & 0o111 == 0 { return .None }
+    .Some(ExeId { dev: st.dev, ino: st.inode, len: st.len, changed: st.modified.ns })
+}
+
+/// The program to exec in place of this one, when the board's program was replaced
+/// and nothing would be lost: no command running, no y/n asked, nothing being typed
+/// or answered. (An overlay just closes.)
+pub fn App.replaced(a: App) -> Option<str> needs { bp.Sys } {
+    let was = a.exe ?? { return .None }
+    let now = ExeId.of(was.0) ?? { return .None }
+    if now != was.1 && !a.busy() { .Some(was.0.clone()) } else { .None }
+}
+
+/// Would a reload lose something: a command running, a y/n asked, something being
+/// typed or answered?
+pub fn App.busy(a: App) -> bool {
+    !a.running.is_empty() || a.pending is .Some(_) || a.mode is .Tell { .. } | .Answer { .. } | .Stale { .. } | .Quit
+}
+
+/// The arguments the new program starts with: these, plus what the board shows
+/// that isn't saved anywhere else (the selection and `f`; `l` and `o` are settings).
+pub fn App.restart_args(a: App) -> Vec<str> {
+    let out: Vec<str> = ["--dir", a.dir.clone(), "--root", a.root.clone(), "--bullpen", a.bullpen.clone()]
+    if a.me is .Some(me) {
+        out.push("--coordinator")
+        out.push(me.clone())
+    }
+    if a.sel is .Some(sel) {
+        out.push("--select")
+        out.push(sel.clone())
+    }
+    if a.closed {
+        out.push("--closed")
+        out.push("on")
+    }
+    if a.look != a.cfg.look {
+        out.push("--look")
+        out.push(a.look.name())
+    }
+    out.push("--reloaded")
+    out.push("on")
+    out
+}
+
+/// The command line: where to look, and (from a reload) what the board showed.
+@derive(Eq, Show)
+pub struct Args {
+    pub dir: str = ""
+    pub root: str = ""
+    pub bullpen: str = ""
+    pub me: Option<str> = .None
+    pub select: Option<str> = .None
+    pub closed: bool = false
+    pub reloaded: bool = false
+    /// The look `I` switched to, over the setting's.
+    pub look: Option<board.model.Look> = .None
+    /// `--render FILE`: write the list as an image to FILE and quit (image/).
+    pub render: Option<str> = .None
+    /// `--cols N`: how wide a list `--render` draws.
+    pub cols: Option<u64> = .None
+    /// `--theme light|dark`: the colours `--render` draws in (dark by default).
+    pub theme: Option<draw.theme.Theme> = .None
+}
+
+/// Fails with why the arguments aren't a board's.
+pub fn parse_args(argv: [str]) -> Args fails { bp.Fail } {
+    let out = Args {}
+    let dir = false
+    let root = false
+    let program = false
+    let i: u64 = 0
+    while i < argv.len() {
+        let a = argv[i]
+        if i + 1 == argv.len() { fail bp.said("$a needs a value") }
+        let v = "${argv[i + 1]}"
+        i += 2
+        match a {
+            "--dir" => {
+                out.dir = v
+                dir = true
+            }
+            "--root" => {
+                out.root = v
+                root = true
+            }
+            "--bullpen" => {
+                out.bullpen = v
+                program = true
+            }
+            "--coordinator" => out.me = .Some(v)
+            "--select" => out.select = .Some(v)
+            "--closed" | "--finished" => out.closed = v == "on"
+            "--reloaded" => out.reloaded = v == "on"
+            "--look" => out.look = .Some(if v == "image" { .Image } else { .Text })
+            "--render" => out.render = .Some(v)
+            "--cols" => out.cols = .Some(
+                number(v, 18_446_744_073_709_551_615) ?? { fail bp.said("--cols needs a number, not $v") }
+            )
+            "--theme" => {
+                out.theme = .Some(draw.theme.Theme.named(v) ?? { fail bp.said("--theme is light or dark, not $v") })
+            }
+            _ => fail bp.said("unknown argument $a")
+        }
+    }
+    if dir && root && program { return out }
+    let usage = "usage: bullpen-board --dir <state dir> --root <repo> --bullpen <program> [--coordinator <id>]"
+    fail bp.said("$usage (`bullpen board` runs it)")
+}
+
+/// A whole number up to `most`, as `str::parse` takes one: digits, a "+" before them at most.
+pub fn number(s: str, most: u64) -> Option<u64> {
+    let from: u64 = if s.starts_with("+") { 1 } else { 0 }
+    if from == s.len() { return .None }
+    let n: u64 = 0
+    for i in from..s.len() {
+        let d = s.byte(i)
+        if d < 48 || d > 57 || n > most / 10 { return .None }
+        n = n * 10 + (d - 48).to_u64()
+        if n > most { return .None }
+    }
+    .Some(n)
+}

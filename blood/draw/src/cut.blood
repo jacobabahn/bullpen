@@ -1,0 +1,300 @@
+/// Cutting an image into pieces under the terminal's limit. Rex's client draws a kitty
+/// graphics image of at most 10,000,000 bytes decoded (width × height × 4) and drops or
+/// blurs a larger one (Rex's bug report "Kitty graphics: inline images of 10 MB or more
+/// are silently dropped by the client", 21 Oct 2026), so no image the board or the tour
+/// sends is over `MAX_BYTES`: one that would be is sent as pieces, each an image of its
+/// own, and a placement of the whole is placed as the pieces' placements, each a run of
+/// whole cells, so nothing moves on screen (`bin/kitty-limit-check` shows the limit).
+/// The terminal also keeps only so many bytes of images in a pane (`QUOTA`), so the
+/// board and the tour each keep theirs under `BUDGET`.
+///
+/// An image is cut into strips its whole width, as tall as fit; only when a strip two
+/// cells high is over the limit is it cut into pieces side by side too. Pieces overlap
+/// by a cell, so every cell of a crop is inside one piece even when the crop doesn't
+/// start on a cell's edge (the board's list, scrolled by rows that aren't whole cells).
+namespace draw.cut
+
+/// The most bytes (decoded RGBA) an image sent is: a margin under Rex's 10,000,000.
+pub const MAX_BYTES: u64 = 9_500_000
+
+/// The bytes (decoded) of images Rex's terminal keeps in a pane: past it, an upload
+/// deletes the oldest images not on screen, without a word to a program that sent with
+/// q=2 (`bin/kitty-quota-check`: 14 images of 9,496,000 bytes kept, a 15th deleting the
+/// first).
+pub const QUOTA: u64 = 134_217_728
+
+/// The most bytes (decoded) of images the board or the tour keeps on the terminal,
+/// shown and hidden, about three quarters of `QUOTA`: each deletes what it keeps past
+/// this itself before it sends more, so the terminal never deletes one for it.
+pub const BUDGET: u64 = 96_000_000
+
+/// A cell's width and height in pixels.
+@derive(Copy, Eq, Hash)
+pub struct Cell {
+    pub w: u32
+    pub h: u32
+}
+
+/// A piece of an image: its pixels from (x, y), w by h.
+@derive(Copy, Eq, Hash)
+pub struct Piece {
+    pub x: u32
+    pub y: u32
+    pub w: u32
+    pub h: u32
+}
+
+/// A piece and its PNG.
+@derive(Eq)
+pub struct Png {
+    pub piece: Piece
+    pub png: Vec<u8>
+}
+
+/// An image ready to send: the PNG of each of its pieces, and the cell it was cut for.
+@derive(Eq)
+pub struct Pngs {
+    pub cell: Cell
+    pub pieces: Vec<Png>
+}
+
+/// A placement of the piece numbered `piece`.
+@derive(Copy, Eq)
+pub struct Part {
+    pub piece: u64
+    pub place: draw.kitty.Place
+}
+
+pub fn fits(w: u32, h: u32) -> bool { w.to_u64() * h.to_u64() * 4 <= MAX_BYTES }
+
+/// The rows of cells `ch` high a strip `w` pixels wide can have under the limit (0 when
+/// not even one).
+pub fn rows_fitting(w: u32, ch: u32) -> u32 {
+    let ww: u64 = std.num.max(w, 1u32).to_u64()
+    let hh: u64 = std.num.max(ch, 1u32).to_u64()
+    (MAX_BYTES / (4u64 * ww * hh)).to_u32()
+}
+
+/// [from, to) of a length, `step` apart, each `step + over` long, the last to the end.
+priv fn spans(len: u32, step: u32, over: u32) -> Vec<(u32, u32)> {
+    let out: Vec<(u32, u32)> = []
+    let at: u32 = 0
+    loop {
+        if at + step + over >= len {
+            out.push((at, len - at))
+            return out
+        }
+        out.push((at, step + over))
+        at += step
+    }
+}
+
+/// The pieces an image `w` by `h` pixels is sent as, for a cell: the image itself when it's
+/// under the limit. None when even a piece two cells square is over.
+pub fn pieces(w: u32, h: u32, cell: Cell) -> Option<Vec<Piece>> {
+    if fits(w, h) {
+        let one: Vec<Piece> = [Piece { x: 0, y: 0, w, h }]
+        return .Some(one)
+    }
+    let cw = std.num.max(cell.w, 1u32)
+    let ch = std.num.max(cell.h, 1u32)
+    let xs: Vec<(u32, u32)> = []
+    let ys: Vec<(u32, u32)> = []
+    if fits(w, 2u32 * ch) {
+        // strips its whole width, as tall as fit, each a cell over the next
+        let tall = (MAX_BYTES / (4u64 * w.to_u64())).to_u32()
+        xs.push((0u32, w))
+        ys = spans(h, tall - ch, ch)
+    } else {
+        // two cells high, as wide as fit, each a cell over the next
+        let wide = (MAX_BYTES / (4u64 * 2u64 * ch.to_u64())).to_u32()
+        if wide < 2u32 * cw { return .None }
+        xs = spans(w, wide - cw, cw)
+        ys = spans(h, ch, ch)
+    }
+    let out: Vec<Piece> = []
+    for j in 0..ys.len() {
+        let (y, ph) = ys[j]
+        for i in 0..xs.len() {
+            let (x, pw) = xs[i]
+            out.push(Piece { x, y, w: pw, h: ph })
+        }
+    }
+    .Some(out)
+}
+
+/// A placement of the image as its pieces' placements (`split`).
+pub fn Pngs.split(p: Pngs, at: draw.kitty.Place) -> Vec<Part> {
+    let cut: Vec<Piece> = Vec.with_capacity(p.pieces.len())
+    for i in 0..p.pieces.len() {
+        cut.push(p.pieces[i].piece)
+    }
+    draw.cut.split(at, cut.view_of(), p.cell)
+}
+
+/// An image as the PNGs of its pieces for a cell `cell` pixels, or why it can't be cut.
+pub fn encode(pm: draw.skia.Pixmap, cell: Cell) -> Pngs fails { bp.Fail } {
+    let w: u32 = pm.w
+    let h: u32 = pm.h
+    let cut = pieces(w, h, cell) ?? {
+        fail bp.said("can't cut an image ${w}×${h} pixels under the terminal's limit")
+    }
+    if cut.len() == 1 {
+        let data = draw.png.encode(pm)
+        let items: Vec<Png> = [Png { piece: cut[0], png: data }]
+        return Pngs { cell, pieces: items }
+    }
+    let out: Vec<Png> = Vec.with_capacity(cut.len())
+    for i in 0..cut.len() {
+        let p = cut[i]
+        let rect = draw.skia.IntRect.from_xywh(p.x.to_i32(), p.y.to_i32(), p.w, p.h) ?? {
+            fail bp.said("a piece out of the image")
+        }
+        let part = pm.clone_rect(rect) ?? { fail bp.said("a piece out of the image") }
+        out.push(Png { piece: p, png: draw.png.encode(part) })
+    }
+    Pngs { cell, pieces: out }
+}
+
+/// The runs of a crop's cells (from `start` pixels, `n` cells `size` apart) in the same
+/// span: (the span's start, the first cell, how many).
+priv fn runs(starts: [u32], start: u32, n: u16, size: u32) -> Vec<(u32, u16, u16)> {
+    let out: Vec<(u32, u16, u16)> = []
+    for k in 0..n.to_u64() {
+        let at: u32 = start + k.to_u32() * size
+        let span: u32 = 0
+        for s in starts {
+            if s <= at && s > span { span = s }
+        }
+        let last = out.len()
+        if last > 0 && out[last - 1].0 == span {
+            let prev = out[last - 1]
+            out[last - 1] = (prev.0, prev.1, prev.2 + 1)
+        } else {
+            out.push((span, k.to_u16(), 1))
+        }
+    }
+    out
+}
+
+/// A placement of the whole image as placements of its pieces: each with the piece's
+/// index. The crop is pixel for pixel (`cols` cells of `cell.w`, `rows` of `cell.h`); a cell is
+/// in the last piece that starts at or above it (and left of it), and the cells next to
+/// each other in one piece are one placement. An image in one piece is placed as it is.
+pub fn split(p: draw.kitty.Place, cut: [Piece], cell: Cell) -> Vec<Part> {
+    if cut.len() <= 1 {
+        let one: Vec<Part> = [Part { piece: 0, place: p }]
+        return one
+    }
+    let xs: Vec<u32> = []
+    let ys: Vec<u32> = []
+    for i in 0..cut.len() {
+        xs.push(cut[i].x)
+        ys.push(cut[i].y)
+    }
+    xs.sort()
+    xs.dedup()
+    ys.sort()
+    ys.dedup()
+    let out: Vec<Part> = []
+    let yruns = runs(ys.view_of(), p.crop_y, p.rows, cell.h)
+    let xruns = runs(xs.view_of(), p.crop_x, p.cols, cell.w)
+    for ri in 0..yruns.len() {
+        let (y, r0, rows) = yruns[ri]
+        for ci in 0..xruns.len() {
+            let (x, c0, cols) = xruns[ci]
+            let idx: u64 = cut.len()
+            for i in 0..cut.len() {
+                if cut[i].x == x && cut[i].y == y {
+                    idx = i
+                    break
+                }
+            }
+            if idx == cut.len() { continue }
+            let at = draw.kitty.Place {
+                col: p.col + c0,
+                row: p.row + r0,
+                crop_x: p.crop_x + c0.to_u32() * cell.w - x,
+                crop_y: p.crop_y + r0.to_u32() * cell.h - y,
+                crop_w: cols.to_u32() * cell.w,
+                crop_h: rows.to_u32() * cell.h,
+                cols,
+                rows,
+                ..p
+            }
+            out.push(Part { piece: idx, place: at })
+        }
+    }
+    out
+}
+
+/// The width and height of each image an output uploads, from its PNG's header: what a
+/// test checks against the limit.
+pub fn uploaded(out: str) -> Vec<(u32, u32)> {
+    let result: Vec<(u32, u32)> = []
+    let parts = out.split("\x1b_Ga=t,f=100,")
+    if parts.len() <= 1 { return result }
+    for k in 1..parts.len() {
+        let cmd: view str = parts[k]
+        let sep = cmd.find(";") ?? { continue }
+        let data: view str = cmd[sep + 1..]
+        if data.len() < 32 || !data.is_char_boundary(32) { continue }
+        let head = unbase64(data[..32]) ?? { continue }
+        let hv: [u8] = head.view_of()
+        result.push((std.bytes.load_u32_be(hv, 16), std.bytes.load_u32_be(hv, 20)))
+    }
+    result
+}
+
+priv fn b64_digit(c: u8) -> Option<u8> {
+    if c >= 'A' && c <= 'Z' {
+        .Some(c - 'A')
+    } else if c >= 'a' && c <= 'z' {
+        .Some(c - 'a' + 26)
+    } else if c >= '0' && c <= '9' {
+        .Some(c - '0' + 52)
+    } else if c == '+' {
+        .Some(62)
+    } else if c == '/' {
+        .Some(63)
+    } else {
+        .None
+    }
+}
+
+priv fn unbase64(text: str) -> Option<Vec<u8>> {
+    let out: Vec<u8> = []
+    let n: u64 = text.len()
+    let i: u64 = 0
+    while i + 4 <= n {
+        let val: u32 = 0
+        for k in 0..4 {
+            let c = text.byte(i + k)
+            let d = b64_digit(c) ?? { return .None }
+            val = (val << 6) | d.to_u32()
+        }
+        out.push_byte((val >> 16).to_u8())
+        out.push_byte((val >> 8).to_u8())
+        out.push_byte(val.to_u8())
+        i += 4
+    }
+    if i < n {
+        let rem: u64 = n - i
+        let val: u32 = 0
+        for k in 0..rem {
+            let c = text.byte(i + k)
+            let d = b64_digit(c) ?? { return .None }
+            val = (val << 6) | d.to_u32()
+        }
+        let sh: u32 = (6 * (4 - rem)).to_u32()
+        val = val << sh
+        let count: u64 = rem * 3 / 4
+        let j: u64 = 0
+        while j < count {
+            let shift: u32 = (24 - 8 * (j + 1)).to_u32()
+            out.push_byte(((val >> shift) & 255).to_u8())
+            j += 1
+        }
+    }
+    .Some(out)
+}

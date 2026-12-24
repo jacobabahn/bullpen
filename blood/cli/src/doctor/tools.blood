@@ -1,0 +1,199 @@
+/// doctor's checks of the programs bullpen runs: Rex (its server and version), gh, and
+/// the agents' programs.
+namespace cmd.doctor.tools
+
+@derive(Copy, Eq, Ord)
+pub struct RexVersion {
+    pub major: u64
+    pub minor: u64
+    pub patch: u64
+    pub preview: u64
+}
+
+/// preview.26: `--env` on run, split and new (docs/doctor.md). A release sorts after its previews.
+pub const REX_MIN: RexVersion = RexVersion { major: 0, minor: 1, patch: 0, preview: 26 }
+
+priv fn version_num(s: str) -> Option<u64> {
+    if s.is_empty() { return .None }
+    for i in 0..s.len() {
+        let b = s.byte(i)
+        if b < '0' || b > '9' { return .None }
+    }
+    try { .Some(std.num.parse_u64(s)?) } catch { _ => .None }
+}
+
+/// (major, minor, patch, preview) from "0.1.0-preview.13"; a release sorts after its
+/// previews. None if it isn't a version (`v?(\d+)\.(\d+)\.(\d+)(?:-preview\.(\d+))?$`).
+pub fn rex_version_key(text: str) -> Option<RexVersion> {
+    let t = bp.text.strip(text)
+    let body: view str = if t.starts_with("v") { t[1..] } else { t }
+    let dash = body.find("-preview.") ?? body.len()
+    let nums: str = body[..dash].clone()
+    let pre: Option<str> = if dash < body.len() { .Some(body[dash + 9..].clone()) } else { .None }
+    let parts = nums.split(".")
+    if parts.len() != 3 { return .None }
+    let a = version_num(parts[0])?
+    let b = version_num(parts[1])?
+    let c = version_num(parts[2])?
+    let preview: u64 = if pre is .Some(p) { version_num(p)? } else { std.u64.MAX }
+    .Some(RexVersion { major: a, minor: b, patch: c, preview })
+}
+
+pub fn check_rex() -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let r = bp.paths.rex()
+    let .Some(exe) = bp.proc.which(r) else {
+        return ("fail", "$r isn't on PATH: install Rex (https://www.superlogical.com/rex)")
+    }
+    let p = cmd.rex.server_status()?
+    if !p.ok() {
+        return ("fail", "$exe, but its server doesn't answer: start Rex, or run `rex server start`")
+    }
+    let version: Option<str> = match (try bp.json.parse(p.stdout)) {
+        .Ok(.Dict(o)) => if bp.json.get(o, "rex_version") is .Some(v) {
+            .Some(bp.json.py_str(v.clone()))
+        } else {
+            .None
+        },
+        _ => .None,
+    }
+    let key: Option<RexVersion> = if version is .Some(v) { rex_version_key(v) } else { .None }
+    let .Some(k) = key else {
+        let shown: str = if version is .Some(v) {
+            if v.is_empty() { "none given" } else { v.clone() }
+        } else {
+            "none given"
+        }
+        return ("skip", "$exe; can't tell the server's version ($shown)")
+    }
+    let server: str = if version is .Some(v) { v.clone() } else { "" }
+    if k < REX_MIN {
+        let why = "minimized floating panes, and --env for its panes"
+        return (
+            "fail",
+            "the server is $server; bullpen needs 0.1.0-preview.26 or later ($why): update Rex and restart its server",
+        )
+    }
+    ("ok", "server $server, $exe")
+}
+
+/// gh: installed and signed in, for a repo with a remote (pull requests). With `issues`
+/// on it is checked in local mode too, and for the `repo` scope, which reading a
+/// private repository's issues needs.
+pub fn check_gh(repo: Option<bp.repo.Repo>) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let issues = if repo is .Some(r) { bp.json.yes(r.cfg, "issues") } else { false }
+    let .Some(r) = repo else {
+        return ("skip", "local mode (no origin remote): gh isn't needed")
+    }
+    let has = r.has_origin()?
+    if !has && !issues {
+        return ("skip", "local mode (no origin remote): gh isn't needed")
+    }
+    let remote = has
+    let gh = r.gh()
+    let .Some(exe) = bp.proc.which(gh) else {
+        let why = if remote { "this repo has a remote" } else { "`issues` is on" }
+        return ("fail", "$gh isn't on PATH, and $why: install gh (https://cli.github.com)")
+    }
+    let status = bp.proc.run([exe.clone(), "auth", "status"], false)?
+    if !status.ok() {
+        return ("fail", "$exe isn't signed in: run `gh auth login`")
+    }
+    if !issues {
+        return ("ok", "signed in, $exe")
+    }
+    match repo_scope("${status.stdout}\n${status.stderr}") {
+        .Some(false) => (
+            "fail",
+            "$exe is signed in without the `repo` scope, which reading issues needs: run `gh auth refresh -s repo`",
+        ),
+        .Some(true) => ("ok", "signed in, with the repo scope (for issues), $exe"),
+        .None => ("ok", "signed in, $exe (it doesn't say its token's scopes)"),
+    }
+}
+
+/// Does `gh auth status` say the token in use has the `repo` scope? From its "Token
+/// scopes: 'gist', 'repo'" lines, those of an account that isn't the active one left
+/// out. None when it names no scopes (a fine-grained token has none): can't tell.
+pub fn repo_scope(said: str) -> Option<bool> {
+    let active = true
+    let found: Option<bool> = .None
+    for l in bp.text.splitlines(said) {
+        if l.contains("Logged in to") {
+            active = true
+        } else if l.contains("Active account: false") {
+            active = false
+        }
+        if !(active && l.contains("Token scopes:")) { continue }
+        let at = l.find("Token scopes:") ?? { continue }
+        let any = false
+        let has_repo = false
+        let scopes = std.text.split(l[at + 13..].clone(), ",")
+        for w in scopes {
+            let trimmed: str = bp.rs.trim(w).to_owned()
+            let q = trim_quotes(trimmed)
+            if !q.is_empty() && q != "none" {
+                any = true
+                if q == "repo" { has_repo = true }
+            }
+        }
+        if any { found = .Some(found == .Some(true) || has_repo) }
+    }
+    found
+}
+
+priv fn trim_quotes(s: str) -> str {
+    let start: u64 = 0
+    let end = s.len()
+    while start < end && (s.byte(start) == '\'' || s.byte(start) == '"') { start += 1 }
+    while end > start && (s.byte(end - 1) == '\'' || s.byte(end - 1) == '"') { end -= 1 }
+    s[start..end].clone()
+}
+
+const AGENT_KEYS: [str; 4] = ["coordinator_cmd", "worker", "reviewer", "tour"]
+
+priv struct AgentProg {
+    prog: str
+    keys: Vec<str>
+}
+
+/// The programs the coordinator, workers and reviewers run (claude, unless changed).
+pub fn check_agents(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
+    let progs: Vec<AgentProg> = []
+    for key in AGENT_KEYS {
+        if !bp.json.yes(cfg, key) || (key == "tour" && !bp.task.is_antigravity(bp.json.strs(cfg, key))) {
+            continue
+        }
+        let list = bp.json.strs(cfg, key)
+        if list.is_empty() { continue }
+        let p = list[0].clone()
+        let found = false
+        for i in 0..progs.len() {
+            if progs[i].prog == p {
+                progs[i].keys.push(key.clone())
+                found = true
+                break
+            }
+        }
+        if !found { progs.push(AgentProg { prog: p, keys: [key.clone()] }) }
+    }
+    let missing: Vec<str> = []
+    for p in progs {
+        if bp.proc.which(p.prog) is .None {
+            let what: str = match bp.task.AgentKind.of_cmd([p.prog.clone()]) {
+                .Some(.Claude) => "${p.prog} isn't on PATH: install Claude Code (https://claude.com/claude-code)",
+                .Some(.Agy) => "${p.prog} isn't on PATH: install Antigravity CLI (https://antigravity.google)",
+                .Some(.OpenCode) => "${p.prog} isn't on PATH: install OpenCode (https://opencode.ai)",
+                .None => "${p.prog} isn't on PATH",
+            }
+            missing.push("$what (config.json's ${std.text.join(p.keys, ", ")})")
+        }
+    }
+    if !missing.is_empty() {
+        return ("fail", std.text.join(missing, "; "))
+    }
+    let found: Vec<str> = []
+    for p in progs {
+        if bp.proc.which(p.prog) is .Some(exe) { found.push(exe) }
+    }
+    ("ok", std.text.join(found, ", "))
+}

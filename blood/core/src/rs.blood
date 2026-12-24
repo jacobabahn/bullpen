@@ -1,0 +1,276 @@
+/// Rust's `str` methods where Blood's `std` does otherwise: its `trim`, `lines` and
+/// `split_whitespace` know only ASCII whitespace (and not \x0b), Rust's all of Unicode's.
+namespace bp.rs
+
+/// Where s's first character that isn't whitespace starts; its length when there is none.
+priv fn first(s: str) -> u64 {
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if !std.text.is_whitespace(d.c) { return i }
+        i += d.len
+    }
+    i
+}
+
+/// Where s's last character that isn't whitespace ends; 0 when there is none.
+priv fn last(s: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let at = std.text.char_start_before(s, end)
+        if !std.text.is_whitespace(std.text.decode_char(s, at).c) { return end }
+        end = at
+    }
+    0
+}
+
+/// `str::trim_start`.
+pub fn trim_start(s: str) -> view str from { s } { s[first(s)..] }
+
+/// `str::trim_end`.
+pub fn trim_end(s: str) -> view str from { s } { s[..last(s)] }
+
+/// `str::trim`.
+pub fn trim(s: str) -> view str from { s } {
+    let from = first(s)
+    if from == s.len() { return "" }
+    s[from..last(s)]
+}
+
+/// `str::lines`: split at each \n, a \r before it dropped (one that ends the text stays).
+pub fn lines(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    while from < s.len() {
+        let nl = s.find_from("\n", from) ?? s.len()
+        let end = if nl < s.len() && nl > from && s.byte(nl - 1) == '\r' { nl - 1 } else { nl }
+        let l: view str = s[from..end]
+        out.push(l)
+        from = nl + 1
+    }
+    out
+}
+
+/// `str::split_whitespace`.
+pub fn words(s: view str) -> Vec<view str> {
+    let out: Vec<view str> = []
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if std.text.is_whitespace(d.c) {
+            if from < i {
+                let w: view str = s[from..i]
+                out.push(w)
+            }
+            from = i + d.len
+        }
+        i += d.len
+    }
+    if from < s.len() {
+        let w: view str = s[from..]
+        out.push(w)
+    }
+    out
+}
+
+/// `String::from_utf8_lossy`.
+pub fn lossy(bytes: [u8]) -> str {
+    let out = std.bytes.Bytes.new()
+    out.push_bytes(bytes)
+    out.into_str_lossy()
+}
+
+/// What `String::from_utf8`'s error says of bytes that aren't UTF-8; None when they are.
+pub fn utf8_error(bytes: [u8]) -> Option<str> {
+    if std.bytes.is_valid_utf8(bytes) { return .None }
+    let i: u64 = 0
+    while i < bytes.len {
+        let b = bytes[i]
+        if b < 0x80 {
+            i += 1
+            continue
+        }
+        // how many bytes follow, and what the first of them can be
+        let (more, low, high): (u64, u8, u8) = if b >= 0xc2 && b <= 0xdf { (1, 0x80, 0xbf) }
+            else if b == 0xe0 { (2, 0xa0, 0xbf) }
+            else if b == 0xed { (2, 0x80, 0x9f) }
+            else if b >= 0xe1 && b <= 0xef { (2, 0x80, 0xbf) }
+            else if b == 0xf0 { (3, 0x90, 0xbf) }
+            else if b >= 0xf1 && b <= 0xf3 { (3, 0x80, 0xbf) }
+            else if b == 0xf4 { (3, 0x80, 0x8f) }
+            else { (0, 0, 0) }
+        if more == 0 { return .Some("invalid utf-8 sequence of 1 bytes from index $i") }
+        for k in 1..more + 1 {
+            if i + k == bytes.len { return .Some("incomplete utf-8 byte sequence from index $i") }
+            let c = bytes[i + k]
+            let good = if k == 1 { c >= low && c <= high } else { c >= 0x80 && c <= 0xbf }
+            if !good { return .Some("invalid utf-8 sequence of $k bytes from index $i") }
+        }
+        i += more + 1
+    }
+    .None
+}
+
+test "what isn't UTF-8 says where" {
+    assert utf8_error("aé😀\u{ffff}") is .None
+    assert utf8_error(b"a\xffb") == .Some("invalid utf-8 sequence of 1 bytes from index 1")
+    assert utf8_error(b"\xc0\x80") == .Some("invalid utf-8 sequence of 1 bytes from index 0")
+    assert utf8_error(b"ab\xe2\x82") == .Some("incomplete utf-8 byte sequence from index 2")
+    assert utf8_error(b"\xe2\x82x") == .Some("invalid utf-8 sequence of 2 bytes from index 0")
+    assert utf8_error(b"\xf0\x9f\x98x") == .Some("invalid utf-8 sequence of 3 bytes from index 0")
+    assert utf8_error(b"\xed\xa0\x80") == .Some("invalid utf-8 sequence of 1 bytes from index 0")
+}
+
+/// `format!("{s:?}")` of a str. (Of the characters past ASCII that Rust escapes for not being
+/// printable, only the controls, the spaces, the marks of direction and joining, and U+FEFF.)
+pub fn debug(s: str) -> str {
+    let out: str = "\""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        match d.c {
+            '"' => out.push("\\\""),
+            '\\' => out.push("\\\\"),
+            '\n' => out.push("\\n"),
+            '\r' => out.push("\\r"),
+            '\t' => out.push("\\t"),
+            0 => out.push("\\0"),
+            _ => if hidden(d.c) { push_escape(mut out, d.c) } else { out.push(s[i..i + d.len]) },
+        }
+        i += d.len
+    }
+    out.push("\"")
+    out
+}
+
+priv fn hidden(c: u32) -> bool {
+    c < 0x20 || (c >= 0x7f && c <= 0xa0) || c == 0xad || c == 0xfeff || (c >= 0x2000 && c <= 0x200f)
+        || (c >= 0x2028 && c <= 0x202f) || (c >= 0x205f && c <= 0x206f) || c == 0x1680 || c == 0x3000
+        || (c >= 0xe000 && c <= 0xf8ff) || (c >= 0x300 && c <= 0x36f)
+}
+
+priv fn push_escape(mut out: str, c: u32) {
+    let hex = std.bytes.Bytes.new()
+    let digits: u64 = 1
+    while c >> (4 * digits.to_u32()) != 0 { digits += 1 }
+    hex.push_hex(c.to_u64(), digits, .Lower)
+    out.push("\\u{")
+    out.push(hex.into_str_lossy())
+    out.push("}")
+}
+
+test "bytes that aren't text are Rust's" {
+    assert lossy(b"a\xffb\xe2\x82c\xf0\x9f\x98") == "a\u{fffd}b\u{fffd}c\u{fffd}"
+}
+
+test "debug is Rust's" {
+    assert debug("a \"b\" \\ 'c'") == "\"a \\\"b\\\" \\\\ 'c'\""
+    assert debug("\n\r\t\0\u{1b}\u{7f}\u{200b}é😀") == "\"\\n\\r\\t\\0\\u{1b}\\u{7f}\\u{200b}é😀\""
+}
+
+/// `str::to_uppercase`: `std.text.upper`, and what one character becomes two or three of.
+pub fn upper(s: str) -> str {
+    if std.text.is_ascii(s) { return std.text.upper(s) }
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        if long_upper(d.c) is .Some(u) { out.push(u) } else { out.push(std.text.upper(s[i..i + d.len])) }
+        i += d.len
+    }
+    out
+}
+
+/// `str::to_lowercase`: `std.text.lower`, with `İ`'s two characters and the `ς` a word ends in.
+pub fn lower(s: str) -> str {
+    if std.text.is_ascii(s) || !(s.contains("\u{130}") || s.contains("\u{3a3}")) { return std.text.lower(s) }
+    let out: str = ""
+    let i: u64 = 0
+    while i < s.len() {
+        let d = std.text.decode_char(s, i)
+        let end = i + d.len
+        if d.c == 0x130 {
+            out.push("i\u{307}")
+        } else if d.c == 0x3a3 {
+            let before = i > 0 && std.text.is_alphabetic(std.text.decode_char(s, std.text.char_start_before(s, i)).c)
+            let after = end < s.len() && std.text.is_alphabetic(std.text.decode_char(s, end).c)
+            out.push(if before && !after { "ς" } else { "σ" })
+        } else {
+            out.push(std.text.lower(s[i..end]))
+        }
+        i = end
+    }
+    out
+}
+
+priv fn long_upper(c: u32) -> Option<str> {
+    if c < 0xdf { return .None }
+    for i in 0..LONG_UPPER.len() {
+        if LONG_UPPER[i].0 == c { return .Some(LONG_UPPER[i].1.clone()) }
+    }
+    .None
+}
+
+/// Unicode's SpecialCasing, for upper case.
+priv const LONG_UPPER: [(u32, str); 102] = [
+    (0xdf, "SS"), (0x149, "\u{2bc}N"), (0x1f0, "J\u{30c}"), (0x390, "\u{399}\u{308}\u{301}"),
+    (0x3b0, "\u{3a5}\u{308}\u{301}"), (0x587, "\u{535}\u{552}"), (0x1e96, "H\u{331}"), (0x1e97, "T\u{308}"),
+    (0x1e98, "W\u{30a}"), (0x1e99, "Y\u{30a}"), (0x1e9a, "A\u{2be}"), (0x1f50, "\u{3a5}\u{313}"),
+    (0x1f52, "\u{3a5}\u{313}\u{300}"), (0x1f54, "\u{3a5}\u{313}\u{301}"), (0x1f56, "\u{3a5}\u{313}\u{342}"),
+    (0x1f80, "\u{1f08}\u{399}"), (0x1f81, "\u{1f09}\u{399}"), (0x1f82, "\u{1f0a}\u{399}"),
+    (0x1f83, "\u{1f0b}\u{399}"), (0x1f84, "\u{1f0c}\u{399}"), (0x1f85, "\u{1f0d}\u{399}"),
+    (0x1f86, "\u{1f0e}\u{399}"), (0x1f87, "\u{1f0f}\u{399}"), (0x1f88, "\u{1f08}\u{399}"),
+    (0x1f89, "\u{1f09}\u{399}"), (0x1f8a, "\u{1f0a}\u{399}"), (0x1f8b, "\u{1f0b}\u{399}"),
+    (0x1f8c, "\u{1f0c}\u{399}"), (0x1f8d, "\u{1f0d}\u{399}"), (0x1f8e, "\u{1f0e}\u{399}"),
+    (0x1f8f, "\u{1f0f}\u{399}"), (0x1f90, "\u{1f28}\u{399}"), (0x1f91, "\u{1f29}\u{399}"),
+    (0x1f92, "\u{1f2a}\u{399}"), (0x1f93, "\u{1f2b}\u{399}"), (0x1f94, "\u{1f2c}\u{399}"),
+    (0x1f95, "\u{1f2d}\u{399}"), (0x1f96, "\u{1f2e}\u{399}"), (0x1f97, "\u{1f2f}\u{399}"),
+    (0x1f98, "\u{1f28}\u{399}"), (0x1f99, "\u{1f29}\u{399}"), (0x1f9a, "\u{1f2a}\u{399}"),
+    (0x1f9b, "\u{1f2b}\u{399}"), (0x1f9c, "\u{1f2c}\u{399}"), (0x1f9d, "\u{1f2d}\u{399}"),
+    (0x1f9e, "\u{1f2e}\u{399}"), (0x1f9f, "\u{1f2f}\u{399}"), (0x1fa0, "\u{1f68}\u{399}"),
+    (0x1fa1, "\u{1f69}\u{399}"), (0x1fa2, "\u{1f6a}\u{399}"), (0x1fa3, "\u{1f6b}\u{399}"),
+    (0x1fa4, "\u{1f6c}\u{399}"), (0x1fa5, "\u{1f6d}\u{399}"), (0x1fa6, "\u{1f6e}\u{399}"),
+    (0x1fa7, "\u{1f6f}\u{399}"), (0x1fa8, "\u{1f68}\u{399}"), (0x1fa9, "\u{1f69}\u{399}"),
+    (0x1faa, "\u{1f6a}\u{399}"), (0x1fab, "\u{1f6b}\u{399}"), (0x1fac, "\u{1f6c}\u{399}"),
+    (0x1fad, "\u{1f6d}\u{399}"), (0x1fae, "\u{1f6e}\u{399}"), (0x1faf, "\u{1f6f}\u{399}"),
+    (0x1fb2, "\u{1fba}\u{399}"), (0x1fb3, "\u{391}\u{399}"), (0x1fb4, "\u{386}\u{399}"), (0x1fb6, "\u{391}\u{342}"),
+    (0x1fb7, "\u{391}\u{342}\u{399}"), (0x1fbc, "\u{391}\u{399}"), (0x1fc2, "\u{1fca}\u{399}"),
+    (0x1fc3, "\u{397}\u{399}"), (0x1fc4, "\u{389}\u{399}"), (0x1fc6, "\u{397}\u{342}"),
+    (0x1fc7, "\u{397}\u{342}\u{399}"), (0x1fcc, "\u{397}\u{399}"), (0x1fd2, "\u{399}\u{308}\u{300}"),
+    (0x1fd3, "\u{399}\u{308}\u{301}"), (0x1fd6, "\u{399}\u{342}"), (0x1fd7, "\u{399}\u{308}\u{342}"),
+    (0x1fe2, "\u{3a5}\u{308}\u{300}"), (0x1fe3, "\u{3a5}\u{308}\u{301}"), (0x1fe4, "\u{3a1}\u{313}"),
+    (0x1fe6, "\u{3a5}\u{342}"), (0x1fe7, "\u{3a5}\u{308}\u{342}"), (0x1ff2, "\u{1ffa}\u{399}"),
+    (0x1ff3, "\u{3a9}\u{399}"), (0x1ff4, "\u{38f}\u{399}"), (0x1ff6, "\u{3a9}\u{342}"),
+    (0x1ff7, "\u{3a9}\u{342}\u{399}"), (0x1ffc, "\u{3a9}\u{399}"), (0xfb00, "FF"), (0xfb01, "FI"), (0xfb02, "FL"),
+    (0xfb03, "FFI"), (0xfb04, "FFL"), (0xfb05, "ST"), (0xfb06, "ST"), (0xfb13, "\u{544}\u{546}"),
+    (0xfb14, "\u{544}\u{535}"), (0xfb15, "\u{544}\u{53b}"), (0xfb16, "\u{54e}\u{546}"), (0xfb17, "\u{544}\u{53d}"),
+]
+
+test "lower case is Rust's" {
+    assert lower("ÀBC ΟΔΟΣ Σ ΣΑ İx") == "àbc οδος σ σα i\u{307}x"
+    assert lower("AbC") == "abc"
+}
+
+test "upper case is as long as Rust's" {
+    assert upper("aß ŉﬃé") == "ASS \u{2bc}NFFIÉ"
+    assert upper("abc") == "ABC"
+}
+
+test "whitespace is Unicode's" {
+    assert trim(" \u{b}\u{a0}\u{3000}é x\u{2028}\u{85}\n") == "é x"
+    assert trim(" \u{a0} ") == ""
+    assert trim("") == ""
+    assert trim_start("\u{b} a ") == "a "
+    assert trim_end(" a \u{b}") == " a"
+    let w = words("\u{a0}one\u{b}two  é\u{3000}")
+    assert w.len() == 3 && w[0] == "one" && w[1] == "two" && w[2] == "é"
+}
+
+test "lines are Rust's" {
+    let l = lines("a\r\n\r\nb\rc\n\nd\r")
+    assert l.len() == 5
+    assert l[0] == "a" && l[1] == "" && l[2] == "b\rc" && l[3] == "" && l[4] == "d\r"
+    assert lines("").len() == 0
+    assert lines("\n").len() == 1
+}

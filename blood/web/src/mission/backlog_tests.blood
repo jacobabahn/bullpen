@@ -1,0 +1,110 @@
+namespace web.mission.backlog
+
+priv fn val_at(v: bp.json.Value, key: str) -> bp.json.Value {
+    match bp.json.in_(v, key) {
+        .Some(x) => x.to_owned(),
+        .None => .Null,
+    }
+}
+
+priv fn at_idx(v: bp.json.Value, i: u64) -> bp.json.Value {
+    match v {
+        .List(items) => if i < items.len() { items[i].clone() } else { .Null },
+        _ => .Null,
+    }
+}
+
+test "a backlog has its length what asks and the next on the list" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = "${env.dir}/list"
+        bp.files.make_dirs(d)?
+        let text: str = r#"{"next": 5, "items": [
+            {"id": "L1", "title": "Started", "state": "started", "by": "you"},
+            {"id": "L2", "title": "Asked", "state": "asks", "by": "BP-3"},
+            {"id": "L3", "title": "Next", "state": "kept", "by": "you"},
+            {"id": "L4", "title": "Flaky test", "state": "asks", "by": "issue", "issue": {"number": 12}}
+        ]}"#
+        bp.files.write("$d/backlog.json", text)?
+        let l: bp.json.Value = .Dict(list("$d/backlog.json"))
+        assert (val_at(l, "length"), val_at(l, "asks"), val_at(l, "issues")) == (.Int(3), .Int(2), .Int(1))
+        assert val_at(l, "next") == .Dict([
+            bp.json.of("id", .Str("L3")),
+            bp.json.of("title", .Str("Next")),
+            bp.json.of("by", .Str("you")),
+            bp.json.of("issue", .Null),
+        ])
+        assert at_idx(val_at(l, "asking"), 1) == .Dict([
+            bp.json.of("id", .Str("L4")),
+            bp.json.of("title", .Str("Flaky test")),
+            bp.json.of("by", .Str("issue")),
+            bp.json.of("issue", .Int(12)),
+        ])
+        assert val_at(.Dict(list("$d/none.json")), "length") == .Int(0)
+    }
+}
+
+priv fn task(id: str, status: str, group: str, move extra: Vec<bp.json.Field>) -> bp.json.Value {
+    let n: view str = id[3..]
+    let t: Vec<bp.json.Field> = [
+        bp.json.of("id", bp.json.text(id)),
+        bp.json.of("title", bp.json.text(id)),
+        bp.json.of("status", bp.json.text(status)),
+        bp.json.of("pr", .Str("https://github.com/me/p/pull/${n}")),
+    ]
+    bp.json.extend(mut t, move extra)
+    .Dict([
+        bp.json.of("group", bp.json.text(group)),
+        bp.json.of("task", .Dict(t)),
+    ])
+}
+
+priv fn snap(d: str, issues: bool) -> Vec<bp.json.Field> {
+    let tasks: Vec<bp.json.Value> = [
+        task("BP-1", "ready", "needs", [
+            bp.json.of("gh", .Dict([bp.json.of("checks", .Str("passing")), bp.json.of("new", .Int(1))])),
+        ]),
+        task("BP-2", "review", "active", [bp.json.of("local", .Bool(true))]),
+        task("BP-3", "ready", "needs", [bp.json.of("gh", .Dict([bp.json.of("state", .Str("merged"))]))]),
+        task("BP-4", "done", "done", []),
+    ]
+    [
+        bp.json.of("repos", .List([
+            .Dict([
+                bp.json.of("name", .Str("tally")),
+                bp.json.of("dir", .Str(d.clone())),
+                bp.json.of("settings", .Dict([bp.json.of("issues", .Bool(issues))])),
+                bp.json.of("tasks", .List(tasks)),
+            ]),
+        ])),
+    ]
+}
+
+test "each repository has its open prs and its issues only with issues on" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let d = "${env.dir}/prs"
+        bp.files.make_dirs(d)?
+        let snapshot = snap(d, false)
+        let b = Backlogs {}
+        let p = b.panel(snapshot)
+        let repo = at_idx(val_at(p, "repos"), 0)
+        assert val_at(repo, "repo") == .Str("tally")
+        assert val_at(repo, "prs") == .List([
+            .Dict([
+                bp.json.of("id", .Str("BP-1")),
+                bp.json.of("title", .Str("BP-1")),
+                bp.json.of("status", .Str("ready")),
+                bp.json.of("pr", .Str("https://github.com/me/p/pull/1")),
+                bp.json.of("name", .Str("PR #1")),
+                bp.json.of("checks", .Str("passing")),
+                bp.json.of("feedback", .Int(1)),
+            ]),
+        ])
+        assert val_at(repo, "issues") == .Null
+        let on = snap(d, true)
+        assert val_at(at_idx(val_at(b.panel(on), "repos"), 0), "issues") == .Int(0)
+    }
+}

@@ -1,0 +1,895 @@
+/// Records into chat items (`Chat`): the brief, your messages, the coordinator's, news
+/// lines, what the agent said, its tool calls grouped into one line a run, questions
+/// (AskUserQuestion), dividers and errors. Fed a transcript's lines in order, it keeps
+/// what it made and which items are new or changed since it was last asked
+/// (`take_changed`), so a file read on from its offset sends only those. An item keeps
+/// its `id` as it changes (a tool line whose call finished, a question answered, a
+/// queued message taken in, a call read again with its input whole: OpenCode's, first
+/// read while its input still comes). A tool call keeps its command's first line (Bash's,
+/// Antigravity's run_command) and the end of its output once it finished, failed or not,
+/// for bullpen acp. It counts the turns that ended (`turns_ended`: a Stop hook ran, the
+/// turn's length was written, Antigravity's turn ended (agy.rs), or the person pressed
+/// esc, after something was said or typed), so a reader that feeds lines one by one knows
+/// the line that ended each.
+namespace bp.chat.items
+
+/// A chat item: its ID (the record it started from, or its first tool call's), the time it started,
+/// and what it is.
+@derive(Eq)
+pub struct Item {
+    pub id: str
+    pub at: str
+    pub kind: Kind
+}
+
+@derive(Eq)
+pub enum Kind {
+    /// The first message, bullpen's "You are the …", and the brief it names, if any.
+    Brief { text: str, file: Option<str> }
+    /// What the person typed.
+    You { text: str }
+    /// What a coordinator typed (`Coordinator: ` taken off).
+    Coordinator { text: str }
+    Chief { text: str }
+    /// A news line, or a message bullpen typed to a worker itself (`bullpen · ` taken off, and the
+    /// margin of the lines after it), and the task it names first.
+    News { text: str, task: Option<str> }
+    /// The agent's words, as Markdown.
+    Said { text: str }
+    /// A run of tool calls between two things said, and when its last result came.
+    Tools { calls: Vec<ToolCall>, until: str }
+    /// An AskUserQuestion: its questions (the tool's input) and, once it has its result, the answers
+    /// chosen or the error.
+    Question { questions: bp.json.Value, answers: Option<bp.json.Value>, error: Option<str> }
+    /// A turn ended, after this long.
+    Worked { ms: u64 }
+    Compacted
+    /// The person pressed esc: Claude Code's "[Request interrupted by user]", agy's cancelled call.
+    Interrupted
+    Error { text: str }
+    /// Typed while the agent worked, waiting its turn; `gone` once taken in or taken back.
+    Queued { text: str, gone: bool }
+}
+
+/// One call in a tool line: its tool, what it did in a few words, and how it went.
+@derive(Eq)
+pub struct ToolCall {
+    pub id: str
+    pub name: str
+    pub what: str
+    /// What its line says while it runs: "Running python3 tests/run.py".
+    pub doing: str
+    pub state: State
+    /// A failed call's first lines, and the end of its output.
+    pub error: Option<str>
+    pub tail: Option<str>
+    pub command: str
+    pub out: Option<str>
+}
+
+@derive(Copy, Eq)
+pub enum State {
+    Running
+    Done
+    Failed
+}
+
+/// A transcript's chat so far, and its header's title and permission mode.
+pub struct Chat {
+    priv items: Vec<Item> = []
+    /// A call's ID to its item, and its place in a tool line (None: a question).
+    priv calls: Map<str, (u64, Option<u64>)> = Map.new()
+    /// The tool line still open: calls join it until something else is said.
+    priv run: Option<u64> = .None
+    /// The last item said, and its API message: its next text block joins it.
+    priv last_said: Option<(u64, str)> = .None
+    priv seen: Set<str> = Set.new()
+    /// Queued items not yet gone, oldest first.
+    priv queued: Vec<u64> = []
+    /// The deliveries whose removal from the queue came, and not yet what was delivered.
+    priv removed: Set<str> = Set.new()
+    /// The items new or changed since `take_changed`, each once.
+    priv changed: Vec<u64> = []
+    priv started: bool = false
+    /// Where the agent runs, as Antigravity's calls don't say.
+    priv cwd: str = ""
+    priv ended: u64 = 0
+    priv open: bool = false
+    /// Antigravity's calls that wait for their results, which come in this order, and the step that
+    /// made them.
+    priv step: str = ""
+    priv unanswered: std.VecDeque<str> = std.VecDeque.new()
+    pub title: Option<str> = .None
+    pub mode: Option<str> = .None
+}
+
+const COORDINATOR: str = "Coordinator: "
+const CHIEF: str = "Chief: "
+
+/// bullpen's first message to every agent it starts begins so.
+const OPENING: str = "You are the "
+
+/// What Claude Code writes as a user's message when the person presses esc ("… for tool
+/// use" when it stopped a call).
+const INTERRUPTED: str = "[Request interrupted by user"
+
+/// Typed text that is Claude Code's, not anyone's message: slash commands and their
+/// output, `!` commands, a subagent's report, reminders, notifications (a notice is
+/// read for its news; one queued waits unseen).
+const HIDDEN_TAGS: [str; 7] = [ "<agent-message", "<command-", "<local-command-", "<bash-", "<system-reminder>",
+    "<user-prompt-submit-hook>", "<task-notification>"]
+
+/// How much of a failed call's output an item keeps, and of what a call did.
+const ERROR_LINES: u64 = 3
+const TAIL_LINES: u64 = 10
+
+pub fn Chat.new() -> Chat { Chat {} }
+
+pub fn Chat.with_cwd(move cwd: str) -> Chat {
+    let c = Chat.new()
+    c.cwd = cwd
+    c
+}
+
+pub fn Chat.turns_ended(c: Chat) -> u64 { c.ended }
+
+pub fn Chat.items(c: Chat) -> Vec<view Item> from { c } {
+    let out: Vec<view Item> = []
+    for i in 0..c.items.len() {
+        let hidden = match c.items[i].kind {
+            .Queued { gone: true, .. } => true,
+            _ => false,
+        }
+        if !hidden {
+            let v: view Item = c.items[i]
+            out.push(move v)
+        }
+    }
+    out
+}
+
+/// Every item, oldest first, queued ones that are gone too (a reader that has one needs to hear it
+/// went).
+pub fn Chat.all(c: Chat) -> [Item] from { c } { c.items.view_of() }
+
+/// The items made or changed since the last call, oldest first.
+pub fn Chat.take_changed(mut c: Chat) -> Vec<Item> {
+    let changed = std.mem.take(mut c.changed)
+    let out: Vec<Item> = []
+    for i in changed { out.push(c.items[i].clone()) }
+    out
+}
+
+/// Feed a transcript's line.
+pub fn Chat.line(mut c: Chat, line: str) { for r in move bp.chat.records.parse(line) { c.record(move r) } }
+
+pub fn Chat.record(mut c: Chat, move r: bp.chat.records.Record) {
+    if clears_unanswered(r) { c.unanswered.clear() }
+    match move r {
+        .Title(t) => c.title = .Some(t),
+        .Mode(m) => c.mode = .Some(m),
+        .Typed { uuid, at, text } => {
+            match bash_input(text) {
+                .Some(b) => c.unqueue(b),
+                .None => c.unqueue(text),
+            }
+            c.typed(move uuid, move at, move text)
+        },
+        .Notice { uuid, at, text } => {
+            c.unqueue(text)
+            c.notice(move uuid, move at, text)
+        },
+        .Absorbed { delivery, record: boxed } => {
+            if delivery.is_empty() || !c.removed.remove(delivery) {
+                let inner = boxed.take()
+                c.record(move inner)
+            } else {
+                let inner = boxed.take()
+                c.taken_in(move inner)
+            }
+        },
+        .Result(o) => c.result(move o),
+        .Said { uuid, at, message, text } => c.said(move uuid, move at, move message, move text),
+        .Call(cc) => c.call(move cc),
+        .Worked { uuid, at, ms } => {
+            let _ = c.push(move uuid, move at, Kind.Worked { ms })
+            c.end_turn()
+        },
+        .Stopped => c.end_turn(),
+        .Interrupted { uuid, at } => {
+            let last = c.items.len() > 0 && (c.items[c.items.len() - 1].kind is .Interrupted)
+            if !last { let _ = c.push(move uuid, move at, Kind.Interrupted) }
+        },
+        .Compacted { uuid, at } => { let _ = c.push(move uuid, move at, Kind.Compacted) },
+        .Error { uuid, at, text } => { let _ = c.push(move uuid, move at, Kind.Error { text }) },
+        .Queued { at, text } => c.queue(move at, move text),
+        .Unqueued { text, delivery } => {
+            c.unqueue(text)
+            if !delivery.is_empty() { let _ = c.removed.insert(move delivery) }
+        },
+        .AllUnqueued => c.unqueue_all(),
+    }
+}
+
+pub fn task_named(text: str) -> Option<str> {
+    let from: u64 = 0
+    let i: u64 = 0
+    while i < text.len() {
+        let d = std.text.decode_char(text, i)
+        let word = d.c < 128 && (std.text.is_ascii_alnum(d.c.to_u8()) || d.c == '-')
+        if !word {
+            if from < i {
+                let w: view str = text[from..i]
+                let found = check_task_word(w)
+                if found is .Some(t) { return .Some(t) }
+            }
+            from = i + d.len
+        }
+        i += d.len
+    }
+    if from < text.len() {
+        let w: view str = text[from..]
+        let found = check_task_word(w)
+        if found is .Some(t) { return .Some(t) }
+    }
+    .None
+}
+
+pub fn summary(calls: [ToolCall]) -> str { bp.chat.words.summary(calls) }
+
+pub fn doing_words(c: bp.chat.records.Call) -> str { bp.chat.words.doing_words(c) }
+
+pub fn running(calls: [ToolCall]) -> Option<view str> from { calls } { bp.chat.words.running(calls) }
+
+pub fn span(ms: u64) -> str { bp.chat.words.span(ms) }
+
+/// Typed text in parts: the words, and each paste in it folded to its line count.
+pub fn parts(text: str) -> Vec<bp.json.Value> {
+    let out: Vec<bp.json.Value> = []
+    for part in bp.chat.pastes.split(text) {
+        match part {
+            .Words(words) => push_words(mut out, words),
+            .Pasted(body) => {
+                let a: u64 = 0
+                let b = body.len()
+                while a < b && body.byte(a) == '\n' { a += 1 }
+                while b > a && body.byte(b - 1) == '\n' { b -= 1 }
+                let trimmed: view str = body[a..b]
+                let lines = bp.rs.lines(trimmed).len()
+                out.push(bp.json.Value.Dict([ bp.json.Field { key: "pasted", value: .Str(trimmed.to_owned()) },
+                    bp.json.Field { key: "lines", value: .Int(lines.to_i64()) },
+                ]))
+            },
+        }
+    }
+    out
+}
+
+/// The item as the page gets it: `id`, `at`, `kind`, and the kind's own fields.
+pub fn Item.json(i: Item) -> bp.json.Value needs { bp.Sys } {
+    let v: Vec<bp.json.Field> = []
+    match i.kind {
+        .Brief { text, file } => {
+            v.push(bp.json.of("kind", bp.json.text("brief")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("file", bp.json.opt(file)))
+        },
+        .You { text } => {
+            v.push(bp.json.of("kind", bp.json.text("you")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("parts", .List(parts(text))))
+        },
+        .Coordinator { text } => {
+            v.push(bp.json.of("kind", bp.json.text("coordinator")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("parts", .List(parts(text))))
+        },
+        .Chief { text } => {
+            v.push(bp.json.of("kind", bp.json.text("chief")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("parts", .List(parts(text))))
+        },
+        .News { text, task } => {
+            v.push(bp.json.of("kind", bp.json.text("news")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("task", bp.json.opt(task)))
+        },
+        .Said { text } => {
+            v.push(bp.json.of("kind", bp.json.text("said")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+        },
+        .Tools { calls, until } => {
+            v.push(bp.json.of("kind", bp.json.text("tools")))
+            v.push(bp.json.of("summary", bp.json.text(summary(calls))))
+            let doing: bp.json.Value = match running(calls) {
+                .Some(d) => .Str(d.to_owned()),
+                .None => .Null,
+            }
+            v.push(bp.json.of("doing", doing))
+            v.push(bp.json.of("ms", .Int(ms_between(i.at, until).to_i64())))
+            let vals: Vec<bp.json.Value> = []
+            for c in calls { vals.push(ToolCall.json(c)) }
+            v.push(bp.json.of("calls", .List(vals)))
+        },
+        .Question { questions, answers, error } => {
+            v.push(bp.json.of("kind", bp.json.text("question")))
+            v.push(bp.json.of("questions", questions.clone()))
+            v.push(bp.json.of("answers", opt_value(answers)))
+            v.push(bp.json.of("error", bp.json.opt(error)))
+        },
+        .Worked { ms } => {
+            v.push(bp.json.of("kind", bp.json.text("worked")))
+            v.push(bp.json.of("ms", .Int(ms.to_i64())))
+            v.push(bp.json.of("text", bp.json.text("Worked for ${span(ms)}")))
+        },
+        .Compacted => {
+            v.push(bp.json.of("kind", bp.json.text("compacted")))
+            v.push(bp.json.of("text", bp.json.text("Conversation compacted")))
+        },
+        .Interrupted => {
+            v.push(bp.json.of("kind", bp.json.text("interrupted")))
+            v.push(bp.json.of("text", bp.json.text("Interrupted")))
+        },
+        .Error { text } => {
+            v.push(bp.json.of("kind", bp.json.text("error")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+        },
+        .Queued { text, gone } => {
+            v.push(bp.json.of("kind", bp.json.text("queued")))
+            v.push(bp.json.of("text", bp.json.text(text)))
+            v.push(bp.json.of("parts", .List(parts(text))))
+            v.push(bp.json.of("gone", .Bool(gone)))
+        },
+    }
+    v.push(bp.json.of("id", bp.json.text(i.id)))
+    v.push(bp.json.of("at", bp.json.text(i.at)))
+    bp.json.Value.Dict(v)
+}
+
+priv fn ToolCall.json(c: ToolCall) -> bp.json.Value {
+    let state: str = match c.state {
+        .Running => "running",
+        .Done => "done",
+        .Failed => "failed",
+    }
+    bp.json.Value.Dict([ bp.json.Field { key: "id", value: .Str(c.id.clone()) },
+        bp.json.Field { key: "name", value: .Str(c.name.clone()) },
+        bp.json.Field { key: "what", value: .Str(c.what.clone()) },
+        bp.json.Field { key: "doing", value: .Str(c.doing.clone()) },
+        bp.json.Field { key: "state", value: .Str(state) },
+        bp.json.Field { key: "error", value: bp.json.opt(c.error) },
+        bp.json.Field { key: "tail", value: bp.json.opt(c.tail) },
+    ])
+}
+
+priv fn clears_unanswered(r: bp.chat.records.Record) -> bool {
+    match r {
+        .Typed { .. } | .Said { .. } | .Compacted { .. } | .Error { .. } => true,
+        _ => false,
+    }
+}
+
+/// The command of a `!` command's record: what it was queued as, without its `!`.
+priv fn bash_input(text: str) -> Option<view str> from { text } {
+    let t = bp.rs.trim(text)
+    if !t.starts_with("<bash-input>") { return .None }
+    let rest: view str = t["<bash-input>".len()..]
+    if !rest.ends_with("</bash-input>") { return .None }
+    .Some(rest[..rest.len() - "</bash-input>".len()])
+}
+
+/// What typed text is in the chat: None for Claude Code's own.
+priv fn typed_kind(text: str, first: bool) -> Option<Kind> {
+    let t0 = bp.rs.trim_start(text)
+    for tag in HIDDEN_TAGS { if t0.starts_with(tag) { return .None } }
+    let plain = bp.chat.pastes.untagged(text)
+    let t = bp.rs.trim_start(plain)
+    if t.starts_with(INTERRUPTED) { return .Some(Kind.Interrupted) }
+    if t.starts_with(bp.marks.NEWS) { return .Some(news(t)) }
+    if t.starts_with(COORDINATOR) {
+        let rest: view str = t[COORDINATOR.len()..]
+        return .Some(Kind.Coordinator { text: rest.to_owned() })
+    }
+    if t.starts_with(CHIEF) {
+        let rest: view str = t[CHIEF.len()..]
+        return .Some(Kind.Chief { text: rest.to_owned() })
+    }
+    if first && t.starts_with(OPENING) {
+        let file = brief_file(text)
+        return .Some(Kind.Brief { text: text.clone(), file })
+    }
+    .Some(Kind.You { text: text.clone() })
+}
+
+priv fn news(line: str) -> Kind {
+    let trimmed = bp.rs.trim(line)
+    let base: view str = if trimmed.starts_with(bp.marks.NEWS) {
+        trimmed[bp.marks.NEWS.len()..]
+    } else { trimmed }
+    let text = without_margin(base)
+    let task: Option<str> = {
+        let lines = bp.rs.lines(text)
+        if lines.is_empty() { .None } else { task_named(lines[0]) }
+    }
+    Kind.News { text, task }
+}
+
+/// A news line's text with the margin of the lines after it taken off, if they all have it.
+priv fn without_margin(text: view str) -> str {
+    let lines = bp.rs.lines(text)
+    if lines.len() <= 1 { return text.to_owned() }
+    let rest: Vec<view str> = []
+    for i in 1..lines.len() {
+        match bp.marks.behind_margin(lines[i]) {
+            .Some(r) => rest.push(move r),
+            .None => return text.to_owned(),
+        }
+    }
+    let out = lines[0].to_owned()
+    for r in rest {
+        out.push("\n")
+        out.push(r)
+    }
+    out
+}
+
+priv fn check_task_word(w: str) -> Option<str> {
+    let a: u64 = 0
+    let b = w.len()
+    while a < b && w.byte(a) == '-' { a += 1 }
+    while b > a && w.byte(b - 1) == '-' { b -= 1 }
+    let trimmed: view str = w[a..b]
+    if is_task_id(trimmed) { .Some(trimmed.to_owned()) } else { .None }
+}
+
+priv fn is_task_id(w: str) -> bool {
+    let dash = w.find("-") ?? { return false }
+    let pre: view str = w[..dash]
+    let num: view str = w[dash + 1..]
+    if pre.is_empty() || num.is_empty() { return false }
+    for i in 0..pre.len() { if !std.text.is_ascii_upper(pre.byte(i)) { return false } }
+    for i in 0..num.len() { if !std.text.is_ascii_digit(num.byte(i)) { return false } }
+    true
+}
+
+/// The brief a first message names: the last part of its first `.md` path.
+priv fn brief_file(text: str) -> Option<str> {
+    for w in bp.rs.words(text) {
+        let end = w.len()
+        while end > 0 {
+            let c = w.byte(end - 1)
+            if c == ',' || c == '.' || c == ';' || c == ':' || c == ')' || c == '`' || c == '\''
+                || c == '"' { end -= 1 } else { break }
+        }
+        let trimmed: view str = w[..end]
+        if trimmed.ends_with(".md") {
+            let at = trimmed.rfind("/") ?? { return .Some(trimmed.to_owned()) }
+            return .Some(trimmed[at + 1..].clone())
+        }
+    }
+    .None
+}
+
+/// An error without the tags Claude Code wraps some in.
+priv fn untagged(text: str) -> str { text.replace("<tool_use_error>", "").replace("</tool_use_error>", "") }
+
+priv fn first_lines(text: str, n: u64) -> str {
+    let trimmed = bp.rs.trim(text)
+    let lines = bp.rs.lines(trimmed)
+    let count = if lines.len() < n { lines.len() } else { n }
+    let out: str = ""
+    for i in 0..count {
+        if i > 0 { out.push("\n") }
+        out.push(lines[i])
+    }
+    out
+}
+
+/// The end of a failed call's output: its stdout and stderr when the tool gave them,
+/// else what its result says after the error's first lines. None when there's nothing more.
+priv fn tail(o: bp.chat.records.Outcome) -> Option<str> { output_end(o, ERROR_LINES) }
+
+priv fn output_end(o: bp.chat.records.Outcome, skip: u64) -> Option<str> {
+    let out: str = ""
+    if bp.json.in_(o.detail, "stdout").is_none() && bp.json.in_(o.detail, "stderr").is_none() {
+        let lines = bp.rs.lines(bp.rs.trim(o.text))
+        if skip < lines.len() {
+            for i in skip..lines.len() {
+                if i > skip { out.push("\n") }
+                out.push(lines[i])
+            }
+        }
+    } else {
+        let a = bp.rs.trim(bp.json.str_at(o.detail, "stdout"))
+        let b = bp.rs.trim(bp.json.str_at(o.detail, "stderr"))
+        let parts: [view str; 2] = [a, b]
+        let first = true
+        for p in parts {
+            if p.is_empty() { continue }
+            if !first { out.push("\n") }
+            out.push(p)
+            first = false
+        }
+    }
+    let lines = bp.rs.lines(out)
+    let from = if lines.len() > TAIL_LINES { lines.len() - TAIL_LINES } else { 0 }
+    let end: str = ""
+    for i in from..lines.len() {
+        if i > from { end.push("\n") }
+        end.push(lines[i])
+    }
+    if bp.rs.trim(end).is_empty() { .None } else { .Some(end) }
+}
+
+/// From one stamp to another, in ms (0 if either doesn't parse).
+priv fn ms_between(from: str, to: str) -> u64 needs { bp.Sys } {
+    let a = bp.timeutil.parse(from)
+    let b = bp.timeutil.parse(to)
+    match (a, b) {
+        (.Some(a), .Some(b)) => {
+            if b.ns <= a.ns { return 0 }
+            (b.ns - a.ns).to_u64() / 1_000_000
+        },
+        _ => 0,
+    }
+}
+
+priv fn opt_value(o: Option<bp.json.Value>) -> bp.json.Value {
+    match o {
+        .Some(v) => v.clone(),
+        .None => .Null,
+    }
+}
+
+priv fn push_words(mut out: Vec<bp.json.Value>, words: str) {
+    let t = bp.rs.trim(words)
+    if !t.is_empty() { out.push(bp.json.Value.Dict([bp.json.Field { key: "text", value: .Str(t.to_owned()) }])) }
+}
+
+priv fn detail_answers(v: bp.json.Value) -> Option<bp.json.Value> {
+    match bp.json.in_(v, "answers") {
+        .Some(x) => .Some(x.to_owned()),
+        .None => .None,
+    }
+}
+
+priv fn input_questions(v: bp.json.Value) -> bp.json.Value {
+    match v {
+        .Dict(o) => bp.json.cloned(o, "questions"),
+        _ => .Null,
+    }
+}
+
+priv fn Chat.end_turn(mut c: Chat) {
+    if c.open {
+        c.ended += 1
+        c.open = false
+    }
+}
+
+/// Add an item; it closes the tool line before it. A record seen already (by its
+/// ID) adds nothing.
+priv fn Chat.push(mut c: Chat, move id: str, move at: str, move kind: Kind) -> Option<u64> {
+    if !id.is_empty() {
+        if c.seen.contains(id) { return .None }
+        let _ = c.seen.insert(id.clone())
+    }
+    c.run = .None
+    c.last_said = .None
+    let ends = kind is .Interrupted
+    let quiet = match kind {
+        .Worked { .. } | .Compacted | .Error { .. } | .Queued { .. } | .Interrupted => true,
+        _ => false,
+    }
+    c.open = c.open || !quiet
+    c.items.push(Item { id, at, kind })
+    if ends { c.end_turn() }
+    let i = c.items.len() - 1
+    c.mark_changed(i)
+    .Some(i)
+}
+
+priv fn Chat.typed(mut c: Chat, move uuid: str, move at: str, move text: str) {
+    let first = !c.started
+    match typed_kind(text, first) {
+        .Some(kind) => {
+            c.started = true
+            let _ = c.push(move uuid, move at, kind)
+        },
+        .None => {},
+    }
+}
+
+/// A notice says nothing but for the news lines in it (news by monitor, or handed
+/// to a coordinator by its Stop hook): an item each.
+priv fn Chat.notice(mut c: Chat, move uuid: str, move at: str, text: str) {
+    let found = bp.chat.notices.news_in(text)
+    for n in 0..found.len() {
+        let id = if n == 0 { uuid.clone() } else { "$uuid.$n" }
+        let _ = c.push(id, at.clone(), news(found[n]))
+    }
+}
+
+/// The agent's words: an item a message, its text blocks joined.
+priv fn Chat.said(mut c: Chat, move uuid: str, move at: str, move message: str, move text: str) {
+    if c.last_said is .Some((i, m)) {
+        if m == message && !message.is_empty() {
+            let i = i
+            let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+            match old {
+                .Said { text: was } => {
+                    let joined = was
+                    joined.push("\n\n")
+                    joined.push(text)
+                    c.items[i].kind = Kind.Said { text: joined }
+                },
+                other => c.items[i].kind = other,
+            }
+            c.mark_changed(i)
+            return
+        }
+    }
+    match c.push(move uuid, move at, Kind.Said { text }) {
+        .Some(i) => c.last_said = .Some((i, message)),
+        .None => {},
+    }
+}
+
+/// A tool call joins the open tool line, or starts one; an AskUserQuestion is an
+/// item of its own.
+priv fn Chat.call(mut c: Chat, move cc: bp.chat.records.Call) {
+    if cc.id.is_empty() { return }
+    let before = c.calls.get_cloned_str(cc.id)
+    if before is .Some(entry) { return c.called_again(entry.0, entry.1, move cc) }
+    if bp.chat.agy.is_call(cc.id) {
+        cc.cwd = c.cwd.clone()
+        if c.step != cc.message {
+            c.step = cc.message.clone()
+            c.unanswered.clear()
+        }
+        c.unanswered.push_back(cc.id.clone())
+        if cc.name == "ask_question" {
+            cc.name = "AskUserQuestion"
+            let questions = bp.chat.agy.questions(bp.json.in_(cc.input, "questions"))
+            let was = std.mem.replace(mut cc.input, bp.json.Value.Null)
+            match was {
+                .Dict(o) => {
+                    let fields = o
+                    bp.json.set(mut fields, "questions", questions)
+                    cc.input = bp.json.Value.Dict(fields)
+                },
+                .Null => {
+                    let fields: Vec<bp.json.Field> = [bp.json.of("questions", questions.clone())]
+                    cc.input = bp.json.Value.Dict(fields)
+                },
+                other => cc.input = other,
+            }
+        }
+    }
+    if cc.name == "AskUserQuestion" {
+        let questions = input_questions(cc.input)
+        let kind = Kind.Question { questions, answers: .None, error: .None }
+        match c.push(cc.id.clone(), cc.at, kind) {
+            .Some(i) => c.calls.insert(cc.id, (i, .None)),
+            .None => {},
+        }
+        return
+    }
+    let w = bp.chat.words.what(cc)
+    let cc_doing = bp.chat.words.doing(cc, w)
+    let cmd = bp.chat.words.command(cc)
+    let call = ToolCall { id: cc.id.clone(), name: cc.name.clone(), doing: cc_doing, what: w,
+        state: State.Running, error: .None, tail: .None, command: cmd, out: .None }
+    let i: u64 = match c.run {
+        .Some(i) => i,
+        .None => {
+            let kind = Kind.Tools { calls: [], until: cc.at.clone() }
+            match c.push(cc.id.clone(), cc.at, kind) {
+                .Some(i) => {
+                    c.run = .Some(i)
+                    i
+                },
+                .None => return,
+            }
+        },
+    }
+    let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+    match old {
+        .Tools { calls, until } => {
+            let k = calls.len()
+            calls.push(call)
+            c.calls.insert(cc.id, (i, .Some(k)))
+            c.items[i].kind = Kind.Tools { calls, until }
+        },
+        other => c.items[i].kind = other,
+    }
+    c.mark_changed(i)
+}
+
+priv fn Chat.called_again( mut c: Chat, i: u64, place: Option<u64>, move cc: bp.chat.records.Call, ) {
+    let w = bp.chat.words.what(cc)
+    let cmd = bp.chat.words.command(cc)
+    match place {
+        .Some(k) => {
+            let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+            match old {
+                .Tools { calls, until } => {
+                    let differs = calls[k].what != w || calls[k].command != cmd
+                    if differs {
+                        calls[k].doing = bp.chat.words.doing(cc, w)
+                        calls[k].command = cmd
+                        calls[k].what = w
+                        c.items[i].kind = Kind.Tools { calls, until }
+                        c.mark_changed(i)
+                    } else { c.items[i].kind = Kind.Tools { calls, until } }
+                },
+                other => c.items[i].kind = other,
+            }
+        },
+        .None => {
+            if cc.name != "AskUserQuestion" { return }
+            let asked = input_questions(cc.input)
+            let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+            match old {
+                .Question { questions: was, answers, error } => {
+                    if was == asked {
+                        c.items[i].kind = Kind.Question { questions: was, answers, error }
+                        return
+                    }
+                    c.items[i].kind = Kind.Question { questions: asked, answers, error }
+                    c.mark_changed(i)
+                },
+                other => c.items[i].kind = other,
+            }
+        },
+    }
+}
+
+/// A result completes its call; one whose call isn't in this chat is dropped.
+priv fn Chat.result(mut c: Chat, move o: bp.chat.records.Outcome) {
+    if o.id.is_empty() { o.id = c.unanswered.pop_front() ?? "" }
+    let entry = match c.calls.get_cloned_str(o.id) {
+        .Some(e) => e,
+        .None => return,
+    }
+    let i = entry.0
+    let place = entry.1
+    let error: Option<str> = if o.error {
+        .Some(first_lines(untagged(o.text), ERROR_LINES))
+    } else { .None }
+    match place {
+        .None => {
+            let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+            match old {
+                .Question { questions: was_q, answers: was_a, error: was_e } => {
+                    let now: Option<bp.json.Value> =
+                        if bp.chat.agy.is_call(o.id) && !o.error {
+                            bp.chat.agy.answers(was_q, o.text)
+                        } else { detail_answers(o.detail) }
+                    if was_a == now && was_e == error {
+                        c.items[i].kind = Kind.Question { questions: was_q, answers: was_a, error: was_e, }
+                        return
+                    }
+                    c.items[i].kind = Kind.Question { questions: was_q, answers: now, error: error, }
+                },
+                other => {
+                    c.items[i].kind = other
+                    return
+                },
+            }
+        },
+        .Some(k) => {
+            let state = if o.error { State.Failed } else { State.Done }
+            let ended_tail: Option<str> = if o.error { tail(o) } else { .None }
+            let ended_out = output_end(o, 0)
+            let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+            match old {
+                .Tools { calls, until } => {
+                    let same = calls[k].state == state && calls[k].tail == ended_tail
+                        && calls[k].out == ended_out && calls[k].error == error
+                    if same {
+                        c.items[i].kind = Kind.Tools { calls, until }
+                        return
+                    }
+                    calls[k].state = state
+                    calls[k].tail = ended_tail
+                    calls[k].out = ended_out
+                    calls[k].error = error
+                    c.items[i].kind = Kind.Tools { calls, until: o.at }
+                },
+                other => {
+                    c.items[i].kind = other
+                    return
+                },
+            }
+        },
+    }
+    c.mark_changed(i)
+}
+
+/// Something typed while the agent works: a faint bubble until it is taken in.
+/// Notifications and news wait unseen.
+priv fn Chat.queue(mut c: Chat, move at: str, move text: str) {
+    let allowed = match typed_kind(text, false) {
+        .Some(.You { .. }) | .Some(.Coordinator { .. }) | .Some(.Chief { .. }) => true,
+        _ => false,
+    }
+    if !allowed { return }
+    let id = "queued-${c.items.len()}"
+    let saved_run = c.run
+    let saved_said = std.mem.take(mut c.last_said)
+    match c.push(id, move at, Kind.Queued { text, gone: false }) {
+        .Some(i) => c.queued.push(i),
+        .None => {},
+    }
+    c.run = saved_run
+    c.last_said = saved_said
+}
+
+/// The queued item with this text is gone: taken in, or taken back.
+priv fn Chat.unqueue(mut c: Chat, text: str) {
+    let target = bp.rs.trim(text)
+    let n: u64 = 0
+    let found: Option<u64> = .None
+    while n < c.queued.len() {
+        let i = c.queued[n]
+        let matches = match c.items[i].kind {
+            .Queued { text: t, .. } => bp.rs.trim(t) == target,
+            _ => false,
+        }
+        if matches {
+            found = .Some(n)
+            break
+        }
+        n += 1
+    }
+    match found {
+        .Some(pos) => {
+            let i = c.queued.remove(pos) ?? { return }
+            c.gone(i)
+        },
+        .None => {},
+    }
+}
+
+/// All that's queued was taken back into the input box.
+priv fn Chat.unqueue_all(mut c: Chat) {
+    let all = std.mem.take(mut c.queued)
+    for i in all { c.gone(i) }
+}
+
+priv fn Chat.gone(mut c: Chat, i: u64) {
+    let old = std.mem.replace(mut c.items[i].kind, Kind.Compacted)
+    match old {
+        .Queued { text, gone: _ } => c.items[i].kind = Kind.Queued { text, gone: true },
+        other => c.items[i].kind = other,
+    }
+    c.mark_changed(i)
+}
+
+/// A message taken in mid-turn whose removal from the queue came first: another with
+/// the same words still waits.
+priv fn Chat.taken_in(mut c: Chat, move r: bp.chat.records.Record) {
+    match move r {
+        .Typed { uuid, at, text } => c.typed(move uuid, move at, move text),
+        .Notice { uuid, at, text } => c.notice(move uuid, move at, text),
+        _ => {},
+    }
+}
+
+priv fn Chat.mark_changed(mut c: Chat, i: u64) {
+    let lo: u64 = 0
+    let hi: u64 = c.changed.len()
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2
+        if c.changed[mid] < i { lo = mid + 1 } else { hi = mid }
+    }
+    if lo < c.changed.len() && c.changed[lo] == i { return }
+    c.changed.push(i)
+    let k = c.changed.len() - 1
+    while k > lo {
+        c.changed[k] = c.changed[k - 1]
+        k -= 1
+    }
+    c.changed[lo] = i
+}

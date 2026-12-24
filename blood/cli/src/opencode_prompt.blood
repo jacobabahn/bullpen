@@ -1,0 +1,74 @@
+/// OpenCode's `--prompt` in a session it goes on (docs/opencode.md, How it's started). Its
+/// message is sent by itself only in a session `--session` makes; in one its database has
+/// already (`resume`, `up` after a Rex restart, a handoff back), its terminal UI opens with
+/// the message in its box, unsent (opencode 2.5.1, seen 2026-12-09). So `held`, before the
+/// pane starts, says whether its message will wait there, and `send`, once it has, presses
+/// Enter when its box shows a draft (again if it's still there `AGAIN` after), unless its
+/// session has the message by then. A pane whose box shows none in `WAIT`, or that can't be
+/// read or pressed, is left as it is: it's running, and the start goes on.
+namespace cmd.opencode_prompt
+
+/// A prompt held back from OpenCode's command line, to send once its session is there.
+pub struct Held {
+    priv session: str
+    priv prompt: str
+    priv since: i64
+}
+
+priv const WAIT: std.time.Duration = std.time.seconds(30)
+priv const EVERY: std.time.Duration = std.time.millis(250)
+priv const AGAIN: std.time.Duration = std.time.seconds(3)
+
+priv fn after(argv: [str], flag: str) -> Option<str> {
+    for i in 0..argv.len() {
+        if argv[i] == flag {
+            if i + 1 < argv.len() { return .Some(argv[i + 1].clone()) }
+            return .None
+        }
+    }
+    .None
+}
+
+pub fn held(argv: [str]) -> Option<Held> needs { bp.Sys } {
+    if !bp.task.is_opencode(argv) { return .None }
+    let session = match after(argv, "--session") {
+        .Some(s) => s,
+        .None => match after(argv, "-s") {
+            .Some(s) => s,
+            .None => return .None,
+        },
+    }
+    let .Some(prompt) = after(argv, "--prompt") else { return .None }
+    let found: Result<(str, bp.chat.Source), bp.chat.Unfound> =
+        try bp.chat.opencode.find(bp.chat.opencode.db(), session)
+    if found is .Err(_) { return .None }
+    let ns = std.time.wall_ns()
+    let since: i64 = if ns < 0 { 0 } else { ns / 1_000_000 }
+    .Some(Held { session, prompt, since })
+}
+
+pub fn send(move held: Option<Held>, within: str, block: str) needs { bp.Sys } {
+    let .Some(h) = held else { return }
+    let path = bp.chat.opencode.session_path(bp.chat.opencode.db(), h.session)
+    let from = std.time.Timer.start()
+    let pressed: Option<std.time.Timer> = .None
+    while from.elapsed_ns() < WAIT.ns.to_u64() {
+        if bp.chat.opencode.typed_since(path, h.prompt, .Some(h.since)) { return }
+        let draft = match (try cmd.rex.read.screen(within, block)) {
+            .Ok(s) => cmd.screen.opencode.has_draft(s),
+            .Err(_) => false,
+        }
+        if !draft && pressed.is_some() { return }
+        if draft {
+            let again = match pressed {
+                .None => true,
+                .Some(at) => at.elapsed_ns() >= AGAIN.ns.to_u64(),
+            }
+            if again {
+                let _ = try cmd.rex.input.press(within, block, ["enter"])
+                pressed = .Some(std.time.Timer.start())
+            }
+        }
+        std.time.sleep(EVERY)
+    }
+}

@@ -1,0 +1,121 @@
+/// Tests of theme.blood: the colours from the terminal, the statuses and risk, and how
+/// the board's flags read.
+namespace board.image.theme
+
+test "a colour is read as terminals say it" {
+    assert draw.theme.parse_color("rgb:ffff/8080/0000") == .Some(draw.theme.rgb(255, 128, 0))
+    assert draw.theme.parse_color("rgb:ff/80/00") == .Some(draw.theme.rgb(255, 128, 0))
+    assert draw.theme.parse_color("rgb:f/8/0") == .Some(draw.theme.rgb(255, 136, 0))
+    assert draw.theme.parse_color("rgba:ffff/0000/0000/ffff") == .Some(draw.theme.rgb(255, 0, 0))
+    assert draw.theme.parse_color("#1e1e2e") == .Some(draw.theme.rgb(0x1e, 0x1e, 0x2e))
+    assert draw.theme.parse_color("rgb:zz/00/00") is .None
+    assert draw.theme.parse_color("blue") is .None
+}
+
+test "what the terminal said is used and the rest is the default" {
+    let said = draw.theme.Said {
+        fg: .Some(draw.theme.rgb(1, 2, 3)),
+        bg: .None,
+        palette: [
+            draw.theme.Entry { index: 1, color: draw.theme.rgb(9, 9, 9) },
+            draw.theme.Entry { index: 4, color: draw.theme.rgb(7, 7, 7) },
+        ],
+    }
+    let t = draw.theme.Theme.dark().with(said)
+    let d = draw.theme.Theme.dark()
+    assert t.fg == draw.theme.rgb(1, 2, 3) && t.bg == d.bg && t.red == draw.theme.rgb(9, 9, 9)
+        && t.green == d.green && t.blue == draw.theme.rgb(7, 7, 7)
+}
+
+test "status and risk colours mean what the text boards do" {
+    let t = draw.theme.Theme.dark()
+    assert t.status("needs") == .Some(draw.theme.solid(t.yellow))
+    assert t.status("stopped") == .Some(draw.theme.solid(t.red))
+    assert t.status("ready") == .Some(draw.theme.solid(t.green))
+    assert t.status("review") == .Some(draw.theme.solid(t.blue))
+    assert t.status("todo") is .None
+    assert t.risk("high") == draw.theme.solid(t.red) && t.risk("medium") == draw.theme.solid(t.yellow)
+        && t.risk("low") == draw.theme.solid(t.green)
+}
+
+/// The contrast of colour `c` drawn over `bg`, as WCAG works it out.
+priv fn check_contrast(c: [u8; 4], bg: draw.theme.Rgb) -> f32 {
+    let a = check_lum(
+        check_over(c[0], bg.r, c[3]), check_over(c[1], bg.g, c[3]), check_over(c[2], bg.b, c[3]),
+    )
+    let b = check_lum(bg.r.to_f32(), bg.g.to_f32(), bg.b.to_f32())
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
+priv fn check_over(f: u8, b: u8, a: u8) -> f32 {
+    (f.to_f32() * a.to_f32() + b.to_f32() * (255 - a).to_f32()) / 255.0
+}
+
+priv fn check_lin(v: f32) -> f32 {
+    let v = v / 255.0
+    if v <= 0.04045 { v / 12.92 } else { draw.skia.powf((v + 0.055) / 1.055, 2.4) }
+}
+
+priv fn check_lum(r: f32, g: f32, b: f32) -> f32 {
+    0.2126 * check_lin(r) + 0.7152 * check_lin(g) + 0.0722 * check_lin(b)
+}
+
+test "dim text reads on a light theme and a dark one" {
+    let themes = [draw.theme.Theme.light(), draw.theme.Theme.dark()]
+    for t in themes {
+        assert check_contrast(t.dim(), t.bg) >= 4.5
+    }
+}
+
+/// `c` laid over `bg`, as a fill is.
+priv fn test_over(c: [u8; 4], bg: draw.theme.Rgb) -> draw.theme.Rgb {
+    draw.theme.Rgb {
+        r: test_over_mix(c[0], bg.r, c[3]),
+        g: test_over_mix(c[1], bg.g, c[3]),
+        b: test_over_mix(c[2], bg.b, c[3]),
+    }
+}
+
+priv fn test_over_mix(f: u8, b: u8, a: u8) -> u8 {
+    ((f.to_f32() * a.to_f32() + b.to_f32() * (255 - a).to_f32()) / 255.0).round().to_u8()
+}
+
+test "a tasks lines read on everything theyre drawn on" {
+    let themes = [draw.theme.Theme.light(), draw.theme.Theme.dark()]
+    for t in themes {
+        // dim lines: on the pane, and on a coordinator's or a ready task's selected card they're soft
+        assert check_contrast(t.dim(), t.bg) >= 4.5
+        // the selected task's lines: a step under the foreground
+        assert check_contrast(t.soft(), test_over(t.tint(), t.bg)) >= 4.5
+        // what a task that needs you (or stopped) says, in its colour, on the pane and on the card
+        let flags = [board.ui.rows.Flag.Needs, board.ui.rows.Flag.Stopped]
+        for flag in flags {
+            let bgs = [t.bg, test_over(t.tint(), t.bg)]
+            for bg in bgs {
+                let c = check_contrast(ink(t, flag), bg)
+                assert c >= 4.5
+            }
+        }
+    }
+}
+
+test "a theme is named light or dark" {
+    assert draw.theme.Theme.named("light") == .Some(draw.theme.Theme.light())
+    assert draw.theme.Theme.named("dark") == .Some(draw.theme.Theme.dark())
+    assert draw.theme.Theme.named("blue") is .None
+}
+
+test "a chips word is darker on a light theme and its colour on a dark one" {
+    let (light, dark) = (draw.theme.Theme.light(), draw.theme.Theme.dark())
+    assert dark.word(draw.theme.solid(dark.yellow)) == draw.theme.solid(dark.yellow)
+    let w = light.word(draw.theme.solid(light.yellow))
+    assert draw.theme.luminance(draw.theme.Rgb { r: w[0], g: w[1], b: w[2] }) < draw.theme.luminance(light.yellow)
+}
+
+test "a finished task is teal apart from a ready ones green" {
+    let themes = [draw.theme.Theme.light(), draw.theme.Theme.dark()]
+    for t in themes {
+        assert t.status("finished") != t.status("ready")
+        assert t.status("finished") == .Some(draw.theme.solid(t.teal()))
+    }
+}

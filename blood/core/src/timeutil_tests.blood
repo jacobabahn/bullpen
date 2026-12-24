@@ -1,0 +1,89 @@
+namespace bp.timeutil
+
+priv fn at(text: str) -> Stamp needs { bp.Sys } { parse(text) ?? { assert false; Stamp { ns: 0, offset: 0 } } }
+
+priv fn on(day: u64, hour: u64, minute: u64) -> Stamp needs { bp.Sys } {
+    let t: str = "2026-11-"
+    pad(mut t, day, 2)
+    t.push("T")
+    pad(mut t, hour, 2)
+    t.push(":")
+    pad(mut t, minute, 2)
+    at(t)
+}
+
+test "stamps as isoformat writes them" {
+    provide { bp.Testing } {
+        let whole = at("2026-11-12T21:42:21-06:00")
+        let part = at("2026-11-12T21:42:21.5+05:30")
+        assert iso_seconds(whole) == "2026-11-12T21:42:21-06:00"
+        assert iso_seconds(part) == "2026-11-12T21:42:21+05:30"
+        assert iso_micro(whole) == "2026-11-12T21:42:21.000000-06:00"
+        assert iso_micro(part) == "2026-11-12T21:42:21.500000+05:30"
+        assert isoformat(whole) == "2026-11-12T21:42:21-06:00" // no .000000
+        assert isoformat(part) == "2026-11-12T21:42:21.500000+05:30"
+        assert iso_seconds(at("2026-01-02T03:04:05Z")) == "2026-01-02T03:04:05+00:00"
+        assert isoformat(at("2026-01-02 03:04:05.0000019z")) == "2026-01-02T03:04:05.000001+00:00"
+    }
+}
+
+test "now has the shape core.now has" {
+    provide { bp.Testing } {
+        let s = iso_now()
+        assert s.len() == "2026-11-12T21:42:21-06:00".len()
+        let m = iso_now_micro()
+        assert m.len() == "2026-11-12T21:42:21.000000-06:00".len()
+        assert parse(s) is .Some(_) && parse(m) is .Some(_)
+    }
+}
+
+test "ages count from the stamp" {
+    provide { bp.Testing } {
+        let later: Option<Stamp> = .Some(at("2026-11-12T21:43:21.25-06:00"))
+        assert seconds_since("2026-11-12T21:42:21-06:00", later) == 60.25
+        assert seconds_since("2026-11-13T03:42:21+00:00", later) == 60.25
+        assert seconds_since("not a stamp", later) == 0.0
+    }
+}
+
+test "a stamp without an offset is local time" {
+    provide { bp.Testing } {
+        let t = at("2026-11-12T21:42:21.25")
+        assert iso_micro(t).starts_with("2026-11-12T21:42:21.250000")
+        assert at("2026-11-12 21:42:21.25") == t
+        assert at("2026-11-12T21:42") == at("2026-11-12T21:42:00")
+        for bad in ["", "2026-11-12", "2026-11-12 21:42", "2026-13-12T21:42", "2026-02-30T21:42", "2026-11-12T21:42:21x",
+            "2026-11-12T21:42:", "2026-11-12T21:42:21."] {
+            assert parse(bad) is .None
+        }
+    }
+}
+
+test "clock says the day when it isn't today" {
+    provide { bp.Testing } {
+        let now: Option<Stamp> = .Some(on(11, 13, 0)) // a Wednesday, 1 PM
+        assert clock(on(11, 15, 0), now) == "3:00 PM"
+        assert clock(on(16, 0, 0), now) == "Mon 12:00 AM"
+        assert clock(on(30, 9, 5), now) == "Nov 30 9:05 AM"
+        assert clock(on(10, 12, 0), now) == "Nov 10 12:00 PM"
+    }
+}
+
+test "days are local dates, and the last n end today" {
+    provide { bp.Testing } {
+        assert day(on(3, 23, 59)) == "2026-11-03"
+        assert days_ending(on(2, 12, 0), 4) == ["2026-10-30", "2026-10-31", "2026-11-01", "2026-11-02"]
+        assert days_ending(on(2, 12, 0), 0).is_empty()
+    }
+}
+
+test "a stamp i64 nanoseconds don't reach is the nearest they do" {
+    provide { bp.Testing } {
+        assert seconds_since("2999-01-01T00:00:00+00:00", .None) < -1e9
+        assert seconds_since("2999-01-01T00:00:00", .None) < -1e9
+        assert seconds_since("0001-01-01T00:00:00Z", .None) > 1e9
+        assert parse("2999-02-29T00:00:00Z") is .None
+        assert parse("2800-02-29T00:00:00Z") is .Some(_)
+        assert parse("2999-13-01T00:00:00") is .None
+    }
+}

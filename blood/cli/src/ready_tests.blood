@@ -1,0 +1,8 @@
+namespace cmd.ready
+
+test "a summary's first line drops a Markdown title's marks" {
+    assert first_line("# Recorded the demo\n\nMore.") == "Recorded the demo"
+    assert first_line("  ## Notes  \nx") == "Notes"
+    assert first_line("Plain line\nsecond") == "Plain line"
+    assert first_line("#") == ""
+}

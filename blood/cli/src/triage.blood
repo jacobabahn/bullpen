@@ -1,0 +1,61 @@
+/// The coordinator's commands for a task that stopped: `ask` and `ok`; and `note`.
+/// `review` (a new reviewer) is in review.blood.
+namespace cmd.triage
+
+priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3") }
+
+/// `ask`: the task needs the person: the question shows on the board.
+pub fn cmd_ask(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("ask", argv, [
+        id_arg(),
+        cmd.args.pos("question", .Many, "what the person should decide"),
+    ])?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    if bp.task.is_closed(bp.json.s(t, "status")) { fail bp.said(bp.task.is_status(t)) }
+    let question = bp.text.squash(std.text.join(a.args("question"), " "))
+    if question.is_empty() { fail bp.said("give the question to ask") }
+    bp.task.ask(mut t, question)
+    cmd.saves.save(repo, mut t)?
+    let id = bp.json.s(t, "id")
+    cmd.news.tell_coordinator(repo, t, .Ask, "$id needs the person: $question")?
+    bp.println("$id needs the person now: $question")
+    0
+}
+
+/// `ok`: a task's stop is seen to: back to what it was, typing nothing.
+pub fn cmd_ok(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("ok", argv, [id_arg()])?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    let id = bp.json.s(t, "id").to_owned()
+    if bp.json.s(t, "status") != "triage" {
+        fail bp.said("${bp.task.is_status(t)}, not waiting on its coordinator")
+    }
+    if !cmd.agents.running(t, .None)? {
+        if bp.task.waits_on(t) == .Some("reviewer") {
+            let new = "`bullpen review $id` starts a new one, or `bullpen ask` the person"
+            fail bp.said("$id's reviewer isn't running: $new")
+        }
+        fail bp.said("$id's worker isn't running: `bullpen resume $id` restarts it")
+    }
+    bp.task.ok(mut t) // `check` leaves its agent idle; its next turn clears that
+    cmd.saves.save(repo, mut t)?
+    let status = bp.json.s(t, "status")
+    let words: view str = if status == "review" { "in review" } else { status }
+    bp.println("$id is $words again (nothing typed to its agent)")
+    0
+}
+
+/// `note`: an informational line on the board about a task (cleared when its status
+/// changes). A question for the person is `ask`.
+pub fn cmd_note(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("note", argv, [id_arg(), cmd.args.pos("text", .Many, "the line")])?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    bp.json.set(mut t, "note", .Str(bp.text.squash(std.text.join(a.args("text"), " "))))
+    let id = bp.json.s(t, "id")
+    try { bp.json.write_obj(repo.task_path(id), t)? } catch { e => fail bp.io(e) }
+    bp.println("noted on $id")
+    0
+}

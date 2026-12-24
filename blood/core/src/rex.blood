@@ -1,0 +1,50 @@
+/// Resolving a pane: `resolve_block` asks `rex block inspect TARGET --json`, which takes
+/// anything `-b` does (a block's ID, the end of one, or its label), for the block's ID,
+/// label and session. The command line's Rex adapter (cli/src/rex/) gives it out; it lives
+/// here as the board needs it too, for the session of the pane this runs in
+/// (`session_here`): the one holding `REX_BLOCK`, else `REX_SESSION` (only a Rex older than
+/// 0.1.0-preview.23 sets it), else "".
+namespace bp.rex
+
+pub struct Resolved {
+    pub session: str
+    pub block: Vec<bp.json.Field>
+}
+
+pub fn Resolved.id(r: Resolved) -> view str from { r } { bp.json.s(r.block, "block_id") }
+
+pub fn resolve_block(session: str, target: str) -> Option<Resolved> needs { bp.Sys } fails { bp.Fail } {
+    if target.is_empty() { return .None }
+    let argv: Vec<str> = [bp.paths.rex(), "block", "inspect", "$target"]
+    if !session.is_empty() {
+        argv.push("-s")
+        argv.push("$session")
+    }
+    argv.push("--json")
+    let p = bp.proc.run(argv, false)?
+    if p.ok() { .Some(resolved_in(p.stdout)) } else { .None }
+}
+
+priv fn resolved_in(inspected: str) -> Resolved {
+    let v: bp.json.Value = bp.json.parse(inspected) ?? .Null
+    let block: Vec<bp.json.Field> = []
+    if bp.json.in_(v, "block") is .Some(b) {
+        if bp.json.as_obj(b) is .Some(o) { block = o.to_vec() }
+    }
+    Resolved { session: bp.json.str_at(v, "session_id").to_owned(), block }
+}
+
+/// Found once: a session that isn't found is asked for again.
+pub fn session_here() -> str needs { bp.Sys } {
+    if bp.Mem.get("rex.session_here") is .Some(.Str(s)) { return s.clone() }
+    if session_of_block(bp.Env.var("REX_BLOCK") ?? "") is .Some(s) {
+        let _ = bp.Mem.swap("rex.session_here", .Some(.Str(s.clone())))
+        return s.clone()
+    }
+    bp.Env.var("REX_SESSION") ?? ""
+}
+
+priv fn session_of_block(block: str) -> Option<str> needs { bp.Sys } {
+    let found = try { resolve_block("", block)? } catch { _ => return .None }
+    if found is .Some(r) && !r.session.is_empty() { .Some(r.session.clone()) } else { .None }
+}

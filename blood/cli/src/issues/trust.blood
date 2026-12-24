@@ -1,0 +1,108 @@
+/// Whether an issue is trusted (docs/issues.md, "Who is trusted"): bullpen decides it,
+/// never the coordinator, and it alone lets an issue start by itself. Its author is the
+/// gh account's own login (`gh api user`, cached a day in `gh-login.json`), or is named
+/// in `issues_trusted`; or the issue has the label `issues_label` and that login added
+/// it (the last `labeled` event's actor: in a repository with collaborators anyone can
+/// add a label).
+namespace cmd.issues.trust
+
+/// How long the gh account's login is kept before gh is asked again.
+const LOGIN_KEPT: f64 = 86400.0
+
+/// Whether an issue is trusted, and why, in words: "ann is the gh account's own login".
+@derive(Eq)
+pub struct Trust {
+    pub yes: bool
+    pub why: str
+}
+
+/// The gh account's login: from `gh-login.json` if asked within a day, else from gh.
+pub fn login(repo: bp.repo.Repo) -> str needs { bp.Sys } fails { bp.Fail } {
+    let file = std.path.join(repo.dir, "gh-login.json")
+    let none: Vec<bp.json.Field> = []
+    let kept = try { bp.json.read_obj(file)? ?? none } catch { _ => none }
+    let l = bp.json.s(kept, "login")
+    let at = bp.json.s(kept, "at")
+    if !l.is_empty() && !at.is_empty() && bp.timeutil.seconds_since(at, .None) < LOGIN_KEPT { return l.to_owned() }
+    let now = cmd.issues.repo.gh_login(repo)?
+    let o: Vec<bp.json.Field> = [
+        bp.json.of("login", bp.json.text(now)),
+        bp.json.of("at", .Str(bp.timeutil.iso_now())),
+    ]
+    try {
+        std.sys.Fs.make_dir_all(repo.dir)?
+        bp.json.write_obj(file, o)?
+    } catch { e => fail bp.io(e) }
+    now
+}
+
+/// Is the issue (as `gh issue view` gives it, with its number, author and labels) trusted?
+pub fn trusted(repo: bp.repo.Repo, slug: str, issue: [bp.json.Field]) -> Trust needs { bp.Sys } fails { bp.Fail } {
+    let author = bp.json.s(bp.json.obj(issue, "author"), "login")
+    let shown = cmd.issues.text.author(issue)
+    let me = login(repo)?
+    if !author.is_empty() && same(author, me) {
+        return Trust { yes: true, why: "$shown is the gh account's own login" }
+    }
+    if !author.is_empty() {
+        for l in named(repo) {
+            if same(l, author) { return Trust { yes: true, why: "$shown is in issues_trusted" } }
+        }
+    }
+    let label = repo.cfg_str("issues_label").to_owned()
+    if !has_label(issue, label) { return Trust { yes: false, why: "$shown isn't trusted" } }
+    let n: i64 = if bp.json.at(issue, "number") is .Some(.Int(n)) { n } else { 0 }
+    let what = "list who labeled $slug's issue $n"
+    let pages = cmd.issues.repo.gh_api_pages(repo, slug, "issues/$n/events?per_page=100", what)?
+    let by = labeled_by(pages, label)
+    let told = cmd.issues.text.line(label, 50)
+    match by {
+        .Some(by) if same(by, me) =>
+            Trust { yes: true, why: "the gh account's own login added the label $told" },
+        .Some(by) => {
+            let whose = cmd.issues.text.line(by, 40)
+            let why = "$shown isn't trusted, and the label $told was added by $whose, not the gh account's login"
+            Trust { yes: false, why }
+        },
+        .None => Trust { yes: false, why: "$shown isn't trusted, and who added the label $told can't be told" },
+    }
+}
+
+priv fn has_label(issue: [bp.json.Field], label: str) -> bool {
+    if label.is_empty() { return false }
+    for l in bp.json.list(issue, "labels") ?? [] {
+        if l is .Dict(o) && same(bp.json.s(o, "name"), label) { return true }
+    }
+    false
+}
+
+/// The logins in `issues_trusted`, set apart by commas and spaces.
+pub fn named(repo: bp.repo.Repo) -> Vec<str> {
+    let all = repo.cfg_str("issues_trusted")
+    let out: Vec<str> = []
+    let from: u64 = 0
+    for i in 0..all.len() + 1 {
+        if i < all.len() && all.byte(i) != ',' && all.byte(i) != ' ' { continue }
+        if from < i { out.push(all[from..i].clone()) }
+        from = i + 1
+    }
+    out
+}
+
+priv fn same(a: str, b: str) -> bool { std.text.eq_ignore_ascii_case(a, b) }
+
+/// Who added the label last, from the issue's events (pages of them, in order).
+pub fn labeled_by(pages: [bp.json.Value], label: str) -> Option<str> {
+    let by: str = ""
+    for page in pages {
+        if page is .List(events) {
+            for e in events {
+                if e is .Dict(o) && bp.json.s(o, "event") == "labeled"
+                    && same(bp.json.s(bp.json.obj(o, "label"), "name"), label) {
+                    by = bp.json.s(bp.json.obj(o, "actor"), "login").to_owned()
+                }
+            }
+        }
+    }
+    if by.is_empty() { .None } else { .Some(by) }
+}

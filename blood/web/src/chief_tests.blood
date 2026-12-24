@@ -1,0 +1,200 @@
+namespace web.chief
+
+priv fn body(text: str) -> Vec<bp.json.Field> {
+    match (try bp.json.parse(text)).ok() {
+        .Some(.Dict(o)) => o.clone(),
+        _ => [],
+    }
+}
+
+priv fn joined(r: Result<Vec<str>, bp.Fail>) -> str {
+    match r {
+        .Ok(v) => std.text.join(v.clone(), " "),
+        .Err(_) => "",
+    }
+}
+
+priv fn failure(r: Result<Vec<str>, bp.Fail>) -> str {
+    match r {
+        .Ok(_) => "",
+        .Err(bp.Fail.Said { msg }) => msg.clone(),
+        .Err(_) => "",
+    }
+}
+
+test "each action is the persons own chief command" {
+    assert joined(try command("tell", body(r#"{"text": "what's waiting?\nall of it"}"#)))
+        == "chief tell -- what's waiting? all of it"
+    assert joined(try command("now", body(r#"{"text": "stop", "others": 2}"#)))
+        == "chief tell --now --others 2 --queued -- stop"
+    assert joined(try command("answer", body(r#"{"key": "1", "prompt": "ab12"}"#)))
+        == "answer --chief --prompt ab12 1"
+    assert joined(try command("answer", body(r#"{"key": "1,3", "prompt": "ab12"}"#)))
+        == "answer --chief --prompt ab12 1,3"
+    assert joined(try command("start", body("{}"))) == "chief up"
+    assert joined(try command("hold", body("{}"))) == "chief hold"
+    assert joined(try command("release", body("{}"))) == "chief hold --release"
+    assert (try command("tell", body(r#"{"text": "  "}"#))) is .Err(_)
+    assert (try command("answer", body(r#"{"key": "1"}"#))) is .Err(_)
+    assert (try command("answer", body(r#"{"key": "1,1", "prompt": "ab12"}"#))) is .Err(_)
+    assert (try command("answer", body(r#"{"key": "1,;rm", "prompt": "ab12"}"#))) is .Err(_)
+    assert failure(try command("accept", body("{}")))
+        .contains("isn't something the page does to the chief")
+}
+
+test "an ask is answered yes or no by its id" {
+    assert joined(try answer("A3", "yes")) == "chief yes A3"
+    assert joined(try answer("A12", "no")) == "chief no A12"
+    assert (try answer("A3; rm", "yes")) is .Err(_)
+    assert (try answer("3", "yes")) is .Err(_)
+    assert (try answer("A3", "maybe")) is .Err(_)
+}
+
+test "the chiefs actions run in its folder or before one was started in the state folder" {
+    provide { web.Testing } {
+        web.started("/state", "bullpen")
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/chief"
+        std.sys.Fs.make_dir_all(dir)?
+        let with: Vec<bp.json.Field> = [
+            bp.json.of("chief", .Dict([bp.json.of("folder", bp.json.text(dir))])),
+        ]
+        assert whose(with, "/state").root == dir
+        let w = whose(body(r#"{"chief": null}"#), "/state")
+        assert w.root == "/state" && w.repo == "" && w.id == "chief"
+    }
+}
+
+priv fn log_with(dir: str, n: u64) -> Vec<u64> needs { web.Web } fails { std.sys.IoError } {
+    std.sys.Fs.make_dir_all(dir)?
+    let at: Vec<u64> = []
+    let text = std.bytes.Bytes.new()
+    for i in 0..n {
+        at.push(text.len())
+        text.push_str("{\"act\": \"say\", \"n\": ")
+        text.push_u64(i)
+        text.push_str(", \"said\": \"")
+        text.push_str(std.text.repeat("x", i % 700))
+        text.push_str("\"}\n")
+    }
+    std.sys.Fs.write(std.path.join(dir, "log.jsonl"), text.into_vec())?
+    at
+}
+
+priv fn page_of(page: bp.json.Value) -> (Vec<Vec<bp.json.Field>>, bool) {
+    let fields: Vec<bp.json.Field> = match page {
+        .Dict(o) => o.clone(),
+        _ => [],
+    }
+    let more = bp.json.flag(fields, "more")
+    let out: Vec<Vec<bp.json.Field>> = []
+    if bp.json.list(fields, "entries") is .Some(items) {
+        for v in items {
+            if v is .Dict(d) { out.push(d.clone()) }
+        }
+    }
+    (out, more)
+}
+
+priv fn n_of(entry: [bp.json.Field]) -> Option<u64> {
+    match bp.json.at(entry, "n") {
+        .Some(v) => bp.json.as_u64(v),
+        .None => .None,
+    }
+}
+
+test "the log newest first a page at a time each entry with where it starts" {
+    provide { web.Testing } {
+        web.started("/state", "bullpen")
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/log"
+        let at = log_with(dir, 120)?
+        let (es, more) = page_of(log_page(dir, .None))
+        let ns: Vec<u64> = []
+        for e in es { ns.push(n_of(e) ?? 0) }
+        let want: Vec<u64> = []
+        let k: u64 = 120
+        while k > 70 {
+            k -= 1
+            want.push(k)
+        }
+        assert ns == want
+        assert more
+        assert es[0].len() > 0
+        match bp.json.at(es[0], "at") {
+            .Some(.Int(a)) => assert a.to_u64() == at[119],
+            _ => assert false,
+        }
+        let (earlier, _) = page_of(log_page(dir, .Some(at[70])))
+        assert n_of(earlier[0]) == .Some(69)
+        assert earlier.len() == LOG_PAGE
+        let (last, last_more) = page_of(log_page(dir, .Some(at[20])))
+        assert last.len() == 20
+        assert !last_more
+    }
+}
+
+test "a line being written or that doesnt parse is left out and no log is none" {
+    provide { web.Testing } {
+        web.started("/state", "bullpen")
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/log"
+        let _ = log_with(dir, 3)?
+        let path = std.path.join(dir, "log.jsonl")
+        let fd: std.os.Fd = std.sys.Fs.open(path, std.sys.OpenHow.Append)?
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, b"not json\n{\"act\": \"acc")?
+        let (es, _) = page_of(log_page(dir, .None))
+        let ns: Vec<u64> = []
+        for e in es { ns.push(n_of(e) ?? 0) }
+        assert ns == [2, 1, 0]
+        let want: bp.json.Value = .Dict([
+            bp.json.of("entries", .List([])),
+            bp.json.of("more", .Bool(false)),
+        ])
+        assert log_page("$dir/none", .None) == want
+    }
+}
+
+test "waiting asks the chief for its open asks" {
+    provide { web.Testing } {
+        web.started("/state", "/bin/sh")
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = "${env.dir}/chief"
+        std.sys.Fs.make_dir_all(dir)?
+        let snapshot: Vec<bp.json.Field> = [
+            bp.json.of("chief", .Dict([
+                bp.json.of("folder", bp.json.text(dir)),
+                bp.json.of("asks", .Int(1)),
+            ])),
+        ]
+        let script = r#"printf '[{"id": "A1", "answer": null}, {"id": "A2", "answer": "yes"}, {"id": "A3"}]'"#
+        std.sys.Fs.write(std.path.join(dir, "chief"), std.bytes.of_str(script))?
+        match waiting(snapshot) {
+            .Some(v) => {
+                assert v is .List(_)
+                let ok = match move v {
+                    .List(xs) => xs.len() == 2
+                        && bp.json.str_at(xs[0], "id") == "A1"
+                        && bp.json.str_at(xs[1], "id") == "A3",
+                    _ => false,
+                }
+                assert ok
+            },
+            .None => assert false,
+        }
+        let none: Vec<bp.json.Field> = []
+        assert waiting(none) is .Some(.List(_))
+        let off: Vec<bp.json.Field> = [
+            bp.json.of("chief", .Dict([
+                bp.json.of("folder", bp.json.text(dir)),
+                bp.json.of("asks", .Int(0)),
+            ])),
+        ]
+        assert waiting(off) is .Some(.List(_))
+    }
+}

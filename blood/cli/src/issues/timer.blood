@@ -1,0 +1,208 @@
+/// The watcher's timer for GitHub issues (docs/issues.md). `<state>/issues` exists
+/// while some repo has `issues` on, and holds when the next read is due (seconds since
+/// 1970; empty: now), so the watcher's tick costs one small file read and calls
+/// `_issues` only then. `_issues` starts a read, as a job (jobs.blood: gh can be slow, and
+/// the watcher mustn't wait for it), in each repo with `issues` on whose last one is
+/// `issues_every` minutes old, and writes when the next is due.
+///
+/// The job (`_issues --read`) is the read `bullpen issues --now` does. New issues are
+/// one news line for the lot, which wakes a coordinator: each asks the person. A read
+/// that fails (gh signed out, no network) is one news line the first time and silence
+/// while it keeps failing; it never stops the watcher. `issues-timer.json` in the
+/// repo's state folder holds when the last read started and what it failed with.
+namespace cmd.issues.timer
+
+priv const TIMER: [cmd.args.Arg; 1] = [cmd.args.flag("--read", "")]
+
+/// <state>/issues: there while some repo has `issues` on; in it, when the next read is due.
+pub fn flag() -> str needs { bp.Sys } { std.path.join(bp.paths.state(), "issues") }
+
+/// Have the watcher look at its next tick (`issues` was turned on, or `issues_every`
+/// changed): only a repo whose read is due is read then.
+pub fn soon() needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.make_dir_all(bp.paths.state())? } catch { e => fail bp.io(e) }
+    bp.files.write(flag(), "")?
+}
+
+/// `up`, in a repo with `issues` on: the watcher's file is there. It is missing where
+/// `issues` was turned on before there was a timer, or after an `_issues` that couldn't
+/// read this repo's config just then and so found no repo with issues on.
+pub fn ensure(repo: bp.repo.Repo) needs { bp.Sys } fails { bp.Fail } {
+    if on(repo) && !bp.files.exists(flag()) {
+        soon()?
+    }
+}
+
+priv fn on(repo: bp.repo.Repo) -> bool {
+    bp.json.yes(repo.cfg, "issues")
+}
+
+/// Seconds between a repo's reads (`issues_every`, in minutes).
+priv fn every(repo: bp.repo.Repo) -> f64 {
+    let d: Option<bp.json.Value> = if bp.settings.setting("issues_every") is .Some(s) {
+        .Some(s.default_value())
+    } else {
+        .None
+    }
+    let minutes = if bp.json.at(repo.cfg, "issues_every") is .Some(.Int(n)) {
+        n
+    } else {
+        match d {
+            .Some(.Int(n)) => n,
+            _ => 30,
+        }
+    }
+    std.num.max(minutes, 1).to_f64() * 60.0
+}
+
+/// Change `issues-timer.json` (`at`: when the last read started; `failed`: what the
+/// last one failed with), under a lock: `_issues` and a read's job both write it.
+priv fn update<T>(
+    repo: bp.repo.Repo,
+    f: (mut Vec<bp.json.Field>) -> T,
+) -> T needs { bp.Sys } fails { bp.Fail } {
+    try { std.sys.Fs.make_dir_all(repo.dir)? } catch { e => fail bp.io(e) }
+    let held = try { bp.lock.lock(std.path.join(repo.dir, "issues-timer.lock"))? } catch {
+        e => fail bp.io(e),
+    }
+    defer bp.lock.release(move held)
+    let path = std.path.join(repo.dir, "issues-timer.json")
+    let none: Vec<bp.json.Field> = []
+    let st = bp.json.read_obj(path)? ?? none
+    let out = f(mut st)
+    try { bp.json.write_obj(path, st)? } catch { e => fail bp.io(e) }
+    out
+}
+
+/// Seconds until the repo's next read is due, starting one now if it is.
+priv fn tick(repo: bp.repo.Repo) -> f64 needs { bp.Sys } fails { bp.Fail } {
+    let every = every(repo)
+    let wait: f64 = update(repo, { mut st =>
+        let wait: f64 = match bp.json.s(st, "at") {
+            "" => 0.0,
+            at => every - bp.timeutil.seconds_since(at, .None),
+        }
+        if wait <= 0.0 {
+            bp.json.set(mut st, "at", .Str(bp.timeutil.iso_now()))
+        }
+        wait
+    })?
+    if wait > 0.0 {
+        return wait
+    }
+    start(repo)
+    every
+}
+
+/// Start the repo's read, as a job: its output in jobs.log. The tests wait for it
+/// (BULLPEN_ISSUES_WAIT).
+priv fn start(repo: bp.repo.Repo) needs { bp.Sys } {
+    let log = std.path.join(repo.dir, "jobs.log")
+    let argv: Vec<str> = [bp.paths.self_bin(), "_issues", "--read"]
+    let pass_fds: Vec<i32> = []
+    let job = cmd.jobs.Job {
+        argv: argv,
+        cwd: repo.root.clone(),
+        log: log,
+        what: "Reading the GitHub issues",
+        task: .None,
+        pass_fds: pass_fds,
+    }
+    let wait = if bp.Env.var("BULLPEN_ISSUES_WAIT") is .Some(v) { !v.is_empty() } else { false }
+    let _ = cmd.jobs.background(job, wait)
+}
+
+/// `_issues`: the watcher's timer. A read in every repo that is due one; then the flag
+/// says when the next is due, or goes when no repo has `issues` on.
+pub fn cmd_timer(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("_issues", argv, TIMER)?
+    if a.flag("--read") {
+        timed_read(bp.repo.Repo.new(bp.repo.repo_root()?)?)?
+        return 0
+    }
+    let next: Option<f64> = .None
+    for repo in bp.repo.known_repos()? {
+        if !on(repo) { continue }
+        // a repo that can't be looked at now is looked at again in a minute
+        let wait: f64 = try { tick(repo)? } catch {
+            e => {
+                cmd.lines.eprintln("bullpen: ${repo.name()}: $e")
+                60.0
+            },
+        }
+        next = .Some(match next {
+            .Some(n) => std.num.min(n, wait),
+            .None => wait,
+        })
+    }
+    match next {
+        .Some(wait) => {
+            let due = std.i64.div_floor(bp.timeutil.now().ns, 1_000_000_000)
+                + std.f64.ceil(wait).to_i64()
+            bp.files.write(flag(), "$due\n")?
+        },
+        .None => bp.files.remove(flag())?,
+    }
+    0
+}
+
+/// News about the repo's issues: for every coordinator, about no one task.
+priv fn say(repo: bp.repo.Repo, text: str) -> () needs { bp.Sys } fails { bp.Fail } {
+    let about: Vec<bp.json.Field> = [bp.json.of("id", bp.json.text("issues"))]
+    cmd.news.news(repo, about, cmd.news.kind.Kind.Issues, text, cmd.news.Opts { everyone: true })?
+}
+
+/// The timer's read (`_issues --read`, the job): what changed goes to the job's log,
+/// new issues are one news line, and a failure is news only when the read before it
+/// worked.
+priv fn timed_read(repo: bp.repo.Repo) -> () needs { bp.Sys } fails { bp.Fail } {
+    if !on(repo) {
+        return // turned off since the job was started
+    }
+    let outcome: Result<cmd.issues.Read, str> = try {
+        .Ok(cmd.issues.read(repo)?)
+    } catch { e => .Err("$e") }
+    match outcome {
+        .Ok(read) => {
+            let changes = read.changes
+            for i in 0..changes.len() {
+                bp.println(changes[i].line)
+            }
+            let _ = update(repo, { mut st => bp.json.remove(mut st, "failed") })?
+            let new: Vec<cmd.issues.text.New> = []
+            for c in move changes {
+                match move c.new {
+                    .Some(n) => new.push(n),
+                    .None => (),
+                }
+            }
+            if !new.is_empty() {
+                say(repo, cmd.issues.text.news_line(new))?
+            }
+        },
+        .Err(e) => {
+            bp.println(e)
+            let before = update(repo, { mut st =>
+                let old: Option<bp.json.Value> = if bp.json.has(st, "failed") {
+                    .Some(bp.json.cloned(st, "failed"))
+                } else {
+                    .None
+                }
+                bp.json.set(mut st, "failed", bp.json.text(e))
+                old
+            })?
+            if before is .None {
+                say(repo, failed_line(repo, e))?
+            }
+        },
+    }
+}
+
+/// The news of a read that failed, said once.
+priv fn failed_line(repo: bp.repo.Repo, why: str) -> str {
+    let minutes: i64 = (every(repo) / 60.0).to_i64()
+    let clipped = bp.task.clip(why, 300)
+    let line = "The GitHub issues weren't read: $clipped. Tell the person (`bullpen doctor` checks gh). "
+    line.push("bullpen tries again every $minutes min, and says nothing more while it keeps failing")
+    line
+}

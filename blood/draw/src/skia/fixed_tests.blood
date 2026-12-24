@@ -1,0 +1,20 @@
+/// Tests of fixed.blood.
+namespace draw.skia.fixed
+
+test "bound keeps the value between the bounds and puts NaN at the max" {
+    assert bound<f32>(0.0, std.f32.NAN, 1.0) == 1.0
+    assert bound<f32>(0.0, std.f32.INFINITY, 1.0) == 1.0
+    assert bound<f32>(0.0, std.f32.NEG_INFINITY, 1.0) == 0.0
+    assert bound<f32>(0.0, -1.0, 1.0) == 0.0
+    assert bound<f32>(0.0, 0.5, 1.0) == 0.5
+    assert bound<f32>(0.0, 2.0, 1.0) == 1.0
+}
+
+test "fixed point conversions and divisions match the arithmetic" {
+    assert fdot6_round(96) == 2
+    assert fdot6_to_fdot16(64) == 65536
+    assert fdot6_div(64, 64) == 65536
+    assert fdot16_mul(65536, 32768) == 32768
+    assert fdot16_div(64, 64) == 65536
+    assert fdot16_fast_div(64, 64) == 65536
+}

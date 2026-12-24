@@ -1,0 +1,223 @@
+/// The run queue (`start_queued`): when a task frees a slot or closes, the queue
+/// starts each todo task that has dependencies, all done, within max_running. Only
+/// working tasks take a slot: a reviewer is short and cheap. A task sent back from
+/// review works, and counts, again, even if that puts the count over max_running: it's
+/// finishing work already started, and the queue just starts nothing more until the
+/// count is under the limit.
+///
+/// A save that frees a slot moves it at later-time (saves.blood). `add` and `after` move it
+/// too when they give a task dependencies that are all done already (start_if_done).
+namespace cmd.start.queue
+
+/// The tasks that take a max_running slot: those working (not in review).
+pub fn running_count(tasks: [Vec<bp.json.Field>]) -> i64 {
+    let n: i64 = 0
+    for t in tasks {
+        if bp.json.s(t, "status") == "working" { n += 1 }
+    }
+    n
+}
+
+/// Why the queue starts something now, in news: by freed a slot (how).
+pub fn why(by: str, how: str) -> str {
+    match how {
+        "accepted" => "$by was accepted",
+        "closed" => "$by was closed",
+        "review" => "$by went to review, freeing a slot",
+        "ready" => "$by is ready, freeing a slot",
+        "finished" => "$by finished, freeing a slot",
+        _ => "$by was dropped, freeing a slot",
+    }
+}
+
+pub fn queued(tasks: Map<str, Vec<bp.json.Field>>) -> Vec<Vec<bp.json.Field>> {
+    let out: Vec<Vec<bp.json.Field>> = []
+    let every = every_of(tasks)
+    for t in tasks.values_view() {
+        if is_queued(t, every) { out.push(t.clone()) }
+    }
+    out.sort_by({ a, b => bp.task.task_num(a).cmp(bp.task.task_num(b)) })
+    out
+}
+
+/// What the queue did with a queued task.
+@derive(Eq)
+pub enum Outcome {
+    Started
+    Limit(str)
+    /// max_running (this many) tasks work: it waits for a slot.
+    NoRoom(i64)
+    /// It couldn't start: why.
+    Failed(str)
+    /// Its setup failed (that has its own news).
+    SetupFailed
+}
+
+/// What became of a queued task.
+@derive(Eq)
+pub struct Queued {
+    pub id: str
+    pub outcome: Outcome
+}
+
+/// "BP-1 is accepted already", "BP-1, BP-2 are closed already" (closed with nothing to
+/// merge), or "are done already" for a mix: t's dependencies, all done.
+pub fn done_phrase(t: [bp.json.Field], tasks: Map<str, Vec<bp.json.Field>>) -> str {
+    let deps = bp.json.strs(t, "after")
+    let closed: u64 = 0
+    for d in deps {
+        if tasks.get_view_str(d) is .Some(o) {
+            if bp.json.yes(o.view_of(), "closed") { closed += 1 }
+        }
+    }
+    let word = if closed == 0 {
+        "accepted"
+    } else if closed == deps.len() {
+        "closed"
+    } else {
+        "done"
+    }
+    "${std.text.join(deps, ", ")} ${if deps.len() == 1 { "is" } else { "are" }} $word already"
+}
+
+/// After by was accepted, closed or dropped, or went to review, ready or finished, or
+/// was given dependencies all done already ("added") (how): start each queued task, in
+/// ID order, while fewer than max_running work. One news line per start. Plain todo
+/// tasks wait for the coordinator. What became of each queued task, by ID. A news line
+/// that can't be written is said on stderr (told) and changes none of that.
+pub fn start_queued(
+    repo: bp.repo.Repo,
+    by: [bp.json.Field],
+    how: str,
+) -> Vec<Queued> needs { bp.Sys } fails { bp.Fail } {
+    let tasks = cmd.start.by_id(repo)?
+    let ready = queued(tasks)
+    if ready.is_empty() { return [] }
+    let by_name = bp.json.s(by, "id")
+    let out: Vec<Queued> = []
+    let held: Vec<Held> = []
+    let free: Vec<Vec<bp.json.Field>> = []
+    for t in ready {
+        let .Some(h) = cmd.limit_scope.holding_worker(repo, t)? else {
+            free.push(t.clone())
+            continue
+        }
+        let which = cmd.limit_scope.reached(h.scope, h.lim)
+        let id = bp.json.s(t, "id").to_owned()
+        hold(mut held, which, id)
+        out.push(Queued { id, outcome: .Limit(which) })
+    }
+    for h in held {
+        let can = "${std.text.join(h.ids, ", ")} can start (${why_for(by, tasks, by_name, how)})"
+        let line = "$can, but ${h.which}: `bullpen start` them after the reset"
+        told(try cmd.news.news(repo, by, .Queue, line, cmd.news.Opts { everyone: true }))
+    }
+    if free.is_empty() { return out }
+    let most: i64 = if bp.json.at(repo.cfg, "max_running") is .Some(.Int(n)) { n } else { 0 }
+    let room = most - running_count(repo.tasks()?)
+    let session = cmd.coordinators.session_for(repo, .None)?
+    for one in free {
+        let t = one.clone()
+        let id = bp.json.s(t, "id").to_owned()
+        if room <= 0 {
+            out.push(Queued { id, outcome: .NoRoom(most) })
+            continue
+        }
+        room -= 1
+        let why = why_for(t, tasks, by_name, how)
+        let outcome = start_one(repo, mut t, session, why)?
+        out.push(Queued { id, outcome })
+    }
+    out
+}
+
+/// `add` or `after` gave the task tid dependencies: if they're all done already, run
+/// the queue as their accept would have (earlier queued tasks go first). A line for the
+/// command's output saying what became of tid; None while it waits on something open.
+pub fn start_if_done(repo: bp.repo.Repo, tid: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
+    let tasks = cmd.start.by_id(repo)?
+    let .Some(found) = tasks.get_view_str(tid) else { return .None }
+    let t = found.view_of()
+    if !is_queued(t, every_of(tasks)) { return .None }
+    let done = done_phrase(t, tasks)
+    for q in start_queued(repo, t, "added")? {
+        if q.id == tid { return .Some(said(tid, done, q.outcome)) }
+    }
+    .None
+}
+
+/// The queued tasks a usage limit holds: which limit, and their IDs.
+struct Held {
+    which: str
+    ids: Vec<str>
+}
+
+priv fn hold(mut held: Vec<Held>, which: str, id: str) {
+    for i in 0..held.len() {
+        if held[i].which == which {
+            held[i].ids.push(id.clone())
+            return
+        }
+    }
+    held.push(Held { which: which.clone(), ids: [id.clone()] })
+}
+
+/// Start a queued task, for why, and say so; what became of it. Only an exit (never a
+/// failure) goes up.
+priv fn start_one(
+    repo: bp.repo.Repo,
+    mut t: Vec<bp.json.Field>,
+    session: str,
+    why: str,
+) -> Outcome needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    let failed = try {
+        if session.is_empty() { fail bp.said("no Rex session: run `bullpen up`") }
+        // a setup that failed has its own news
+        if !cmd.start.launch.start_task(repo, mut t, session, .None)? { return .SetupFailed }
+        told(try cmd.news.say(repo, t, .Started, "$id started ($why)"))
+        return .Started
+    } catch {
+        bp.Fail.Said { msg } => bp.task.clip(msg, 200),
+        e => fail e.clone(),
+    }
+    let line = "$id couldn't start ($why): $failed. `bullpen start $id` tries again"
+    told(try cmd.news.say(repo, t, .QueueFailed, line))
+    .Failed(failed)
+}
+
+priv fn every_of(tasks: Map<str, Vec<bp.json.Field>>) -> Map<str, bp.words.Stands> {
+    let out: Map<str, bp.words.Stands> = Map.new()
+    for t in tasks.values_view() { out.insert(bp.json.s(t, "id").to_owned(), bp.words.stands(t)) }
+    out
+}
+
+priv fn is_queued(t: [bp.json.Field], every: Map<str, bp.words.Stands>) -> bool {
+    bp.json.s(t, "status") == "todo" && bp.json.yes(t, "after") && bp.words.open_deps(t, every).is_empty()
+}
+
+/// Why a queued task t can start, in news: by freed a slot (how), or, for "added" (by
+/// was given dependencies that are all done already), what t waits on is done.
+priv fn why_for(t: [bp.json.Field], tasks: Map<str, Vec<bp.json.Field>>, by: str, how: str) -> str {
+    if how == "added" { done_phrase(t, tasks) } else { why(by, how) }
+}
+
+/// A news line of the queue's that couldn't be written goes on stderr instead: what the
+/// queue did, and what it returns, stay what happened, and it goes on to the next task.
+priv fn told(news: Result<(), bp.Fail>) needs { bp.Sys } {
+    if news is .Err(e) { cmd.lines.eprintln("bullpen: $e") }
+}
+
+/// The line for start_if_done: what became of tid, whose dependencies are done.
+priv fn said(tid: str, done: str, outcome: Outcome) -> str {
+    match outcome {
+        .Started => "$tid started: $done",
+        .Limit(which) => "$tid can start ($done), but $which: `bullpen start $tid` after the reset",
+        .NoRoom(most) => {
+            let full = "max_running ($most) tasks are working"
+            "$tid is queued ($done): $full, so it starts when one frees a slot"
+        },
+        .Failed(e) => "$tid couldn't start ($done): $e. `bullpen start $tid` tries again",
+        .SetupFailed => "$tid couldn't start ($done): its setup failed, as the news says",
+    }
+}

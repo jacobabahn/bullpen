@@ -1,0 +1,17 @@
+namespace cmd.saves
+
+test "later runs once per key in order after the command" {
+    provide { bp.Testing } {
+        later(.Queue { root: "/a", by: [], how: "first" })
+        later(.Pickup { root: "/a" })
+        later(.Queue { root: "/b", by: [], how: "other" })
+        later(.Queue { root: "/a", by: [], how: "second" })
+        let seen: Vec<str> = []
+        for w in waiting() { seen.push(bp.json.dumps_line(w)) }
+        assert seen == [
+            "[\"pickup\", \"/a\"]",
+            "[\"queue\", \"/b\", {}, \"other\"]",
+            "[\"queue\", \"/a\", {}, \"second\"]",
+        ]
+    }
+}

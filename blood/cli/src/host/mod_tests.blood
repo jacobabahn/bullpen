@@ -1,0 +1,39 @@
+namespace cmd.host
+
+priv fn rec(text: str) -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    let .Dict(o) = bp.json.parse(text)? else { return [] }
+    o
+}
+
+test "a record without a host is on Rex" {
+    let a = Agent.of(rec("{\"session\": \"s1\", \"block\": \"blk1\"}")?)
+    assert a.host.name() == "rex"
+    assert a.same(Agent.on_rex("s1", "blk1"))
+    // a session or block that's None is ""
+    let none = Agent.of(rec("{\"session\": null, \"block\": null}")?)
+    assert none.within == "" && none.id == ""
+}
+
+test "its screen is read as the agent its record says" {
+    assert Agent.of(rec("{\"block\": \"blk1\"}")?).kind == .Claude
+    assert Agent.of(rec("{\"block\": \"blk1\", \"agent\": \"agy\"}")?).kind == .Agy
+    assert Agent.of(rec("{\"block\": \"blk1\", \"agent\": \"opencode\"}")?).kind == .OpenCode
+    assert Agent.on_rex("s1", "blk1").kind == .Claude
+}
+
+test "a host this build doesn't know is taken for Rex" {
+    assert Agent.of(rec("{\"host\": \"elsewhere\", \"block\": \"blk1\"}")?).host.name() == "rex"
+}
+
+test "a host is found by its name" {
+    assert named("rex") == .Some(.Rex)
+    assert named("") is .None
+    assert named("t3") is .None
+}
+
+test "record keeps what of reads back" {
+    let r = rec("{\"round\": 1}")?
+    Agent.on_rex("s2", "blk9").record(mut r)
+    assert bp.json.dumps_line_obj(r) == "{\"round\": 1, \"block\": \"blk9\", \"session\": \"s2\", \"host\": \"rex\"}"
+    assert Agent.of(r).same(Agent.on_rex("s2", "blk9"))
+}

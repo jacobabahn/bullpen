@@ -1,0 +1,48 @@
+namespace cmd.copies
+
+priv fn coordinator(text: str) -> Vec<bp.json.Field> {
+    let parsed = try bp.json.parse(text)
+    match parsed {
+        .Ok(.Dict(o)) => o,
+        _ => [],
+    }
+}
+
+test "a coordinator without a recorded copy counts as ours" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert copy_of(coordinator(r#"{"id": "c1"}"#)) is .None
+        assert ours(coordinator(r#"{"id": "c1", "bullpen": ""}"#))
+        let c = coordinator(r#"{"id": "c1", "bullpen": "/nowhere/bullpen"}"#)
+        assert copy_of(c) == .Some("/nowhere/bullpen")
+        assert !ours(c)
+        assert !there("/nowhere/bullpen")
+    }
+}
+
+test "a recorded copy is this one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let c = coordinator(r#"{"id": "c1"}"#)
+        record(mut c)
+        assert ours(c)
+        match copy_of(c) {
+            .Some(copy) => assert same(copy, bp.paths.home()),
+            .None => assert false,
+        }
+    }
+}
+
+test "which is older cant be told without git" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dir = env.dir
+        let (how, _) = age("/nowhere/a", dir)
+        assert how == "different from"
+        assert commits(1) == "1 commit"
+        assert commits(10) == "10 commits"
+    }
+}

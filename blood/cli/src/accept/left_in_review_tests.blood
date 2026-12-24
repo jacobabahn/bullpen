@@ -1,0 +1,60 @@
+namespace cmd.accept.left_in_review
+
+test "the accepts are named as a list in words" {
+    assert and_list(["BP-3"]) == "BP-3"
+    assert and_list(["BP-3", "BP-5"]) == "BP-3 and BP-5"
+    assert and_list(["BP-3", "BP-5", "BP-6"]) == "BP-3, BP-5 and BP-6"
+}
+
+test "take returns the accepts and clears them" {
+    let t: Vec<bp.json.Field> = [bp.json.of(KEY, bp.json.of_strs(["BP-1", "BP-2"]))]
+    assert take(mut t) == ["BP-1", "BP-2"]
+    assert !bp.json.has(t, KEY)
+    assert take(mut t).is_empty()
+}
+
+/// A repo of its own in dir, with no config, and its BP-2 as on disk.
+priv fn repo_with(dir: str, t: [bp.json.Field]) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
+    let repo = bp.repo.Repo { root: dir.clone(), dir: dir.clone(), cfg: [], own: [] }
+    bp.files.make_dirs("$dir/tasks")?
+    try { bp.json.write_obj(repo.task_path("BP-2"), t)? } catch { e => fail bp.io(e) }
+    repo
+}
+
+test "mark adds each accept to the task as it is on disk" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let review: Vec<bp.json.Field> = [bp.json.of("block", .Str("b1")), bp.json.of("verdict", .Null)]
+        let repo = repo_with(env.dir, [
+            bp.json.of("id", .Str("BP-2")),
+            bp.json.of("status", .Str("review")),
+            bp.json.of("review", .Dict(review)),
+        ])?
+        mark(repo, "BP-2", "BP-1")?
+        mark(repo, "BP-2", "BP-3")?
+        mark(repo, "BP-2", "BP-3")?
+        let t = repo.task("BP-2")?
+        assert ids(t) == ["BP-1", "BP-3"]
+        assert bp.json.s(bp.json.obj(t, "review"), "block") == "b1"
+    }
+}
+
+test "mark leaves a verdict saved since the accept read the task" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        // the accept read it in review; its reviewer approved it before the mark
+        let review: Vec<bp.json.Field> = [bp.json.of("block", .Null), bp.json.of("verdict", .Str("approved"))]
+        let repo = repo_with(env.dir, [
+            bp.json.of("id", .Str("BP-2")),
+            bp.json.of("status", .Str("ready")),
+            bp.json.of("review", .Dict(review)),
+        ])?
+        mark(repo, "BP-2", "BP-1")?
+        let t = repo.task("BP-2")?
+        assert bp.json.s(t, "status") == "ready"
+        assert bp.json.s(bp.json.obj(t, "review"), "verdict") == "approved"
+        assert !bp.json.has(t, KEY)
+    }
+}

@@ -1,0 +1,379 @@
+namespace cmd.screen.queue
+
+/// A real pane's screen (Claude Code 2.1.333, in Rex; shell mode's, the transcript's, the truecolor
+/// themes' and the drawn cursor's 2.1.334).
+priv fn screen(name: str) -> str needs { std.sys.Fs } {
+    try {
+        std.sys.Fs.read_text("../cli/src/screen/tests/input/$name.vt")?
+    } catch {
+        std.sys.IoError { .. } => {
+            assert false
+            return ""
+        },
+        std.Malformed { .. } => {
+            assert false
+            return ""
+        },
+    }
+}
+
+priv fn messages(name: str) -> Vec<str> needs { std.sys.Fs } {
+    match queue_in(screen(name)) {
+        .Some(q) => {
+            let out: Vec<str> = []
+            for m in move q.messages { out.push(m.words) }
+            out
+        },
+        .None => [],
+    }
+}
+
+priv fn long() -> str {
+    let out = "first line of a message\n"
+    out.push("second line, which goes on for a while so that it has to wrap at the edge ")
+    out.push("of this eighty column pane, and then some\nthird: say MANGO")
+    out
+}
+
+priv fn must(move o: Option<Queue>) -> Queue fails { NotFound } {
+    o ?? { fail NotFound {} }
+}
+
+test "a queued message and the key that sends it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(screen("queued")))?
+        assert q.has("also say QUINCE")
+        assert !q.has("also say")
+        assert !q.has("First run the foreground Bash command") // taken in: above it, not queued
+        assert q.messages.len() == 1
+        assert q.keys == .Some(["ctrl+enter"])
+        assert !q.unsure && !q.draft && !q.other_kind()
+    }
+}
+
+test "several oldest first however they wrap" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert messages("queued_long") == [squeezed(long())]
+        assert messages("queued_two") == [squeezed(long()), squeezed("and also say NUTMEG")]
+        assert messages("queued_draft").len() == 2
+    }
+}
+
+test "one taken in right above a queued one is not queued" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert messages("compacting") == ["sayOLIVE"] // /compact is above it, with a blank line between
+    }
+}
+
+test "no queue once taken in nor under a question nor without colours" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in ["taken_in", "question"] {
+            assert queue_in(screen(name)) == .None
+        }
+        let rule = std.text.repeat("─", 20)
+        let plain = "❯ also say QUINCE\n  ⎿  Queued · ctrl+enter to send now\n\n$rule\n❯ \n$rule\n"
+        assert has_input_box(plain)
+        assert queue_in(plain) == .None // an agent's own words, or a file it printed
+    }
+}
+
+/// A queue's screen, with this line under its message.
+priv fn under(line: str) -> str {
+    let rule = std.text.repeat("─", 20)
+    let out = "● Working\n\n"
+    out.push("\x1b[0m\x1b[48;5;8m❯ hello\x1b[0m\x1b[48;5;8m    \x1b[0m\n")
+    out.push("\x1b[2m")
+    out.push(line)
+    out.push("\x1b[0m\n\n")
+    out.push(rule)
+    out.push("\n❯ \n")
+    out.push(rule)
+    out.push("\n")
+    out
+}
+
+priv fn keys(line: str) -> Option<str> {
+    let .Some(q) = queue_in(under(line)) else {
+        assert false
+        return .None
+    }
+    match q.keys {
+        .Some(ks) => .Some(std.text.join(ks, " ")),
+        .None => .None,
+    }
+}
+
+test "the key is the one its line names" {
+    assert keys("  ⎿  Queued · ctrl+x ctrl+s to send now") == .Some("ctrl+x ctrl+s")
+    assert keys("  ctrl+enter to send now") == .Some("ctrl+enter") // a narrow pane's
+    assert keys("  ⎿  Queued · opt+s to send now") == .Some("alt+s")
+    for unsafe_key in [
+        "click",
+        "enter",
+        "s",
+        "shift+enter",
+        "esc",
+        "ctrl+c",
+        "f5",
+        "ctrl+x s",
+        "cmd+enter",
+    ] {
+        let line = "  ⎿  Queued · $unsafe_key to send now"
+        assert keys(line) == .None
+    }
+    assert queue_in(under("  ⎿  Tip: something else")) == .None
+}
+
+test "a queue that reaches the top of the screen may have more" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let top = under("  ⎿  Queued · ctrl+enter to send now").replace("● Working\n\n", "")
+        let q = must(queue_in(top))?
+        assert q.unsure && q.has("hello") && !q.has("well hello")
+        let headless = top.replace("❯ hello", "  hello")
+        let q = must(queue_in(headless))?
+        assert q.unsure && q.has("well hello") && !q.has("hello there")
+        assert must(queue_in(screen("many")))?.unsure
+    }
+}
+
+test "a long one is cut short and is still one" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let words: Vec<str> = []
+        for i in 1u64..=260 { words.push("word$i") }
+        let joined = std.text.join(words, " ")
+        let long = "$joined the end"
+        for (name, n) in [("clipped", 1u64), ("clipped_then", 2u64)] {
+            let q = must(queue_in(screen(name)))?
+            assert q.messages.len() == n
+            assert q.has(long) && !q.has("word1 word2") && !q.unsure
+        }
+        assert must(queue_in(screen("clipped_then")))?.has("say KIWI")
+    }
+}
+
+test "a command and words in colours are queued too" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let q = must(queue_in(screen("bang")))?
+        assert messages("bang") == ["echoHANDBANG", "sayFIG"]
+        assert q.other_kind() && !q.has("echo HANDBANG") && !q.unsure
+        assert messages("colours") ==
+            ["echoHANDBANG", "sayFIG", "ultrathinksayBYHAND", "/initsay", "sayLYCHEE"]
+        assert messages("ultrathink") == ["/context", "ultrathink"]
+    }
+}
+
+test "a draft is any line of the input box" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for (name, draft) in [("queued", false), ("queued_draft", true), ("draft_below", true)] {
+            assert must(queue_in(screen(name)))?.draft == draft
+        }
+    }
+}
+
+/// A queue's screen, with this above its message.
+priv fn over(above: str) -> Queue fails { NotFound } {
+    let base = under("  ⎿  Queued · ctrl+enter to send now")
+    let replaced = base.replace("● Working\n", above)
+    queue_in(replaced) ?? { fail NotFound {} }
+}
+
+test "what cant be told from a queued one is said" {
+    let block = "\x1b[48;5;8m❯ look at this\x1b[0m\n"
+    assert !over("● Working\n  ⎿  $ sleep 20\n")?.unsure // the agent's
+    let with_image = "● Working\n\n$block  ⎿  [Image #1]\n"
+    assert over(with_image)?.unsure
+    assert over("● Working\n\n  \x1b[2m… +3 lines\x1b[0m\n")?.unsure
+    let two = "● Working\n\n$block"
+    assert over(two)?.messages.len() == 2
+    let taken = "\x1b[48;5;8m❯ \x1b[38;5;15m\x1b[48;5;8mlook at this\x1b[0m\n"
+    let one = "● Working\n\n$taken"
+    assert over(one)?.messages.len() == 1
+    let coloured = taken.replace("this", "\x1b[38;5;3m\x1b[48;5;8mthis")
+    let both = "● Working\n\n$coloured"
+    assert over(both)?.messages.len() == 2 // it may be a queued one
+}
+
+test "shell mode is an input box with a draft" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in ["shell_mode", "shell_draft"] {
+            let q = must(queue_in(screen(name)))?
+            assert q.has("also say QUINCE") && q.draft
+            assert q.keys == .Some(["ctrl+enter"])
+        }
+        // the line over it is found
+        let plain = cmd.rex.read.without_sgr(cmd.rex.read.forward_as_spaces(screen("shell_mode")))
+        assert cmd.screen.spinner.spinner_in(plain).is_some()
+    }
+}
+
+test "a queue in a truecolor theme" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        for name in ["queued_dark", "queued_light", "queued_cursor"] {
+            let q = must(queue_in(screen(name)))?
+            assert messages(name) == ["alsosayQUINCE"] // one taken in is above it
+            assert q.keys == .Some(["ctrl+enter"])
+            assert !q.unsure && !q.draft && !q.other_kind()
+        }
+        for name in ["queued_dark_draft", "queued_dark_shell"] {
+            assert must(queue_in(screen(name)))?.draft
+        }
+        let q = must(queue_in(screen("queued_dark_clipped")))?
+        assert q.messages.len() == 2
+        assert q.messages[1].clipped && !q.unsure && q.has("also say QUINCE")
+        let q = must(queue_in(screen("queued_dark_bang")))?
+        assert q.messages.len() == 3 && q.other_kind()
+    }
+}
+
+priv fn queued_of(s: str) -> bool { queue_in(s).is_some() }
+
+test "a line like it that isnt drawn as claude codes own is not it" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let dark = screen("queued_dark")
+        let line = "\x1b[38;2;153;153;153m  ⎿  Queued"
+        assert dark.contains(line) && queued_of(dark)
+        for other in ["", "\x1b[38;2;153;153;154m", "\x1b[38;5;7m", "\x1b[38;2;255;255;255m"] {
+            let rep = "$other  ⎿  Queued"
+            assert !queued_of(dark.replace(line, rep))
+        }
+        // in two colours, and not right under a message
+        assert !queued_of(dark.replace(" to send now", " \x1b[38;2;255;255;255mto send now"))
+        assert !queued_of(dark.replace(line, "\x1b[0m\r\n$line"))
+        assert !queued_of(dark.replace(line, "● Said\r\n$line"))
+        // with no colour of its own the ❯ says nothing
+        let r = std.text.repeat("─", 20)
+        let plain = "\x1b[48;5;8m❯ hello\x1b[0m\n  ⎿  Queued · ctrl+enter to send now\n\n$r\n❯ \n$r\n"
+        assert !queued_of(plain)
+    }
+}
+
+/// The colours of the two kinds of theme: a block's ❯ and its words, and the Queued line's and
+/// the working input box's.
+priv const THEMES: [(str, str, str); 2] = [
+    (
+        "\x1b[0m\x1b[38;5;7m\x1b[48;5;8m",
+        "\x1b[0m\x1b[38;5;15m\x1b[48;5;8m",
+        "\x1b[0m\x1b[2m\x1b[38;5;7m",
+    ),
+    (
+        "\x1b[0m\x1b[38;2;153;153;153m\x1b[48;2;55;55;55m",
+        "\x1b[0m\x1b[38;2;255;255;255m\x1b[48;2;55;55;55m",
+        "\x1b[0m\x1b[38;2;153;153;153m",
+    ),
+]
+priv const BOX: str = "────────\n"
+
+test "a messages own last line is not it" {
+    for (mark, words, own) in THEMES {
+        for colour in [mark.clone(), words.clone()] {
+            let taken = "${mark}❯ ${colour}Say it with\n${mark}  ${colour}ctrl+enter to send now\n\x1b[0m\n"
+            let s = "● Hello\n\n${taken}● Ok\n\n$BOX${own}❯ \x1b[0m\n$BOX"
+            assert has_input_box(s)
+            assert queue_in(s) == .None
+            let s2 = s.replace("● Ok\n", "")
+            assert queue_in(s2) == .None // right over the box
+            let hint = "now\n${own}  ⎿  Queued · ctrl+s to send now\x1b[0m\n\n"
+            let s3 = s2.replace("now\n\x1b[0m\n", hint)
+            let .Some(q) = queue_in(s3) else {
+                assert false
+                return
+            } // its last line is the message's, not the key's
+            assert q.has("Say it with ctrl+enter to send now")
+            assert q.keys == .Some(["ctrl+s"])
+        }
+    }
+}
+
+test "a queue whose start is above the screen is unsure in any theme" {
+    for (mark, _, own) in THEMES {
+        let hint = "${own}  ⎿  Queued · ctrl+enter to send now\x1b[0m\n\n$BOX${own}❯ \x1b[0m\n$BOX"
+        let aboves: Vec<str> = [
+            "${mark}  ginger\x1b[0m\n",
+            "${own}  … +21 lines\x1b[0m\n",
+            "${mark}  ginger\n${own}  … +21 lines\x1b[0m\n",
+            "",
+        ]
+        for above in aboves {
+            let .Some(q) = queue_in("$above$hint") else {
+                assert false
+                return
+            }
+            assert q.unsure
+        }
+        let .Some(q) = queue_in("${mark}  ginger\x1b[0m\n$hint") else {
+            assert false
+            return
+        }
+        assert q.has("say ginger")
+    }
+}
+
+test "a cursor on what was typed is a draft" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let hint = "\x1b[7mP\x1b[0m\x1b[2mress up to edit queued messages"
+        for typed in [
+            "\x1b[7mP",
+            "\x1b[7mP\x1b[0mress up",
+            "\x1b[7m/\x1b[0m\x1b[2mrename",
+            "P\x1b[2mress up to edit",
+        ] {
+            let s = screen("queued_dark").replace(hint, typed)
+            assert must(queue_in(s))?.draft
+        }
+    }
+}
+
+test "no queue where the input box isnt" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert !has_input_box(screen("transcript")) // ctrl+o: its messages are there, what's queued isn't
+        assert queue_in(screen("transcript")) == .None
+        let no_box = under("  ⎿  Queued · ctrl+enter to send now").replace("❯ \n", "Esc to close\n")
+        assert !has_input_box(no_box)
+        assert queue_in(no_box) == .None
+    }
+}
+
+test "the tags of pasted text are not its words" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        assert squeezed("<pasted_content id=\"20b7\">\na b\n</pasted_content>") == "ab"
+        assert squeezed("<pasted_content id=\"20b7\">\na b\n</pasted_content id=\"20b7\">") == "ab"
+        assert !must(queue_in(screen("queued")))?.has(" \n")
+    }
+}
+
+test "an input box is whole on a screen only with its upper rule below the top" {
+    let rule = std.text.repeat("─", 20)
+    let box_only = "$rule\n❯ hello\n$rule\n"
+    assert has_input_box(box_only)
+    assert !whole_input_box(box_only) // more of it may be above the screen
+    assert whole_input_box("● Done\n\n$box_only")
+    assert !whole_input_box("● Done\n")
+}

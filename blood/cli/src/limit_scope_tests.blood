@@ -1,0 +1,33 @@
+namespace cmd.limit_scope
+
+priv fn argv(words: [str]) -> Vec<str> {
+    let out: Vec<str> = []
+    for w in words { out.push(w.clone()) }
+    out
+}
+
+test "an agent runs on its commands model and antigravity on none of claudes" {
+    assert runs_of(argv(["claude", "--model", "fable"])) == .Claude(.Some("fable"))
+    assert runs_of(argv(["claude", "--model=opus"])) == .Claude(.Some("opus"))
+    assert runs_of(argv(["claude"])) == .Claude(.None)
+    assert runs_of(argv(["agy", "--model", "gemini-3"])) == .Agy(.Some("gemini-3"))
+}
+
+test "a models limit says whose it is and the global one as ever" {
+    provide { bp.Testing } {
+        let resets: bp.json.Value = .Str("2026-12-11T11:00:00-06:00")
+        let line = hit_line("BP-15", "worker", "fable", resets, true, true)
+        assert line.starts_with("BP-15 stopped at Fable's limit, resets ")
+        assert line.contains(": nothing to do, it is continued then")
+        assert line.ends_with(
+            "`bullpen start` refuses tasks on Fable meanwhile (`--force` overrides, only if the person asks)"
+        )
+        let line = hit_line("BP-3", "worker", "global", resets, true, true)
+        assert line.starts_with("BP-3 stopped at the usage limit, resets ")
+        assert line.contains("`bullpen start` refuses meanwhile")
+        let line = hit_line("BP-3", "reviewer", "opus", .Null, true, false)
+        assert line.starts_with("BP-3's reviewer stopped at Opus's limit, and its reset time couldn't be read")
+        let lim = [bp.json.of("resets", .Null)]
+        assert reached("fable", lim) == "Fable's limit is reached (reset time unknown)"
+    }
+}

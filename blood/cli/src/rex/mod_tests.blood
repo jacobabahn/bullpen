@@ -1,0 +1,102 @@
+namespace cmd.rex
+
+priv fn v(text: str) -> bp.json.Value fails { bp.json.Bad } { bp.json.parse(text)? }
+
+priv fn view_() -> Vec<bp.json.Field> fails { bp.json.Bad } {
+    let blocks1 = "[{\"block_id\": \"blk1\", \"label\": \"bullpen: proj\"}]"
+    let blocks2 = "[{\"block_id\": \"blk3\", \"label\": \"bullpen: BP-1 · 2 agents · ctrl+esc hides\"}]"
+    let blocks3 = "[{\"block_id\": \"blk4\", \"label\": \"bullpen: BP-2 ●\"}, {\"block_id\": \"blk5\", \"label\": \"bullpen: proj\"}]"
+    let w1 = "{\"window_id\": \"w1\", \"layers\": [{\"layer_id\": \"tiled-w1\", \"kind\": \"tiled\", \"blocks\": $blocks1}, {\"layer_id\": \"lyr2\", \"kind\": \"floating\", \"state\": \"minimized\", \"blocks\": $blocks2}]}"
+    let w2 = "{\"window_id\": \"w2\", \"layers\": [{\"layer_id\": \"tiled-w2\", \"kind\": \"tiled\", \"blocks\": $blocks3}]}"
+    let all = v("{\"windows\": [$w1, $w2]}")?
+    let .Dict(o) = all else { return [] }
+    o.clone()
+}
+
+priv fn block_of(w: Option<Where>) -> str { if w is .Some(at) { at.block.clone() } else { "none" } }
+
+test "find by id or by label whatever its mark and hint" {
+    let o = view_()?
+    let .Some(hit) = find_pane(.Some(o), "blk3", "") else { assert false; return }
+    assert (hit.window ?? "") == "w1" && hit.kind() == "floating" && hit.layer_id() == "lyr2" && hit.block == "blk3"
+    assert block_of(find_pane(.Some(o), "", "bullpen: BP-1")) == "blk3"
+    assert block_of(find_pane(.Some(o), "", "bullpen: BP-2")) == "blk4"
+    assert find_pane(.Some(o), "", "bullpen: nobody") is .None
+    // an ID is looked for alone
+    assert find_pane(.Some(o), "nosuch", "bullpen: BP-2") is .None
+    assert find_pane(.Some(o), "", "") is .None
+    assert find_pane(.None, "blk3", "") is .None
+    let both: Vec<str> = []
+    for w in find_panes(.Some(o), "bullpen: proj") { both.push("${w.window ?? ""} ${w.block}") }
+    assert both == ["w1 blk1", "w2 blk5"]
+}
+
+test "a block's label is the view's whole label" {
+    let o = view_()?
+    assert (label_in(.Some(o), "blk4") ?? "") == "bullpen: BP-2 ●"
+    assert label_in(.Some(o), "nosuch") is .None
+    assert label_in(.None, "blk4") is .None
+}
+
+test "state env is bullpen's settings that are set" {
+    assert env_of({ _k => .None }).is_empty()
+    assert env_of({ _k => .Some("") }).is_empty()
+    let env = env_of { k => if k == "BULLPEN_REX" { .Some("/x/rex") } else if k == "BULLPEN_STATE" { .Some("/s") } else { .None } }
+    assert env == ["BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex"]
+}
+
+test "a pane's env goes to rex, not before its command" {
+    let argv: Vec<str> = ["claude", "-n", "x"]
+    assert terminal_with(argv, "/w", ["BULLPEN_STATE=/s", "BULLPEN_REX=/x/rex=y"]) ==
+        v("{\"command\": [\"claude\", \"-n\", \"x\"], \"cwd\": \"/w\", \"env\": {\"BULLPEN_STATE\": \"/s\", \"BULLPEN_REX\": \"/x/rex=y\"}}")?
+    assert terminal_with(argv, "/w", []) == v("{\"command\": [\"claude\", \"-n\", \"x\"], \"cwd\": \"/w\"}")?
+}
+
+test "only an antigravity pane is spared its idle notice" {
+    provide { bp.Testing } {
+        let agy: Vec<str> = ["/usr/local/bin/agy", "--model", "m"]
+        assert pane_env(agy).contains(AGY_QUIET)
+        assert !pane_env(["claude", "agy"]).contains(AGY_QUIET)
+        let t = terminal(agy, "/w")
+        let .Some(env) = bp.json.in_(t, "env") else { assert false; return }
+        assert bp.json.str_at(env, "AGY_CLI_BACKGROUND_TASK_IDLE_NUDGE_SECONDS") == "31536000"
+    }
+}
+
+test "an opencode pane has bullpen's database and its model from the command" {
+    provide { bp.Testing } {
+        let home = bp.testenv.new()?
+        defer bp.testenv.close(move home)
+        let argv: Vec<str> = ["/bin/opencode", "--standalone", "--model", "opencode/big-pickle"]
+        let env = pane_env(argv)
+        assert env.contains("OPENCODE_DB=${opencode_db()}")
+        assert opencode_db().ends_with("/opencode/opencode.db")
+        assert env.contains("OPENCODE_CONFIG_CONTENT={\"model\":\"opencode/big-pickle\"}")
+        assert pane_argv(argv) == ["/bin/opencode", "--standalone"]
+        let t = terminal(argv, "/w")
+        let .Some(command) = bp.json.in_(t, "command") else { assert false; return }
+        assert bp.json.dumps_line(command) == "[\"/bin/opencode\", \"--standalone\"]"
+        for e in pane_env(["opencode"]) { assert !e.starts_with("OPENCODE_CONFIG_CONTENT") }
+        let claude: Vec<str> = ["claude", "--model", "opus"]
+        assert pane_argv(claude) == claude
+        for e in pane_env(claude) { assert !e.starts_with("OPENCODE") }
+    }
+}
+
+test "a hook's command carries the env itself" {
+    let argv: Vec<str> = ["bullpen", "news"]
+    assert with_env(argv, []) == argv
+    assert with_env(argv, ["BULLPEN_STATE=/s"]) == ["env", "BULLPEN_STATE=/s", "bullpen", "news"]
+}
+
+test "a pane is in its shell only when the shell is its foreground" {
+    let bash = "{\"pid\": 7, \"name\": \"bash\", \"argv0\": \"-bash\"}"
+    let claude = "{\"pid\": 9, \"name\": \"2.1.336\", \"argv0\": \"/home/u/.local/bin/claude\"}"
+    let fish = "{\"pid\": 3, \"name\": \"fish\", \"argv0\": \"/usr/bin/fish\"}"
+    assert in_shell(v("{\"child\": $bash, \"foreground\": $bash}")?)
+    assert in_shell(v("{\"child\": $fish, \"foreground\": {\"pid\": 3}}")?)
+    // a program resumed as the shell's job, one started with rex run, and an older Rex, which says no foreground
+    assert !in_shell(v("{\"child\": $bash, \"foreground\": $claude}")?)
+    assert !in_shell(v("{\"child\": $claude, \"foreground\": $claude}")?)
+    assert !in_shell(v("{\"child\": $bash}")?)
+}

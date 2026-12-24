@@ -1,0 +1,230 @@
+/// A worker's `ready`: publish the branch (pushed with a PR, or a
+/// local branch), then review it or mark it ready; its `finish`, for a task with
+/// nothing to merge (or, with --keep-branch, a branch to keep unmerged); and the
+/// summary a worker or reviewer gives (`summary_text`).
+namespace cmd.ready
+
+pub fn summary_arg() -> cmd.args.Arg { cmd.args.value("--summary", "SUMMARY", "what you did, as text") }
+
+pub fn summary_file_arg() -> cmd.args.Arg {
+    cmd.args.value("--summary-file", "FILE", "the same, read from a file")
+}
+
+priv fn ready_args() -> Vec<cmd.args.Arg> {
+    [cmd.args.pos("id", .One, "the task, like BP-3"), summary_arg(), summary_file_arg()]
+}
+
+priv fn finish_args() -> Vec<cmd.args.Arg> {
+    let args = ready_args()
+    let keep = "the branch has commits to keep, not merge: the person's close keeps it"
+    args.push(cmd.args.flag("--keep-branch", keep))
+    args
+}
+
+/// The text of --summary-file (or --summary). An empty file is refused: it is a write
+/// that failed (a full disk, /tmp out of inodes), not "nothing to say".
+pub fn summary_text(a: cmd.args.Args, what: str, required: bool) -> str needs { bp.Sys } fails { bp.Fail } {
+    let file = a.opt("--summary-file") ?? ""
+    if file.is_empty() {
+        let text = bp.text.strip(a.opt("--summary") ?? "").to_owned()
+        if required && text.is_empty() { fail bp.said("give your $what with --summary-file (or --summary)") }
+        return text
+    }
+    let bytes = try { std.sys.Fs.read(file)? } catch { e => fail bp.said("can't read $file: ${strerror(e)}") }
+    let text = bp.text.strip(bp.proc.text(bytes)).to_owned()
+    if text.is_empty() {
+        let empty = "$file is empty, so writing your $what to it probably failed (a full disk, or /tmp out of inodes)"
+        fail bp.said("$empty. Write it again, somewhere else if need be, and rerun this command")
+    }
+    text
+}
+
+/// `ready` (worker): push the branch, open the PR (none without a remote), and start
+/// its review or tell the coordinator.
+pub fn cmd_ready(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("ready", argv, ready_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    ready(repo, mut t, a)?
+    cmd.overlap.check(repo, t)
+    0
+}
+
+/// `finish` (worker): the task is done and leaves nothing to merge.
+pub fn cmd_finish(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    let a = cmd.args.Args.parse("finish", argv, finish_args())?
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let t = repo.task(a.arg("id") ?? "")?
+    finish(repo, mut t, a)?
+    0
+}
+
+/// A summary's first line, a Markdown title's marks dropped.
+pub fn first_line(summary: str) -> str {
+    let lines = bp.text.splitlines(summary)
+    if lines.is_empty() { return "" }
+    let line: view str = bp.text.strip(lines[0])
+    while line.starts_with("#") { line = line[1..] }
+    bp.text.strip(line).to_owned()
+}
+
+/// An OS error's words, as Python's strerror ("No such file or directory").
+priv fn strerror(e: std.sys.IoError) -> str {
+    let said = bp.io_text(e)
+    said[..said.rfind(" (os error ") ?? said.len()].clone()
+}
+
+/// Whatever GitHub sent the task back for is answered now.
+priv fn answered(mut t: Vec<bp.json.Field>) {
+    if bp.json.obj(t, "gh").is_empty() { return }
+    let gh = bp.json.take_obj(mut t, "gh") ?? []
+    let _ = bp.json.remove(mut gh, "sent")
+    bp.json.set(mut t, "gh", .Dict(gh))
+}
+
+/// Mark the task's tour stale when it was written for other code: not toured yet, as the
+/// board says.
+///
+/// Not through tours.update_task: ready changes its copy of the task and saves it
+/// all after the push, as every command that changes a task's status does, so a tour
+/// write made meanwhile is lost. That is safe: a ready means the code changed, and a
+/// tour is only written while the code isn't changing. One written meanwhile anyway
+/// is still on disk for the stepper; at worst the task says it failed (its writer
+/// gone while "writing"), and g writes it again.
+priv fn mark_tour(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>) needs { bp.Sys } fails { bp.Fail } {
+    if bp.json.s(bp.json.obj(t, "tour"), "state") != "written" { return }
+    let tour = bp.json.read_obj(cmd.tours.tour_path(repo, t))? ?? []
+    if tour.is_empty() || cmd.tours.tour_stale(repo, t, tour)?.is_none() { return }
+    let o = bp.json.take_obj(mut t, "tour") ?? []
+    let _ = bp.json.remove(mut o, "opened")
+    bp.json.set(mut o, "stale", .Bool(true))
+    bp.json.set(mut t, "tour", .Dict(o))
+}
+
+priv fn is_clean(wt: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    bp.text.strip(bp.proc.git(wt, ["status", "--porcelain"], true)?.stdout).is_empty()
+}
+
+priv fn ready(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, a: cmd.args.Args) needs { bp.Sys } fails { bp.Fail } {
+    if !bp.json.yes(t, "worktree") { fail bp.said("${bp.json.s(t, "id")} has no worktree") }
+    let wt = bp.json.s(t, "worktree").to_owned()
+    if !is_clean(wt)? { fail bp.said("uncommitted changes: commit (or discard) them, then run ready again") }
+    on_its_branch(t)?
+    cmd.chat_ids.keep_own(mut t)
+    let summary = summary_text(a, "summary", false)?
+    cmd.attribution.refuse_summary(summary)?
+    answered(mut t)
+    let _ = bp.json.remove(mut t, "rebased") // what the board says of a rebase after an accept
+    mark_tour(repo, mut t)?
+    let _ = bp.json.remove(mut t, "from_ready")
+    let _ = bp.json.remove(mut t, "keep_branch") // an earlier `finish --keep-branch`: it is to merge now
+    let _ = bp.json.remove(mut t, "nothing_to_merge") // an earlier ready's with no commits: this one says again
+    let local = cmd.modes.is_local(repo, t)?
+    bp.json.set(mut t, "local", .Bool(local)) // its mode, fixed now: every later step goes by it
+
+    // a task made from an issue is reviewed whatever the settings say
+    let review = bp.json.yes(repo.cfg, "review") || bp.json.s(t, "origin") == "issue"
+    if !review {
+        let _ = bp.json.remove(mut t, "tour_sent") // no reviewer checks the person's comments with review off
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    let count = bp.text.strip(bp.proc.git(wt, ["rev-list", "--count", "$base_ref..HEAD"], true)?.stdout).to_owned()
+    let ahead = count.parse_i64() ?? { fail bp.said("invalid literal for int() with base 10: '$count'") }
+    let given: Option<str> = if summary.is_empty() { .None } else { .Some(summary.clone()) }
+    if ahead == 0 {
+        bp.json.set(mut t, "summary", bp.json.opt(given))
+        bp.json.set(mut t, "diffstat", .Null)
+        cmd.become_ready.make_ready(repo, mut t, base_ref, .Nothing)?
+        bp.println("no commits: marked ready with nothing to merge")
+        return
+    }
+    cmd.conventional.refuse(repo, t, base_ref)? // before anything is pushed or saved
+    cmd.attribution.refuse_commits(t, base_ref)?
+    // for the board, worked out once per ready
+    bp.json.set(mut t, "diffstat", bp.json.opt(cmd.review.since.shortstat(wt, base_ref)?))
+    let published = cmd.modes.publish(repo, mut t, ahead, base_ref, summary)? // pushed and a PR, or nothing
+    bp.json.set(mut t, "why", .Null)
+    let kept = if summary.is_empty() { bp.json.cloned(t, "summary") } else { bp.json.opt(given) }
+    bp.json.set(mut t, "summary", kept)
+    bp.json.set(mut t, "commits", .Int(ahead))
+    if review {
+        let said = cmd.review.review_at_ready(repo, mut t, base_ref)?
+        bp.println("$published. $said")
+        return
+    }
+    cmd.become_ready.make_ready(repo, mut t, base_ref, .Plain)?
+    bp.println(published)
+}
+
+// ---------- finish: a task with nothing to merge ----------
+//
+// Some tasks leave nothing in the repo (a video, research notes). Their worker runs
+// `finish` instead of `ready`: no PR and no review. The person closes the task, or
+// auto-accept does it at once.
+
+priv fn finish(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, a: cmd.args.Args) needs { bp.Sys } fails { bp.Fail } {
+    let id = bp.json.s(t, "id").to_owned()
+    if bp.task.is_closed(bp.json.s(t, "status")) { fail bp.said(bp.task.is_status(t)) }
+    if !bp.json.yes(t, "worktree") { fail bp.said("$id has no worktree") }
+    let wt = bp.json.s(t, "worktree").to_owned()
+    let keep = a.flag("--keep-branch")
+    if !is_clean(wt)? {
+        if keep { fail bp.said("uncommitted changes: commit them, then run `finish $id --keep-branch` again") }
+        fail bp.said("uncommitted changes: commit them and run `ready`, or discard them and run finish again")
+    }
+    let base_ref = cmd.modes.task_base_ref(repo, t)?
+    if keep {
+        on_its_branch(t)?
+        let ahead = bp.proc.git(wt, ["rev-list", "--count", "$base_ref..HEAD"], true)?.stdout
+        if bp.text.strip(ahead) == "0" {
+            let none = "your branch has no commits on $base_ref, so there's no branch to keep"
+            fail bp.said("$none: run `finish $id` without --keep-branch")
+        }
+    } else if !bp.proc.git(wt, ["diff", "--quiet", "$base_ref...HEAD"], false)?.ok() {
+        let changes = cmd.review.since.shortstat(wt, base_ref)? ?? "files"
+        let some = "your branch changes $changes against $base_ref, so there is something to merge: run `ready` instead"
+        let or = "or `finish $id --keep-branch` if your brief asked for the branch to be kept and not merged"
+        fail bp.said("$some, $or")
+    }
+    cmd.chat_ids.keep_own(mut t)
+    let summary = summary_text(a, "summary", true)?
+    cmd.review.close_reviewer(mut t)?
+    answered(mut t)
+    let _ = bp.json.remove(mut t, "rebased")
+    bp.task.set_status(mut t, "finished", .None, .None)
+    bp.json.set(mut t, "summary", .Str(summary.clone()))
+    bp.json.set(mut t, "diffstat", .Null)
+    if keep {
+        bp.json.set(mut t, "keep_branch", .Bool(true))
+    } else {
+        let _ = bp.json.remove(mut t, "keep_branch")
+    }
+    cmd.saves.save(repo, mut t)?
+    let first = first_line(summary)
+    if keep {
+        // never auto-accept's: the close pushes the branch, and that is the person's call
+        let line = "$id finished (branch to be kept, not merged): $first"
+        cmd.news.news(repo, t, .Finished, line, cmd.news.Opts {})?
+        bp.println("$id finished, its branch to be kept. The person closes it: end your turn.")
+        return
+    }
+    if bp.task.auto_accepts(repo, t) {
+        bp.println("$id finished, with nothing to merge; auto-accept closes it now. End your turn.")
+        cmd.close.close_task(repo, mut t, true, first)? // last: this closes the pane we run in
+        return
+    }
+    cmd.news.news(repo, t, .Finished, "$id finished (nothing to merge): $first", cmd.news.Opts {})?
+    bp.println("$id finished, with nothing to merge. The person closes it: end your turn.")
+}
+
+priv fn on_its_branch(t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let branch = bp.json.s(t, "branch")
+    if branch.is_empty() { return }
+    let head = bp.proc.git(bp.json.s(t, "worktree"), ["symbolic-ref", "-q", "--short", "HEAD"], false)?
+    let on = bp.text.strip(head.stdout)
+    if on == branch { return }
+    let at = if on.is_empty() { "isn't on a branch" } else { "is on $on" }
+    let only = "your worktree $at, and the task's branch is $branch: bullpen publishes only that one"
+    let put = "Put your commits on it (`git switch $branch`, then cherry-pick or merge them), then run this again"
+    fail bp.said("$only. $put")
+}

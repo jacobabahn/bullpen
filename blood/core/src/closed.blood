@@ -1,0 +1,117 @@
+/// A repo's tasks for a command that shows the open ones: most of a repo's tasks are closed,
+/// and all such a command asks of a closed one is in STUB (what a task that waits on it, or that
+/// it reverts, looks at). `<dir>/closed.index` holds that much of each closed task beside its
+/// file's stamp, so a closed task's file is asked its stamp and not read. One whose stamp isn't
+/// the index's is read, whoever changed it. The index is only a copy: without it, or with one
+/// that can't be read or written, every file is read.
+///
+/// The stamp is the file's size, times and inode. The time of its last change (ctime) can't be
+/// set by hand, so an edit that puts its mtime back is seen too. A change in the same moment as a
+/// read may share its time, so a file is kept only once its last change is SETTLED seconds old.
+///
+/// The index is text: HEAD, then a line for each task: its file's name, its stamp and the stub
+/// as JSON, by tabs. HEAD's number goes up when STUB changes. The Rust has the same file.
+namespace bp.closed
+
+const INDEX: str = "closed.index"
+const HEAD: str = "bullpen closed tasks 1"
+const STUB: [str; 7] = ["id", "status", "kept", "reverts", "merged", "pr", "closed"]
+const SETTLED: i64 = 2
+
+/// A line of the index: a task file's name, its stamp and its stub, and the whole of it.
+priv struct Kept {
+    name: view str
+    stamp: view str
+    stub: view str
+    line: view str
+}
+
+pub fn tasks(dir: str) -> Vec<Result<Vec<bp.json.Field>, bp.Fail>> needs { bp.Sys } {
+    let index = "$dir/$INDEX"
+    let text: str = (bp.files.read(index) ?? .None) ?? ""
+    let (known, sorted) = known(text)
+    let now = std.sys.Clock.wall().ns / 1_000_000_000
+    let out: Vec<Result<Vec<bp.json.Field>, bp.Fail>> = []
+    let lines: str = HEAD.clone()
+    let same: u64 = 0
+    let written: u64 = 0
+    let next: u64 = 0
+    let stamp: str = ""
+    for p in bp.config.task_files(dir) {
+        let name = p[dir.len() + "/tasks/".len()..]
+        let stamped = !name.contains("\t") && !name.contains("\n") && put_stamp(mut stamp, p, now)
+        // both are sorted by name, so the file's line is the next one or isn't there
+        while next < known.len() && known[next].name < name { next += 1 }
+        if stamped && next < known.len() && known[next].name == name && known[next].stamp == stamp {
+            if stub_of(known[next].stub) is .Some(o) {
+                out.push(.Ok(o))
+                lines.push("\n")
+                lines.push(known[next].line)
+                same += 1
+                continue
+            }
+        }
+        match (try bp.json.read_obj(p)) {
+            .Ok(.Some(t)) => {
+                if stamped && bp.task.is_closed(bp.json.s(t, "status")) {
+                    lines.push("\n$name\t$stamp\t")
+                    bp.json.push_compact_obj(mut lines, stub(t))
+                    written += 1
+                }
+                out.push(.Ok(t))
+            },
+            .Ok(.None) => {},
+            .Err(e) => out.push(.Err(e)),
+        }
+    }
+    if !sorted || same != known.len() || written > 0 { let _ = try bp.json.replace(index, move lines) }
+    out
+}
+
+/// The index's lines, and whether they're in order, as every index written is: out of it, none is
+/// used.
+priv fn known(text: view str) -> (Vec<Kept>, bool) {
+    let out: Vec<Kept> = []
+    let lines = bp.rs.lines(text)
+    if lines.is_empty() || lines[0] != HEAD { return (out, true) }
+    for i in 1..lines.len() {
+        let l: view str = lines[i]
+        let a = l.find("\t") ?? { continue }
+        let b = l.find_from("\t", a + 1) ?? { continue }
+        if !out.is_empty() && !(out[out.len() - 1].name < l[..a]) { return ([], false) }
+        out.push(Kept { name: l[..a], stamp: l[a + 1..b], stub: l[b + 1..], line: l })
+    }
+    (out, true)
+}
+
+priv fn stub_of(text: view str) -> Option<Vec<bp.json.Field>> {
+    match (try bp.json.parse(text)) {
+        .Ok(.Dict(o)) => .Some(o),
+        _ => .None,
+    }
+}
+
+/// The stamp of the file at path into `into`; false when it has none to keep it by.
+priv fn put_stamp(mut into: str, path: str, now: i64) -> bool needs { bp.Sys } {
+    let st = std.os.stat_bytes(path) ?? { return false }
+    let (m, c) = (std.sys.stat_mtime(st), std.sys.stat_ctime(st))
+    if now - std.num.max(m.sec, c.sec) <= SETTLED { return false }
+    into.clear()
+    into.push_i64(std.sys.stat_size(st))
+    for n in [m.sec, m.nsec, c.sec, c.nsec] {
+        into.push(".")
+        into.push_i64(n)
+    }
+    into.push(".")
+    into.push_u64(std.sys.stat_ino(st))
+    true
+}
+
+priv fn stub(t: [bp.json.Field]) -> Vec<bp.json.Field> {
+    let out: Vec<bp.json.Field> = []
+    let keys: [str] = STUB
+    for f in t {
+        for k in keys { if f.key == k { out.push(f.clone()) } }
+    }
+    out
+}
