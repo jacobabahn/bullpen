@@ -51,7 +51,7 @@ priv fn tell_args() -> Vec<cmd.args.Arg> {
 pub fn cmd_start(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let a = cmd.args.Args.parse("start", argv, start_args())?
     let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
-    let t = cmd.hands.task(repo, a.arg("id") ?? "", "starting it")?
+    let t = cmd.hands.task(repo, a.arg("id") ?? "", cmd.hands.STARTING)?
     let to_start = with_own_model(t, a.opt("--model") ?? "")
     may_start(repo, to_start, a.flag("--force"))?
     let past_limit = a.flag("--force") && cmd.limit_scope.holding_worker(repo, to_start)?.is_some()

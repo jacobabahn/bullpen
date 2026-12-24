@@ -116,8 +116,8 @@ pub fn start_queued(
     let most: i64 = if bp.json.at(repo.cfg, "max_running") is .Some(.Int(n)) { n } else { 0 }
     let room = most - running_count(repo.tasks()?)
     let session = cmd.coordinators.session_for(repo, .None)?
-    for one in free {
-        let t = one.clone()
+    let every = every_of(tasks)
+    for t in free {
         let id = bp.json.s(t, "id").to_owned()
         if room <= 0 {
             out.push(Queued { id, outcome: .NoRoom(most) })
@@ -125,8 +125,7 @@ pub fn start_queued(
         }
         room -= 1
         let why = why_for(t, tasks, by_name, how)
-        let outcome = start_one(repo, mut t, session, why)?
-        out.push(Queued { id, outcome })
+        if start_one(repo, t, every, session, why)? is .Some(outcome) { out.push(Queued { id, outcome }) }
     }
     out
 }
@@ -162,28 +161,47 @@ priv fn hold(mut held: Vec<Held>, which: str, id: str) {
     held.push(Held { which: which.clone(), ids: [id.clone()] })
 }
 
-/// Start a queued task, for why, and say so; what became of it. Only an exit (never a
-/// failure) goes up.
+/// Start a queued task, for why, and say so; what became of it, or None when it's being
+/// started already or isn't queued any more. Only an exit (never a failure) goes up.
 priv fn start_one(
     repo: bp.repo.Repo,
-    mut t: Vec<bp.json.Field>,
+    t: [bp.json.Field],
+    every: Map<str, bp.words.Stands>,
     session: str,
     why: str,
-) -> Outcome needs { bp.Sys } fails { bp.Fail } {
+) -> Option<Outcome> needs { bp.Sys } fails { bp.Fail } {
     let id = bp.json.s(t, "id").to_owned()
     let failed = try {
-        if session.is_empty() { fail bp.said("no Rex session: run `bullpen up`") }
-        // a setup that failed has its own news
-        if !cmd.start.launch.start_task(repo, mut t, session, .None)? { return .SetupFailed }
-        told(try cmd.news.say(repo, t, .Started, "$id started ($why)"))
-        return .Started
+        return start_in_hand(repo, id, every, session, why)?
     } catch {
         bp.Fail.Said { msg } => bp.task.clip(msg, 200),
         e => fail e.clone(),
     }
     let line = "$id couldn't start ($why): $failed. `bullpen start $id` tries again"
     told(try cmd.news.say(repo, t, .QueueFailed, line))
-    .Failed(failed)
+    .Some(.Failed(failed))
+}
+
+/// Start it with its hand held, from the task as it is now: it may have been dropped or
+/// started while the setup of one before it ran.
+priv fn start_in_hand(
+    repo: bp.repo.Repo,
+    id: str,
+    every: Map<str, bp.words.Stands>,
+    session: str,
+    why: str,
+) -> Option<Outcome> needs { bp.Sys } fails { bp.Fail } {
+    if cmd.hands.for_queue(repo, id)? is .Some(hand) {
+        defer cmd.hands.let_go(move hand)
+        let t = repo.task(id)?
+        if !is_queued(t, every) { return .None }
+        if session.is_empty() { fail bp.said("no Rex session: run `bullpen up`") }
+        // a setup that failed has its own news
+        if !cmd.start.launch.start_task(repo, mut t, session, .None)? { return .Some(.SetupFailed) }
+        told(try cmd.news.say(repo, t, .Started, "$id started ($why)"))
+        return .Some(.Started)
+    }
+    .None
 }
 
 priv fn every_of(tasks: Map<str, Vec<bp.json.Field>>) -> Map<str, bp.words.Stands> {

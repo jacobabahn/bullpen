@@ -77,34 +77,45 @@ there. A test that waits for a stream to stay silent listens to several streams 
 (`BULLPEN_SETTLE_WAIT`, the seconds a waiter's batch settles; `BULLPEN_T3_START_WAIT`, the
 seconds the T3 mirror waits for a started worker's first turn).
 
-## Handoffs with Tear
+## Model tests with Tear
 
 [Tear](https://github.com/anomalyco/tear) chooses sequences of actions against the built
-command line. Each trial in `tests/test_tear.py` starts with a worker, a coordinator on
-Claude Code and news by `wake`, in the same temporary project with fake Rex as above.
-The Python suite always runs one sequence: the worker finishes while a graceful handoff
-waits for its note, the split fails, a retry succeeds, and a late worker event arrives
-after acceptance. The coordinator reads the completion once, even across a handoff back.
-
-For more sequences, run from the worktree root with Node 18+ and npm:
+command line. Each trial in `tests/test_tear.py` gets a fresh temporary project with fake
+Rex. The Python suite runs fixed sequences through the same models. To generate more,
+run from the worktree root with Node 18+ and npm:
 
 ```sh
-python3 tests/run.py test_tear.TearTest  # build and run the fixed sequence
+python3 tests/run.py test_tear.TearTest  # build and run the fixed sequences
 npx --yes @anomaly/tear@0.4.0 test --host 'python3 tests/test_tear.py' --seed 1 --runs 50
 ```
 
-`begin-graceful` leaves a real `handoff` process waiting for `handoff.md`. Tear can
-finish the task, accept it or read news before `handoff` or `fail-split` releases it.
-Without a pending request those actions do a cold handoff. The model checks the live
-pane, agent and wake hook, task ownership and status, news cursor and unread completion
-after each step. Tear chooses the order at these boundaries; the OS schedules the processes.
+Use `--test NAME` to run one model. Tear chooses the order at these boundaries; the OS
+schedules the processes.
+
+- `handoff`: a worker finishes, the person accepts and a late event arrives. A graceful
+  handoff waits for `handoff.md` until a successful or failed split; a cold one goes
+  straight to the split. Check the live coordinator's pane, agent, wake hook, ownership
+  and news cursor, and that the completion is read once.
+- `starts`: pause a manual or queued start in its setup hook. Accepting a dependency or
+  dropping another task can run the queue again before setup finishes. Count live worker
+  panes in Rex and check that the task records the only one. A queue that resumes after
+  setup must skip a task dropped while it waited.
+- `recovery`: lock a worktree so Git refuses a drop, kill a drop in its teardown hook,
+  retry, restart Rex with new pane IDs, or resume a worker left at a bare shell. A prompt
+  from a live worker must still reach its task; a delayed one from an old pane must have
+  no effect. A second worker and its unsaved file must survive.
 
 On failure Tear shrinks the sequence and prints a `tpbt1_…` token. Replace the seed and
-run count with `--replay TOKEN --twice` to compare two replays. For example, this one
-step exposed the lost wake hook before `d6aa2f8` and passes with the fix:
+run count with `--test NAME --replay TOKEN --twice` to compare two replays. These cases
+exposed a lost wake hook, duplicate workers and a missing worker index entry respectively:
 
 ```sh
-npx --yes @anomaly/tear@0.4.0 test --host 'python3 tests/test_tear.py' --replay tpbt1_VFBCVAEBsxiADk5zZUMBAAEFAAAAAGjb4gk --twice
+replay() {
+    npx --yes @anomaly/tear@0.4.0 test --host 'python3 tests/test_tear.py' --test "$1" --replay "$2" --twice
+}
+replay handoff tpbt1_VFBCVAEBsxiADk5zZUMBAAEFAAAAAGjb4gk
+replay starts tpbt1_VFBCVAEBAxkeFdZKI4UDAAACAAAAAAABAwAAAAAAAAIAAAAAYcmNMA
+replay recovery tpbt1_VFBCVAEB2oQN9tTHx08BAAEFAAAAANitAYk
 ```
 
 ## The page's checks

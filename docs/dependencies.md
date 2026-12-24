@@ -38,7 +38,8 @@ started (BP-8 was accepted)`. While the usage limit is reached nothing starts;
 the news says which tasks could. If a news line can't be written, the error goes
 on stderr (`bullpen: ...`) and the queue goes on: the task it was about still
 started (or didn't), the next queued tasks still start, and `add` and `after`
-still say what became of their task.
+still say what became of their task. The queue looks at each task again right before
+it starts it: one dropped or started while an earlier one's setup ran is passed over.
 
 If a dependency is dropped, the tasks waiting on it stay todo and one news line
 asks what to do: `bullpen after BP-9 --none` (or other tasks) and `start` it, or

@@ -306,6 +306,22 @@ class BullpenTest(unittest.TestCase):
     def layer_states(self):
         return json.loads((self.fake / "reg.json").read_text())["layers"]
 
+    def restart_rex(self, new_session=False):
+        """A Rex older than 1.0 restarts: every placed pane comes back with a new ID, detached ones don't.
+        With new_session, the session gets a new ID too (its label stays)."""
+        reg = self.fake / "reg.json"
+        R = json.loads(reg.read_text())
+        if new_session:
+            R["session"] = "session:2"
+        for b, info in list(R["blocks"].items()):
+            if (self.fake / "alive" / b).exists():
+                (self.fake / "alive" / b).unlink()
+                if info["layer"] != "detached":
+                    n = f"blk{len(R['blocks']) + 1}"
+                    R["blocks"][n] = dict(info)
+                    (self.fake / "alive" / n).write_text("")
+        reg.write_text(json.dumps(R))
+
     def typed(self, guide=False):
         """Lines typed into panes with `rex send`, as (block, text). Without guide: not
         the news that a coordinator's guide changed (a setting that brings a section,

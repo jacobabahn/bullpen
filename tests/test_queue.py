@@ -173,6 +173,39 @@ class QueueTest(BullpenTest):
         self.assertNotIn("is saved", p.stderr)
         self.assertEqual(p.stderr.count("bullpen: "), 2)  # one for each start's news line
 
+    def test_the_queue_lets_go_of_each_task_before_the_next(self):
+        self.bp("up")
+        dep = self.done_dependency()
+        self.set_config(max_running=9)
+        for title in ("Starts", "Setup fails", "No base"):
+            self.bp("add", title, "--brief", "x")
+        for tid in ("BP-2", "BP-3", "BP-4"):
+            self.mark(tid, after=[dep])
+        self.mark("BP-4", base="nowhere")
+        hands, seen = next((self.tmp / "state" / "repos").iterdir()) / "hands", self.tmp / "seen.json"
+        look = self.tmp / "look.py"
+        look.write_text(f"""
+import fcntl, json, pathlib
+def free(p):
+    with p.open("a") as f:
+        try:
+            fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            return False
+    return p.read_text() == ""
+hands = pathlib.Path({str(hands)!r})
+pathlib.Path({str(seen)!r}).write_text(json.dumps({{p.stem: free(p) for p in sorted(hands.glob("BP-[2-5].json"))}}))
+""")
+        self.bp("config", "--setup", f"""
+            test "$BULLPEN_TASK" != BP-3 || exit 1
+            test "$BULLPEN_TASK" != BP-5 || python3 {look}
+        """)
+        p = self.bp("add", "Last", "--brief", "x", "--after", dep)
+        self.assertIn("BP-5 started", p.stderr)
+        self.assertEqual([self.show(t)["status"] for t in ("BP-2", "BP-3", "BP-4")], ["working", "triage", "todo"])
+        self.assertIn("BP-4 couldn't start", "\n".join(self.news_lines()))
+        self.assertEqual(json.loads(seen.read_text()), {"BP-2": True, "BP-3": True, "BP-4": True, "BP-5": False})
+
     def test_the_usage_limit_news_that_cant_be_written_still_says_it_waits(self):
         dep = self.done_dependency()  # BP-1
         (self.tmp / "state" / "limit.json").write_text(json.dumps(

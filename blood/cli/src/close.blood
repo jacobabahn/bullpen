@@ -35,10 +35,10 @@ pub fn close<E>(
 ) needs { bp.Sys } fails { E, bp.Fail } {
     bp.chdir(repo.root)?
     let worker = cmd.agents.agent(t, "worker")
-    bp.repo.unindex_block(bp.json.s(t, "block"))?
     cmd.review.close_reviewer(mut t)?
     if withdraw_pr { cmd.modes.withdraw(repo, t, status == "done")? }
     cmd.hooks.remove_worktree(repo, t, force)?
+    bp.repo.unindex_block(bp.json.s(t, "block"))? // not before: a drop that fails leaves the worker heard
     let why: Option<str> = if bp.json.at(t, "why") is .Some(.Str(w)) { .Some(w.clone()) } else { .None }
     bp.task.set_status(mut t, status, why, .None)
     bp.json.set(mut t, "block", .Null)

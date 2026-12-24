@@ -1,12 +1,14 @@
-"""Tear's handoff model and one path through it for tests/run.py (docs/tests.md)."""
+"""Tear models and fixed paths through them for tests/run.py (docs/tests.md)."""
 
 import json
 import os
+import socket
 import subprocess
 import time
 import unittest
+from pathlib import Path
 
-from support import BULLPEN, BullpenTest, setUpModule, tearDownModule
+from support import BULLPEN, BullpenTest, setUpModule, sh, tearDownModule
 
 
 class Mismatch(AssertionError):
@@ -14,6 +16,11 @@ class Mismatch(AssertionError):
     def __init__(self, name, expected, observed):
         super().__init__(f"{name}: expected {expected!r}, got {observed!r}")
         self.failure = dict(name=name, message=str(self), expected=expected, observed=observed)
+
+
+def expect(name, expected, observed):
+    if observed != expected:
+        raise Mismatch(name, expected, observed)
 
 
 class Handoff(BullpenTest):
@@ -43,8 +50,7 @@ class Handoff(BullpenTest):
 
     def read_news(self):
         count = self.bp_in(self.pane, "news").stdout.count("report-42")
-        if count != int(self.unread):
-            raise Mismatch("completion delivered once", int(self.unread), count)
+        expect("completion delivered once", int(self.unread), count)
         self.unread = False
         self.cursor = (self.state / "news-c1.cursor").read_bytes()
 
@@ -138,8 +144,184 @@ class Handoff(BullpenTest):
                         command=self.agent, wake_hooks=[self.agent], status=self.status,
                         cursor_unchanged=True, completions=int(self.unread))
         for key, value in expected.items():
-            if seen[key] != value:
-                raise Mismatch(key, value, seen[key])
+            expect(key, value, seen[key])
+
+
+class Workers(BullpenTest):
+    def live(self, tid):
+        blocks = json.loads((self.fake / "reg.json").read_text())["blocks"]
+        return sorted(b for b, info in blocks.items() if (info["label"] or "").split(" · ")[0] == f"bullpen: {tid}"
+                      and (self.fake / "alive" / b).exists())
+
+    def pause_in_hook(self, hook, *args):
+        """Only the first command waits. Another start can run the very same setup to completion."""
+        self.bp("config", f"--{hook}", '''
+            if test "$BULLPEN_TEST_PAUSE" = "$BULLPEN_TASK"; then
+                exec python3 -c '
+import os, socket
+gate = socket.socket(fileno=int(os.environ["BULLPEN_TEST_GATE"]))
+gate.sendall(b"!")
+gate.recv(1)'
+            fi
+        ''')
+        gate, child = socket.socketpair()
+        with child:
+            env = {**self.env, "BULLPEN_TEST_GATE": str(child.fileno()), "BULLPEN_TEST_PAUSE": self.tid}
+            p = subprocess.Popen([BULLPEN, *args], cwd=self.repo, env=env, text=True,
+                                 stdout=subprocess.PIPE, stderr=subprocess.PIPE, pass_fds=(self.held, child.fileno()))
+        self.addCleanup(self.release, p, gate)
+        gate.settimeout(5)
+        self.assertEqual(gate.recv(1), b"!", f"{args} did not reach {hook}")
+        self.gate = gate
+        return p
+
+    @staticmethod
+    def release(p, gate):
+        if gate.fileno() < 0:
+            return
+        gate.close()
+        _, err = p.communicate(timeout=5)
+        return err
+
+
+class Starts(Workers):
+    def setUp(self):
+        super().setUp()
+        self.dep = self.start_task("First")
+        self.bp("finish", self.dep, "--summary", "Done", cwd=self.show(self.dep)["worktree"])
+        self.tid = self.bp("add", "Next", "--brief", "x", "--after", self.dep).stdout.strip()
+        self.other = self.bp("add", "Other", "--brief", "x").stdout.strip()
+        self.start = None
+        self.released = False
+        self.dropped = False
+
+    def choices(self):
+        if not self.start:
+            yield "manual-start"
+            yield "queue-start"
+            return
+        if not self.released:
+            yield "release"
+        if self.show(self.dep)["status"] == "finished":
+            yield "accept-dependency"
+        if self.show(self.other)["status"] == "todo":
+            yield "drop-other"
+
+    def act(self, op):
+        if op == "manual-start":
+            self.start = self.pause_in_hook("setup", "start", self.tid, "--force")
+        elif op == "queue-start":
+            self.bp("after", self.other, self.dep)
+            self.start = self.pause_in_hook("setup", "accept", self.dep)
+        elif op == "accept-dependency":
+            self.bp("accept", self.dep)
+        elif op == "drop-other":
+            self.bp("drop", self.other)
+            self.dropped = True
+        elif op == "release":
+            err = self.release(self.start, self.gate)
+            self.assertEqual(self.start.returncode, 0, err)
+            self.released = True
+        else:
+            raise ValueError(op)
+
+    def observe(self):
+        task = self.show(self.tid)
+        return dict(workers=self.live(self.tid), block=task.get("block"), status=task["status"],
+                    setup_pending=bool(self.start and not self.released),
+                    other=self.show(self.other)["status"], other_workers=self.live(self.other))
+
+    def check_state(self, seen):
+        if self.dropped:
+            expect("dropped task stays dropped", "dropped", seen["other"])
+            expect("no worker for dropped task", [], seen["other_workers"])
+        if self.released:
+            expect("worker count", 1, len(seen["workers"]))
+            expect("recorded worker", seen["workers"][0], seen["block"])
+            expect("started", "working", seen["status"])
+
+
+class Recovery(Workers):
+    def setUp(self):
+        super().setUp()
+        self.tid = self.start_task("Recover")
+        self.other = self.start_task("Keep")
+        self.marker = Path(self.show(self.other)["worktree"]) / "unsaved"
+        self.marker.write_text("keep")
+        self.wt = Path(self.show(self.tid)["worktree"])
+        self.status = "working"
+        self.old = None
+
+    def choices(self):
+        if self.status != "dropped":
+            yield "restart"
+            yield "locked-drop"
+            yield "interrupt-drop"
+            yield "drop"
+            yield "bare-shell" if self.status == "working" else "resume"
+        if self.old:
+            yield "late-prompt"
+
+    def act(self, op):
+        block = self.block(self.tid)
+        if op == "restart":
+            self.old = block or self.old
+            self.restart_rex()
+            self.bp("up")
+        elif op == "bare-shell":
+            self.old = block
+            (self.fake / f"shell_{block}").touch()
+            self.bp("up")
+            self.status = "stopped"
+        elif op == "resume":
+            self.bp("resume", self.tid)
+            self.status = "working"
+        elif op == "late-prompt":
+            self.bp("_event", self.old, "blocked", "question", "Stale prompt")
+            self.old = None
+        elif op == "locked-drop":
+            sh("git", "worktree", "lock", self.wt, cwd=self.repo)
+            try:
+                p = self.bp("drop", self.tid, ok=False)
+                self.assertNotEqual(p.returncode, 0)
+                self.assertIn("worktree remove", p.stderr)
+            finally:
+                sh("git", "worktree", "unlock", self.wt, cwd=self.repo)
+        elif op == "interrupt-drop":
+            p = self.pause_in_hook("teardown", "drop", self.tid)
+            p.kill()
+            self.release(p, self.gate)
+            self.assertLess(p.returncode, 0)
+        elif op == "drop":
+            self.old = block or self.old
+            self.bp("drop", self.tid)
+            self.status = "dropped"
+        else:
+            raise ValueError(op)
+        if op in ("interrupt-drop", "locked-drop") and block:
+            self.ask(self.tid, "Live prompt")
+            expect("current worker prompt", "needs", self.show(self.tid)["status"])
+            self.bp("_event", block, "working", "", "Continuing")
+
+    def observe(self):
+        t = self.show(self.tid)
+        indexed = sorted(p.stem for p in (self.tmp / "state/blocks").glob("*.json")
+                         if json.loads(p.read_text())["role"] == self.tid)
+        return dict(status=t["status"], block=t["block"], indexed=indexed, live=self.live(self.tid),
+                    worktree=self.wt.is_dir(), other=self.live(self.other), other_block=self.block(self.other),
+                    marker=self.marker.read_text() if self.marker.exists() else None)
+
+    def check_state(self, seen):
+        expect("status after recovery", self.status, seen["status"])
+        expect("worktree", self.status != "dropped", seen["worktree"])
+        expect("live workers", int(self.status == "working"), len(seen["live"]))
+        expect("current pane", next(iter(seen["live"]), None), seen["block"])
+        expect("worker event routing", seen["live"], seen["indexed"])
+        expect("other worker", [seen["other_block"]], seen["other"])
+        expect("other worktree", "keep", seen["marker"])
+
+
+MODELS = {"handoff": Handoff, "starts": Starts, "recovery": Recovery}
 
 
 class Host:
@@ -155,9 +337,9 @@ class Host:
     def request(self, req):
         op = req["op"]
         if op == "describe":
-            return {"tests": [{"id": "handoff", "hosts": ["main"], "maxSteps": 10}]}
+            return {"tests": [{"id": name, "hosts": ["main"], "maxSteps": 10} for name in MODELS]}
         if op == "open":
-            self.trial = Handoff()
+            self.trial = MODELS[req["test"]]()
             self.trial.setUp()
         elif op == "choices":
             return {"choices": [{"action": {"op": a}} for a in self.trial.choices()]}
@@ -190,7 +372,7 @@ class Host:
 
 
 class TearTest(unittest.TestCase):
-    def test_finish_during_failed_handoff_then_retry(self):
+    def sequence(self, model, *steps):
         host = Host()
         self.addCleanup(host.close)
 
@@ -199,9 +381,8 @@ class TearTest(unittest.TestCase):
             self.assertTrue(reply["ok"], reply.get("error"))
             return reply.get("result")
 
-        send("open")
-        for op in ("begin-graceful", "finish", "fail-split", "handoff", "accept", "late-working",
-                   "read-news", "handoff", "read-news"):
+        send("open", test=model)
+        for op in steps:
             self.assertIn({"action": {"op": op}}, send("choices")["choices"])
             send("act", action={"op": op})
             send("turn")
@@ -209,6 +390,20 @@ class TearTest(unittest.TestCase):
             send("reply")
             send("check")
         send("close")
+
+    def test_finish_during_failed_handoff_then_retry(self):
+        self.sequence("handoff", "begin-graceful", "finish", "fail-split", "handoff", "accept",
+                      "late-working", "read-news", "handoff", "read-news")
+
+    def test_queue_during_manual_start(self):
+        self.sequence("starts", "manual-start", "accept-dependency", "release")
+
+    def test_overlapping_queue_runs(self):
+        self.sequence("starts", "queue-start", "drop-other", "release")
+
+    def test_recover_and_retry(self):
+        self.sequence("recovery", "locked-drop", "bare-shell", "resume", "late-prompt",
+                      "restart", "late-prompt", "interrupt-drop", "drop", "late-prompt")
 
 
 if __name__ == "__main__":

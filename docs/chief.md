@@ -474,7 +474,8 @@ Every command that changes a task, whoever runs it, takes the task's hand while 
 repository's state folder, with who holds it (`person`, a coordinator's ID, or `chief`) and
 what it's doing. A second command on the same task waits up to 2 seconds, then is refused:
 `BP-3: c1 is starting it; try again once that's done`. The lock is the system's, so it goes
-with the process that held it: a hand whose process is gone is taken over. A command run
+with the process that held it: a hand whose process is gone is taken over. The run queue takes
+each task's hand while it starts it, and passes over one that's being started. A command run
 under one that holds the hand (a process above it) goes ahead, as part of the same act.
 With the prompt's ID (an answer to a prompt that changed is refused) and the guides' rules
 (the chief acts on what waits on the person, a coordinator on the rest), the chief and a

@@ -16,19 +16,45 @@ const HELD: str = "hands.held"
 /// How long a second command waits for a task's hand.
 pub const WAIT: std.time.Duration = std.time.seconds(2)
 
+/// What a start says it's doing: the queue passes over a task whose hand says this.
+pub const STARTING: str = "starting it"
+
 pub fn path(repo: bp.repo.Repo, id: str) -> str { std.path.join(std.path.join(repo.dir, "hands"), "$id.json") }
 
 pub fn take(repo: bp.repo.Repo, id: str, doing: str) needs { bp.Sys } fails { bp.Fail } {
     let p = path(repo, id)
     if held().any({ h => h.key == p }) { return }
+    if acquire(repo, id, doing, false)? is .Some(hand) { hold(p, move hand) }
+}
+
+/// The task's hand for the queue, which lets it go (`let_go`) after each task, or None when
+/// the task is being started already.
+pub fn for_queue(repo: bp.repo.Repo, id: str) -> Option<bp.lock.Held> needs { bp.Sys } fails { bp.Fail } {
+    acquire(repo, id, STARTING, true)?
+}
+
+/// Let go of a hand: nobody holds it, and its file says so.
+pub fn let_go(move hand: bp.lock.Held) needs { bp.Sys } {
+    let _ = try hand.put("")
+    bp.lock.release(move hand)
+}
+
+/// The task's hand, or None when a process above this one holds it (or, for the queue,
+/// when whoever holds it is starting the task).
+priv fn acquire(
+    repo: bp.repo.Repo,
+    id: str,
+    doing: str,
+    queue: bool,
+) -> Option<bp.lock.Held> needs { bp.Sys } fails { bp.Fail } {
+    let p = path(repo, id)
     if (try { bp.lock.try_lock(p)? } catch { e => fail bp.io(e) }) is .Some(first) {
-        hold(p, move first, repo, doing)?
-        return
+        return .Some(signed(move first, repo, doing)?)
     }
-    if held_above(holder(repo, id)) { return }
+    let h = holder(repo, id)
+    if (queue && bp.json.s(h, "what") == STARTING) || held_above(h) { return .None }
     if (try { bp.lock.take_within(p, WAIT)? } catch { e => fail bp.io(e) }) is .Some(second) {
-        hold(p, move second, repo, doing)?
-        return
+        return .Some(signed(move second, repo, doing)?)
     }
     fail refusal(repo, id)
 }
@@ -46,13 +72,12 @@ priv fn held() -> Vec<bp.json.Field> needs { bp.Sys } {
     if bp.Mem.get(HELD) is .Some(.Dict(o)) { o.clone() } else { [] }
 }
 
-/// Hold the lock from now on, with who holds it and what it's doing written in it.
-priv fn hold(
-    p: str,
+/// The lock, with who holds it and what it's doing written in it.
+priv fn signed(
     move lock: bp.lock.Held,
     repo: bp.repo.Repo,
     doing: str,
-) needs { bp.Sys } fails { bp.Fail } {
+) -> bp.lock.Held needs { bp.Sys } fails { bp.Fail } {
     let me = std.sys.Process.pid().to_i64()
     let rec = bp.json.dumps_obj([
         bp.json.of("who", .Str(who(repo))),
@@ -66,6 +91,11 @@ priv fn hold(
         bp.lock.release(move lock)
         fail bp.io(e)
     }
+    move lock
+}
+
+/// Hold the lock until the command ends (`release`).
+priv fn hold(p: str, move lock: bp.lock.Held) needs { bp.Sys } {
     let all = held()
     bp.json.set(mut all, p, .Int(bp.lock.number(move lock).to_i64()))
     let _ = bp.Mem.swap(HELD, .Some(.Dict(all)))
@@ -79,11 +109,7 @@ pub fn task(repo: bp.repo.Repo, arg: str, doing: str) -> Vec<bp.json.Field> need
 
 pub fn release() needs { bp.Sys } {
     for h in held() {
-        if h.value is .Int(n) {
-            let lock = bp.lock.known(n.to_i32())
-            let _ = try lock.put("")
-            bp.lock.release(move lock)
-        }
+        if h.value is .Int(n) { let_go(bp.lock.known(n.to_i32())) }
     }
     let _ = bp.Mem.swap(HELD, .None)
 }
