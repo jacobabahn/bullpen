@@ -107,6 +107,7 @@ pub fn find_of(
 ) -> (str, Source) needs { bp.Sys } fails { Unfound } {
     match kind {
         .Agy => bp.chat.agy.find(bp.chat.agy.brain(), chat, cwd, agent, repo_dir, since)?,
+        .Codex => bp.chat.codex.find(chat)?,
         .OpenCode => bp.chat.opencode.find(bp.chat.opencode.db(), chat)?,
         .Claude => find(projects(), chat, cwd, agent, since)?,
     }

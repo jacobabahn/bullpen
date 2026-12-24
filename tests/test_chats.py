@@ -89,7 +89,7 @@ class ChatTest(BullpenTest):
 
     def test_a_worker_that_isnt_claude_gets_neither_flag(self):
         self.bp("up")
-        self.set_commands(worker=["codex"])
+        self.set_commands(worker=["other-agent"])
         tid = self.bp("add", "Fix it", "--brief", "Make it work.").stdout.strip()
         self.bp("start", tid)
         cmd = self.command()

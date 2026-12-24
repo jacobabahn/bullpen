@@ -1,7 +1,7 @@
 // A coordinator's Handoff: docs/web.md, Handing a coordinator off.
 "use strict";
 
-const AGENT = { claude: "Claude Code", agy: "Antigravity" };
+const AGENT = { claude: "Claude Code", agy: "Antigravity", codex: "Codex" };
 const handoff = {
   open: "",
   asking: "",
@@ -56,6 +56,8 @@ function handoffStrip(r) {
       flag("cold", "Cold", `--cold: bullpen writes handoff.md, without asking ${r.id} to`),
       cancel,
       go(ho.agent, `${agentName(ho.agent)}, anew`, "ghost", true),
+      ...Object.keys(AGENT).filter(a => a !== ho.agent && a !== ho.other).map(a =>
+        go(ho.back === a ? "back" : a, `${ho.back === a ? "Back to" : "To"} ${agentName(a)}`, "ghost")),
       go(toOther(ho), otherLabel(ho), "primary")];
   return h("section", { class: `strip handoff${ho.limit ? " limited" : ""}`, role: "group", "aria-label": `Hand ${r.id} off`, "data-m": "handoff" },
     h("div", { class: "strip-words" }, words), h("div", { class: "strip-acts" }, acts));

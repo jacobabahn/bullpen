@@ -78,7 +78,10 @@ pub fn kind(repo: bp.repo.Repo) -> Option<bp.task.AgentKind> {
     bp.task.AgentKind.of_cmd(bp.json.strs(repo.cfg, "coordinator_cmd"))
 }
 
+pub fn cannot_monitor(repo: bp.repo.Repo) -> bool { waits(repo) || kind(repo) == .Some(.Codex) }
+
 pub fn no_monitor(repo: bp.repo.Repo) -> str {
+    if kind(repo) == .Some(.Codex) { return "Codex coordinators need `bullpen config --news type`" }
     let k: bp.task.AgentKind = kind(repo) ?? .Claude
     let agent = k.title()
     "news by monitor needs Claude Code's Monitor tool, and this repo's coordinator is $agent: use `"
@@ -95,7 +98,7 @@ pub fn hooks(repo: bp.repo.Repo) -> Option<cmd.agy_hooks.Hooks> {
     match k {
         .Agy => .Some(cmd.agy_hooks.Hooks.Agy),
         .OpenCode => .Some(cmd.agy_hooks.Hooks.OpenCode),
-        .Claude => .None,
+        .Claude | .Codex => .None,
     }
 }
 

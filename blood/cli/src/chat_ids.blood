@@ -1,3 +1,5 @@
+/// Codex assigns the thread ID itself. Its opening message asks it to register
+/// from its own Rex pane. Ready, finish and verdict also record it.
 /// Each Claude Code agent's conversation: bullpen picks its session ID when it starts one
 /// (`--session-id`) and keeps it as `chat` (on the task for its worker, on the task's
 /// `review` for its reviewer, on a coordinator's entry), so its transcript is
@@ -80,6 +82,7 @@ pub fn start(cmd: [str]) -> Option<Chat> needs { bp.Sys } {
 pub fn resume(cmd: [str], t: [bp.json.Field]) -> Chat {
     let id = bp.json.s(t, "chat").to_owned()
     if !id.is_empty() {
+        if bp.task.AgentKind.runs(.Codex, cmd) { return Chat { id: .Some(id.clone()), flags: ["resume", id] } }
         if bp.task.is_opencode(cmd) { return Chat { id: .Some(id.clone()), flags: ["--session", id] } }
         if bp.task.is_claude(cmd) { return Chat { id: .Some(id.clone()), flags: ["--resume", id] } }
     }
@@ -94,7 +97,7 @@ pub fn resume_in(repo: bp.repo.Repo, cmd: [str], t: [bp.json.Field]) -> Option<C
     let agent = bp.task.AgentKind.of_cmd(cmd) ?? .Claude
     if agent != bp.task.AgentKind.of(t) { return .None }
     let recorded = bp.json.s(t, "chat").to_owned()
-    if agent == .OpenCode && recorded.is_empty() { return .None }
+    if (agent == .OpenCode || agent == .Codex) && recorded.is_empty() { return .None }
     if agent != .Agy { return .Some(resume(cmd, t)) }
     let id = if recorded.is_empty() { found(repo, t)? } else { recorded }
     .Some(Chat { id: .Some(id.clone()), flags: ["--conversation", id] })
@@ -113,13 +116,57 @@ pub fn in_agy() -> bool needs { bp.Sys } {
     set("CLAUDE_CODE_SESSION_ID").is_none() && own_agy().is_some()
 }
 
-/// Keep the conversation of an Antigravity agent (a task's worker, or its review's reviewer)
+/// Keep the conversation of an Antigravity or Codex agent (a task's worker, or its review's reviewer)
 /// that runs this in its own pane: bullpen can't pick it as it picks Claude Code's, and its
 /// Stop hook may come too late (a reviewer's pane closes with its verdict).
 pub fn keep_own(mut record: Vec<bp.json.Field>) needs { bp.Sys } {
     let here = bp.Env.var("REX_BLOCK") ?? ""
-    if bp.task.AgentKind.of(record) != .Agy || here.is_empty() || here != bp.json.s(record, "block") { return }
-    if own_agy() is .Some(id) { bp.json.set(mut record, "chat", .Str(id.clone())) }
+    if here.is_empty() || here != bp.json.s(record, "block") { return }
+    let chat: Option<str> = match bp.task.AgentKind.of(record) {
+        .Agy => own_agy(),
+        .Codex => cmd.codex_coordinator.thread(),
+        _ => .None,
+    }
+    if chat is .Some(id) { bp.json.set(mut record, "chat", .Str(id.clone())) }
+}
+
+/// A Codex agent's first message, which has it register its thread for id (a task, or "chief").
+pub fn register_codex(first: str, id: str) -> str needs { bp.Sys } {
+    "$first Before starting work, run `${bp.paths.self_bin()} _codex_started $id` to register this thread."
+}
+
+/// `_codex_started ID`: keep the thread of the Codex agent that runs this in its own pane.
+pub fn cmd_codex_started(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
+    if argv.len() != 1 { fail bp.said("expected a task ID") }
+    let id = argv[0].clone()
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let thread = cmd.codex_coordinator.thread() ?? ""
+    if block.is_empty() || thread.is_empty() { fail bp.said("run this from the task's own Codex pane") }
+    if id == "chief" {
+        let chief = cmd.chief.record()
+        if !runs_codex_in(chief, block) { fail bp.said("this pane doesn't run the Codex chief") }
+        bp.json.set(mut chief, "chat", .Str(thread))
+        bp.json.set(mut chief, "chat_at", .Str(bp.timeutil.iso_now_micro()))
+        cmd.chief.save(chief)?
+        return 0
+    }
+    let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
+    let task = repo.task(id)?
+    let review = bp.json.obj(task, "review").to_vec()
+    if runs_codex_in(task, block) {
+        bp.json.set(mut task, "chat", .Str(thread))
+    } else if runs_codex_in(review, block) {
+        bp.json.set(mut review, "chat", .Str(thread))
+        bp.json.set(mut task, "review", .Dict(review))
+    } else {
+        fail bp.said("this pane doesn't run that task's Codex worker or reviewer")
+    }
+    try { bp.json.write_obj(repo.task_path(bp.json.s(task, "id")), task)? } catch { e => fail bp.io(e) }
+    0
+}
+
+priv fn runs_codex_in(record: [bp.json.Field], block: str) -> bool {
+    bp.task.AgentKind.of(record) == .Codex && bp.json.s(record, "block") == block
 }
 
 /// The conversation in Antigravity's own folder that opens with this task.

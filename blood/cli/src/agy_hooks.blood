@@ -6,14 +6,17 @@
 /// behind a link, is never written. The file is the checkout's own, so `.git/info/exclude`
 /// has it while one of bullpen's is there: a repo may want to commit its own later, so the
 /// line goes with the last of them. OpenCode's plugin file is kept the same way
-/// (opencode_plugin.blood): `Hooks` is either file, by its own reading and writing.
+/// (opencode_plugin.blood), and so is Codex's (stop_hook/codex.blood): `Hooks` is any of the
+/// files, by its own reading and writing.
 namespace cmd.agy_hooks
 
-/// Whose hooks file it is: Antigravity's, or OpenCode's plugin (opencode_plugin.blood).
+/// Whose hooks file it is: Antigravity's, OpenCode's plugin (opencode_plugin.blood) or Codex's
+/// (stop_hook/codex.blood).
 @derive(Copy, Eq)
 pub enum Hooks {
     Agy
     OpenCode
+    Codex
 }
 
 /// The file, from a checkout's top.
@@ -32,6 +35,7 @@ priv fn dir(h: Hooks) -> str {
     match h {
         .Agy => ".agents",
         .OpenCode => ".opencode",
+        .Codex => ".codex",
     }
 }
 
@@ -39,6 +43,7 @@ priv fn mark(h: Hooks) -> str {
     match h {
         .Agy => MARK,
         .OpenCode => cmd.opencode_plugin.MARK,
+        .Codex => cmd.stop_hook.codex.MARK,
     }
 }
 
@@ -50,6 +55,7 @@ priv fn read(
     match h {
         .Agy => cmd.news.hook.read_named(path, name)?,
         .OpenCode => cmd.opencode_plugin.read(path, name)?,
+        .Codex => cmd.stop_hook.codex.read(path, name)?,
     }
 }
 
@@ -57,6 +63,7 @@ priv fn write(h: Hooks, path: str, hooks: [bp.json.Field]) needs { bp.Sys } fail
     match h {
         .Agy => cmd.news.hook.write(path, hooks)?,
         .OpenCode => cmd.opencode_plugin.write(path, hooks)?,
+        .Codex => cmd.stop_hook.codex.write(path, hooks)?,
     }
 }
 
@@ -95,6 +102,7 @@ priv fn entry(h: Hooks, command: str) -> bp.json.Value needs { bp.Sys } {
             ])
         },
         .OpenCode => cmd.opencode_plugin.entry(command),
+        .Codex => cmd.stop_hook.codex.entry(command),
     }
 }
 
@@ -103,6 +111,7 @@ pub fn Hooks.file(h: Hooks) -> str {
     match h {
         .Agy => FILE,
         .OpenCode => cmd.opencode_plugin.FILE,
+        .Codex => cmd.stop_hook.codex.FILE,
     }
 }
 
@@ -111,6 +120,7 @@ pub fn Hooks.stop_hook(h: Hooks) -> str {
     match h {
         .Agy => "agy",
         .OpenCode => "opencode",
+        .Codex => "codex",
     }
 }
 

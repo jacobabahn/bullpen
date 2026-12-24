@@ -19,7 +19,7 @@
 namespace cmd.handoff
 
 priv const HANDOFF: [cmd.args.Arg; 6] = [
-    cmd.args.value("--agent", "AGENT", "the agent to hand the coordinator to: claude, agy or opencode")
+    cmd.args.value("--agent", "AGENT", "the agent to hand the coordinator to: claude, agy, opencode or codex")
         .choices(cmd.handoff.agents.NAMES),
     cmd.args.flag("--back", "hand it back to the agent it had before its last handoff"),
     cmd.args.value("--model", "MODEL", "the new agent's --model (default: what it had, else its command's own)"),
@@ -92,7 +92,7 @@ priv fn plan(repo: bp.repo.Repo, a: cmd.args.Args, command_name: str) -> Plan ne
     let back = a.flag("--back")
     let agent_opt = a.opt("--agent")
     if agent_opt is .None && !back {
-        return cmd.args.usage_error(command_name, HANDOFF, "say which agent: --agent claude|agy|opencode, or --back")?
+        return cmd.args.usage_error(command_name, HANDOFF, "say which agent: --agent claude|agy|opencode|codex, or --back")?
     }
     if agent_opt is .Some(_) && back {
         return cmd.args.usage_error(command_name, HANDOFF, "--agent or --back, not both")?
@@ -195,6 +195,7 @@ priv fn run(repo: bp.repo.Repo, p: Plan) -> u8 needs { bp.Sys } fails { bp.Fail 
     let chat_id = bp.json.s(saved, "chat")
     let resume: Option<view str> = if !chat_id.is_empty() && !p.fresh { .Some(chat_id) } else { .None }
     let resumed = resume is .Some(_)
+    let claim: Option<str> = if resumed { .None } else { cmd.up.new_claim(new_cmd) }
     let (argv, chat): (Vec<str>, Option<str>) = match resume {
         .Some(id) => {
             let msg = cmd.handoff.away.message(repo2, p.cid, p.from_.name(), saved, note, follow)?
@@ -205,7 +206,7 @@ priv fn run(repo: bp.repo.Repo, p: Plan) -> u8 needs { bp.Sys } fails { bp.Fail 
             let me = bp.paths.self_bin()
             let first = cmd.up.first_message(repo2.root_str(), me, follow)
             let prompt = "$first ${cmd.handoff.away.took_over(p.cid, p.from_.name(), note)}"
-            cmd.up.launch(repo2, mut asked, new_cmd, prompt, label)?
+            cmd.up.launch(repo2, mut asked, new_cmd, prompt, label, claim)?
         },
     }
     let old = cmd.host.Agent.of(c2)
@@ -283,6 +284,10 @@ priv fn run(repo: bp.repo.Repo, p: Plan) -> u8 needs { bp.Sys } fails { bp.Fail 
             match chat {
                 .Some(c) => bp.json.set(mut e, "chat", bp.json.text(c)),
                 .None => { let _ = bp.json.remove(mut e, "chat") },
+            }
+            match claim {
+                .Some(c) => bp.json.set(mut e, cmd.up.CLAIM, bp.json.text(c)),
+                .None => { let _ = bp.json.remove(mut e, cmd.up.CLAIM) },
             }
             bp.json.set(mut e, "chat_at", .Str(bp.timeutil.iso_now_micro()))
             bp.json.set(mut e, "started", .Str(bp.timeutil.iso_now()))
@@ -396,7 +401,9 @@ priv fn command(
 
 priv fn news_fits(mut repo: bp.repo.Repo, to: cmd.handoff.agents.Kind) -> Vec<str> needs { bp.Sys } {
     let mode = repo.cfg_str("news").to_owned()
-    let why: Option<str> = if mode == "monitor" && to.agent != .Claude {
+    let why: Option<str> = if mode == "monitor" && to.agent == .Codex {
+        .Some("Codex uses typed news")
+    } else if mode == "monitor" && to.agent != .Claude {
         .Some("news by monitor needs Claude Code's Monitor tool (`bullpen config --news wake` has ${to.name()} "
             .concat("wait for it)"))
     } else if mode == "wake" {
@@ -429,13 +436,13 @@ priv fn resume_argv(
     let extra = to.resume(id)
     for w in move extra { argv.push(w) }
     let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
-    if to.first() is .Some(first) {
+    if to.agent != .Claude {
         let said: str = if cmd.guide.guide_hash(guide) == had_guide {
             msg.clone()
         } else {
             "$msg${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide"
         }
-        argv.push(first)
+        if to.first() is .Some(flag) { argv.push(flag.clone()) }
         argv.push(said)
     } else {
         argv.push("-n")

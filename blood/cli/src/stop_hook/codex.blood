@@ -1,0 +1,87 @@
+/// Codex reads hooks.Stop groups from a trusted project's .codex/hooks.json.
+/// Adapt just our group to the named entries used by the other worktree hooks.
+/// Codex itself decides whether the person has trusted the hook.
+namespace cmd.stop_hook.codex
+
+pub const FILE: str = ".codex/hooks.json"
+pub const MARK: str = "# bullpen's Codex worker hook"
+
+pub fn entry(command: str) -> bp.json.Value {
+    .Dict([bp.json.of("hooks", .List([.Dict([
+        bp.json.of("type", .Str("command")),
+        bp.json.of("command", bp.json.text(command)),
+        bp.json.of("timeout", .Int(10)),
+    ])]))])
+}
+
+priv fn ours(group: bp.json.Value) -> bool {
+    let .Dict(g) = group else { return false }
+    let hooks = bp.json.list(g, "hooks") ?? { return false }
+    if hooks.len() != 1 { return false }
+    let command = bp.json.str_at(hooks[0], "command")
+    command.contains(" _worker_stop ") && command.ends_with(" codex 2>/dev/null || true; echo '{}'")
+}
+
+pub fn read(path: str, name: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let doc = cmd.news.hook.read_named(path, name)? ?? { return .None }
+    let out: Vec<bp.json.Field> = []
+    if bp.json.has(doc, "hooks") {
+        if !(bp.json.at(doc, "hooks") is .Some(.Dict(_))) { fail bp.said("Codex hooks must be an object") }
+        let hooks = bp.json.obj(doc, "hooks").to_vec()
+        if bp.json.has(hooks, "Stop") {
+            if !(bp.json.at(hooks, "Stop") is .Some(.List(_))) { fail bp.said("Codex Stop hooks must be a list") }
+            let left: Vec<bp.json.Value> = []
+            for g in bp.json.list(hooks, "Stop") ?? [] {
+                if out.is_empty() && ours(g) {
+                    bp.json.set(mut out, cmd.agy_hooks.WORKER, g.clone())
+                } else {
+                    left.push(g.clone())
+                }
+            }
+            if !out.is_empty() {
+                if left.is_empty() {
+                    let _ = bp.json.remove(mut hooks, "Stop")
+                } else {
+                    bp.json.set(mut hooks, "Stop", .List(left))
+                }
+                if hooks.is_empty() {
+                    let _ = bp.json.remove(mut doc, "hooks")
+                } else {
+                    bp.json.set(mut doc, "hooks", .Dict(hooks))
+                }
+            }
+        }
+    }
+    if !doc.is_empty() { bp.json.set(mut out, "original", .Dict(doc)) }
+    .Some(out)
+}
+
+pub fn write(path: str, entries: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
+    let doc = bp.json.obj(entries, "original").to_vec()
+    if bp.json.at(entries, cmd.agy_hooks.WORKER) is .Some(group) {
+        let hooks = bp.json.obj(doc, "hooks").to_vec()
+        let stop = (bp.json.list(hooks, "Stop") ?? []).to_vec()
+        stop.push(group.to_owned())
+        bp.json.set(mut hooks, "Stop", .List(stop))
+        bp.json.set(mut doc, "hooks", .Dict(hooks))
+    }
+    cmd.news.hook.write(path, doc)?
+}
+
+/// Is this turn's end the task's own worker's, in its own pane? path: its turn record.
+pub fn worker(path: str, input: [bp.json.Field]) -> bool needs { bp.Sys } {
+    let turns = std.path.parent(path) ?? { return false }
+    let dir = std.path.parent(turns) ?? { return false }
+    let name = std.path.file_name(path) ?? { return false }
+    let task = try { bp.json.read_obj("$dir/tasks/$name")? } catch { _ => return false } ?? { return false }
+    let id = bp.json.s(input, "session_id")
+    let block = bp.Env.var("REX_BLOCK") ?? ""
+    let chat = bp.json.s(task, "chat")
+    bp.json.s(task, "agent") == "codex"
+        && bp.json.s(input, "hook_event_name") == "Stop"
+        && bp.json.s(input, "agent_id").is_empty()
+        && !id.is_empty()
+        && !block.is_empty()
+        && block == bp.json.s(task, "block")
+        && (chat.is_empty() || id == chat)
+}

@@ -144,6 +144,7 @@ pub fn locate(snapshot: [bp.json.Field], t: Target) -> Where needs { bp.Sys } fa
 }
 
 priv fn kind_in(chat: [bp.json.Field]) -> bp.task.AgentKind {
+    if bp.json.flag(chat, "codex") { return .Codex }
     if bp.json.flag(chat, "agy") { return .Agy }
     if bp.json.flag(chat, "opencode") { .OpenCode } else { .Claude }
 }
@@ -213,6 +214,7 @@ pub fn answer(w: Where, found: Found, move page: Option<Vec<bp.json.Field>>) -> 
     bp.json.set(mut agent, "title", bp.json.cloned(page, "title"))
     bp.json.set(mut agent, "mode", bp.json.cloned(page, "mode"))
     match w.kind {
+        .Codex => bp.json.set(mut agent, "codex", .Bool(true)),
         .Agy => bp.json.set(mut agent, "agy", .Bool(true)),
         .OpenCode => bp.json.set(mut agent, "opencode", .Bool(true)),
         .Claude => (),
@@ -221,12 +223,22 @@ pub fn answer(w: Where, found: Found, move page: Option<Vec<bp.json.Field>>) -> 
         .As(s) => s.word(),
         .Not(_) => "none",
     }
-    let old = found is .Not(.Old) && w.chat.is_empty()
+    let why: bp.json.Value = if w.kind is .Codex && found is .Not(_) {
+        .Str(if w.chat.is_empty() {
+            "Waiting for Codex to register its thread."
+        } else {
+            "No local Codex rollout found for this thread."
+        })
+    } else if found is .Not(.Old) && w.chat.is_empty() {
+        bp.json.text(OLD)
+    } else {
+        .Null
+    }
     let items = bp.json.remove(mut page, "items") ?? .Null
     [
         bp.json.of("agent", .Dict(agent)),
         bp.json.of("source", .Str(source)),
-        bp.json.of("why", if old { bp.json.text(OLD) } else { .Null }),
+        bp.json.of("why", why),
         bp.json.of("items", items),
         bp.json.of("cursor", bp.json.cloned(page, "cursor")),
         bp.json.of("transcript", bp.json.cloned(page, "transcript")),

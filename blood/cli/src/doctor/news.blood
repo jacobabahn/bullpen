@@ -170,7 +170,7 @@ pub fn check_news(repo: Option<bp.repo.Repo>, why_not: Option<str>) -> (str, str
                 "news is `$mode`, but ${std.text.join(left, " and ")} still has bullpen's news hook: ${removes(r, from)}",
             )
         }
-        if mode == "monitor" && cmd.news.hook.waits(r) {
+        if mode == "monitor" && cmd.news.hook.cannot_monitor(r) {
             return ("fail", cmd.news.hook.no_monitor(r))
         }
         return ("skip", "news is `$mode`: no hook to check")

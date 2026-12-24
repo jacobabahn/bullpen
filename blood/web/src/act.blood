@@ -502,13 +502,13 @@ priv fn handoff(id: str, body: [bp.json.Field]) -> Vec<str> fails { bp.Fail } {
     let agent = bp.json.s(body, "agent")
     if agent == "back" {
         v.push("--back")
-    } else if agent == "claude" || agent == "agy" {
+    } else if agent == "claude" || agent == "agy" || agent == "codex" {
         v.push("--agent")
         v.push(agent.to_owned())
     } else if agent.is_empty() {
-        fail bp.said("a handoff needs an agent: claude, agy, or back")
+        fail bp.said("a handoff needs an agent: claude, agy, codex, or back")
     } else {
-        fail bp.said("$agent isn't an agent a coordinator can be handed to: claude or agy")
+        fail bp.said("$agent isn't an agent a coordinator can be handed to: claude, agy or codex")
     }
     for flag in ["fresh", "cold"] {
         if bp.json.flag(body, flag) { v.push("--$flag") }

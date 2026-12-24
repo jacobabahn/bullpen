@@ -9,13 +9,14 @@ namespace cmd.handoff.agents
 @derive(Copy, Eq)
 pub struct Kind { pub agent: bp.task.AgentKind }
 
-pub const KINDS: [Kind; 3] = [
+pub const KINDS: [Kind; 4] = [
     Kind { agent: .Claude },
     Kind { agent: .Agy },
+    Kind { agent: .Codex },
     Kind { agent: .OpenCode },
 ]
 
-pub const NAMES: [str; 4] = ["claude", "agy", "antigravity", "opencode"]
+pub const NAMES: [str; 5] = ["claude", "agy", "antigravity", "opencode", "codex"]
 
 pub fn Kind.name(k: Kind) -> str { k.agent.name() }
 
@@ -31,6 +32,7 @@ pub fn Kind.cmd(k: Kind) -> Vec<str> {
             out.push("agy")
             out.push("--dangerously-skip-permissions")
         },
+        .Codex => out.push("codex"),
         .OpenCode => {
             out.push("opencode")
             out.push("--standalone")
@@ -46,16 +48,18 @@ pub fn Kind.resume(k: Kind, id: str) -> Vec<str> {
     match k.agent {
         .Claude => out.push("--resume"),
         .Agy => out.push("--conversation"),
+        .Codex => out.push("resume"),
         .OpenCode => out.push("--session"),
     }
     out.push(id.clone())
     out
 }
 
-/// The flag its first message goes by; None takes the guide as a system prompt.
+/// The flag its first message goes by. Claude Code (None) takes the guide as a system prompt, and
+/// Codex (None too) takes both as its one argument.
 pub fn Kind.first(k: Kind) -> Option<str> {
     match k.agent {
-        .Claude => .None,
+        .Claude | .Codex => .None,
         .Agy => .Some("--prompt-interactive"),
         .OpenCode => .Some("--prompt"),
     }

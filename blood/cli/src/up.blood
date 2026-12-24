@@ -1,9 +1,14 @@
 /// `up`: a repo's coordinator, its board and the watcher.
 namespace cmd.up
 
-const UP: [cmd.args.Arg; 4] = [
+const UP: [cmd.args.Arg; 5] = [
     cmd.args.flag("--here", "make the agent in this pane the coordinator"),
     cmd.args.value("--session", "SESSION", "Rex session (default: this pane's)"),
+    cmd.args.value(
+        "--claim",
+        "CLAIM",
+        "the one-time claim a Codex coordinator's first message names: binds this Codex thread to that coordinator's pane",
+    ),
     cmd.args.flag("--no-board", "don't open the task board"),
     cmd.args.flag("--verbose", "name each pane's block ID, and how news reaches the coordinator"),
 ]
@@ -42,7 +47,7 @@ pub fn cmd_up(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let said: Vec<Said> = []
     let mine: Vec<str> = []
     if by_hand {
-        mine.push(here(mut repo, mut asked, session, live, how, me)?)
+        mine.push(here(mut repo, mut asked, session, live, how, me, a.opt("--claim") ?? "")?)
     } else if !live.is_empty() {
         let what = if live.len() > 1 { "coordinators ${ids(live, " and ", false)}" } else { "coordinator" }
         said.push(Said { happened: "already running", what, block: ids(live, ", ", true) })
@@ -102,9 +107,12 @@ priv fn start(
 ) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
     let label = cmd.rex.coordinator_label(repo)
     let agent = bp.json.strs(repo.cfg, "coordinator_cmd")
+    let codex = bp.task.AgentKind.runs(.Codex, agent)
+    if codex && repo.cfg_str("news") != "type" { fail bp.said(cmd.news.hook.no_monitor(repo)) }
     if cmd.news.hook.waits(repo) && repo.cfg_str("news") == "monitor" { fail bp.said(cmd.news.hook.no_monitor(repo)) }
     let argv: Vec<str> = []
     let chat: Option<str> = .None
+    let claim: Option<str> = .None
     if restart is .Some(r) && bp.task.AgentKind.of_cmd(agent) == .Some(cmd.agy_resume.restart_agent(r)) {
         argv = bp.proc.resolve(bp.task.for_folder(agent, repo.root_str()))
         let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
@@ -112,7 +120,8 @@ priv fn start(
         if bp.json.in_(r, "chat") is .Some(.Str(c)) { chat = .Some(c.clone()) }
     } else {
         let prompt = first_message(repo.root, me, follow)
-        let (words, id) = launch(repo, mut asked, agent, prompt, label)?
+        claim = new_claim(agent)
+        let (words, id) = launch(repo, mut asked, agent, prompt, label, claim)?
         argv = words
         chat = id
     }
@@ -122,6 +131,7 @@ priv fn start(
     let cid = cmd.coordinators.add_coordinator(mut repo, block, session)?
     keep_chat(mut repo, cid, chat)
     note_coordinator(mut repo, cid, agent)
+    if claim is .Some(given) { keep_claim(mut repo, cid, given) }
     given_guide(mut repo, mut asked, cid)?
     (cid, block)
 }
@@ -154,12 +164,21 @@ pub fn first_message(root: str, me: str, follow: str) -> str {
     "${who}Run `$me rules` and `$me ls`, then say in one short line that you are ready."
 }
 
+/// The key of a Codex coordinator's one-time claim on its entry (codex_coordinator.blood).
+pub const CLAIM: str = "claim"
+
+pub fn new_claim(agent: [str]) -> Option<str> needs { bp.Sys } {
+    if !bp.task.AgentKind.runs(.Codex, agent) { return .None }
+    .Some("claim-${cmd.chat_ids.new_id().replace("-", "")}")
+}
+
 pub fn launch(
     repo: bp.repo.Repo,
     mut asked: cmd.asked.Asked,
     agent: [str],
     prompt: str,
     label: str,
+    claim: Option<str>,
 ) -> (Vec<str>, Option<str>) needs { bp.Sys } fails { bp.Fail } {
     let argv = bp.proc.resolve(bp.task.for_folder(agent, repo.root_str()))
     let chat: Option<str> = .None
@@ -168,6 +187,12 @@ pub fn launch(
         chat = c.id
     }
     let guide = cmd.guide.guide_text(.Some(repo.clone()), mut asked)?
+    if bp.task.AgentKind.runs(.Codex, agent) {
+        let named: str = if claim is .Some(c) { " --claim $c" } else { "" }
+        let run = "${bp.paths.self_bin()} up --here --no-board$named"
+        argv.push("$prompt Run `$run` first to register your Codex thread.${bp.chat.agy.GUIDE_FOLLOWS}\n\n$guide")
+        return (argv, chat)
+    }
     let flag: str = match bp.task.AgentKind.of_cmd(agent) {
         .Some(.Agy) => "--prompt-interactive",
         .Some(.OpenCode) => "--prompt",
@@ -184,8 +209,8 @@ pub fn launch(
     (argv, chat)
 }
 
-/// `up --here`: the agent in this pane is a coordinator (it may be one already). Says
-/// so, and how to read the guide; its ID.
+/// `up --here`: the agent in this pane is a coordinator (it may be one already), or the Codex
+/// thread that runs this is, by its claim or its binding. Says so, and how to read the guide; its ID.
 priv fn here(
     mut repo: bp.repo.Repo,
     mut asked: cmd.asked.Asked,
@@ -193,15 +218,47 @@ priv fn here(
     live: [(str, str)],
     follow: str,
     me: str,
+    claim: str,
 ) -> str needs { bp.Sys } fails { bp.Fail } {
+    let thread = cmd.codex_coordinator.thread() ?? ""
+    if !claim.is_empty() {
+        if thread.is_empty() {
+            fail bp.said(
+                "--claim is for a Codex coordinator: run it from the Codex thread its first message went to",
+            )
+        }
+        let cid = cmd.codex_coordinator.claimed(mut repo, claim, thread)?
+        bp.print("coordinator $cid: this Codex thread ($thread) in pane ${block_of(repo, cid)}, by its claim. ")
+        registered(mut repo, mut asked, cid, .Codex, .Some(thread), follow, me)?
+        return cid
+    }
+    if !thread.is_empty() && cmd.codex_coordinator.bound(repo, thread) is .Some(b) {
+        let cid = bp.json.s(b, "id").to_owned()
+        bp.print("coordinator $cid: this Codex thread, in pane ${block_of(repo, cid)}, already. ")
+        registered(mut repo, mut asked, cid, .Codex, .Some(thread), follow, me)?
+        return cid
+    }
     let block = bp.Env.var("REX_BLOCK") ?? ""
     if block.is_empty() { fail bp.said("--here needs REX_BLOCK (run it from the agent's own Rex pane)") }
+    if !thread.is_empty() { cmd.codex_coordinator.check_pane(repo, session, block, thread)? }
     let c: Vec<bp.json.Field> =
         if cmd.coordinators.coordinator_at(repo, block, false) is .Some(found) { found.to_vec() } else { [] }
+    let was_codex = !c.is_empty() && bp.task.AgentKind.of(c) == .Codex
+    let agent: bp.task.AgentKind = .Claude
+    let chat = cmd.chat_ids.own()
+    if !thread.is_empty() {
+        // check_pane passed: this pane is the thread's
+        if repo.cfg_str("news") != "type" { fail bp.said("Codex coordinators need `bullpen config --news type`") }
+        agent = .Codex
+        chat = .Some(thread)
+    } else if cmd.chat_ids.in_agy() {
+        agent = .Agy
+    } else if was_codex && chat.is_none() {
+        fail bp.said("run up --here from the Codex thread in this pane")
+    }
     let cid = bp.json.s(c, "id").to_owned()
     if c.is_empty() {
         cid = cmd.coordinators.add_coordinator(mut repo, block, session)?
-        keep_chat(mut repo, cid, cmd.chat_ids.own())
         let others = if live.is_empty() {
             ""
         } else {
@@ -210,17 +267,45 @@ priv fn here(
         bp.print("coordinator $cid: this pane ($block).$others ")
     } else {
         bp.json.set(mut c, "session", bp.json.text(session))
-        cmd.copies.record(mut c) // its agent ran this copy's bullpen
         let _ = cmd.coordinators.put_coordinator(mut repo, move c)
-        keep_chat(mut repo, cid, cmd.chat_ids.own())
         bp.print("coordinator $cid: this pane ($block), already. ")
     }
-    let ran: Vec<str> = if cmd.chat_ids.in_agy() { ["agy"] } else { [] }
-    note_coordinator(mut repo, cid, ran)
+    registered(mut repo, mut asked, cid, agent, chat, follow, me)?
+    cid
+}
+
+priv fn block_of(repo: bp.repo.Repo, cid: str) -> str {
+    if cmd.coordinators.coordinator(repo, cid) is .Some(c) { bp.json.s(c, "block").to_owned() } else { "" }
+}
+
+/// Coordinator cid is this agent, with this conversation: note it, and say how to read the guide.
+priv fn registered(
+    mut repo: bp.repo.Repo,
+    mut asked: cmd.asked.Asked,
+    cid: str,
+    agent: bp.task.AgentKind,
+    chat: Option<str>,
+    follow: str,
+    me: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    if cmd.coordinators.coordinator(repo, cid) is .Some(found) {
+        let c: Vec<bp.json.Field> = found.to_vec()
+        cmd.copies.record(mut c) // its agent ran this copy's bullpen
+        let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+    }
+    keep_chat(mut repo, cid, chat)
+    note_coordinator(mut repo, cid, [agent.name()])
     given_guide(mut repo, mut asked, cid)? // it's told to read it now
     let first = if follow.is_empty() { "" } else { " $follow, as the guide says." }
     bp.println("Run `$me guide` to read the coordinator's guide.$first")
-    cid
+}
+
+/// Keep the claim a Codex coordinator registers with on its entry.
+priv fn keep_claim(mut repo: bp.repo.Repo, cid: str, claim: str) {
+    let .Some(found) = cmd.coordinators.coordinator(repo, cid) else { return }
+    let c: Vec<bp.json.Field> = found.to_vec()
+    bp.json.set(mut c, CLAIM, bp.json.text(claim))
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
 }
 
 /// Coordinator cid has the guide as it is now.

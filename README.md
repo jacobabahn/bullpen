@@ -115,7 +115,8 @@ Requirements:
 - **[Rex](https://www.superlogical.com/rex)** (`preview.26` or later, for minimized floating panes and `--env`; 1.0 or later for Claude Code to resume after a Rex restart)
 - **git**
 - **[Blood](https://github.com/anomalyco/blood)**, the version `blood/package.lock` names (`install.sh` says what to run when it isn't there), and `clang` or `gcc` 15 for its few lines of C
-- **Claude Code** (default agent; customizable via `config.json`, or [Antigravity](docs/antigravity.md))
+- **Claude Code** (default), [Codex](docs/codex.md), [OpenCode](docs/opencode.md) or
+  [Antigravity](docs/antigravity.md)
 - **`gh`** (signed in) — required for GitHub pull requests and issues; optional in [local mode](docs/local-mode.md)
 
 ## Docs
@@ -125,6 +126,8 @@ Requirements:
 - [The board](docs/board.md): groups, status marks, keys, the kitty-graphics image look, and answering from the board
 - [Keys](docs/keys.md): `cmd+;` keybindings in Rex and the cross-repo jump picker
 - [Commands](docs/commands.md): driving bullpen directly from a shell
+- [Codex](docs/codex.md) for workers, reviews, coordination and tours with
+  `bullpen config --agent codex`
 - [Antigravity](docs/antigravity.md): `agy` as a worker, reviewer, coordinator or tour agent, and what of it has been tried
 - [Doctor](docs/doctor.md): what `bullpen doctor` checks and fixes
 - [Rex restarts](docs/rex-restarts.md): what comes back after a Rex restart, and what `bullpen up` does then

@@ -24,7 +24,7 @@ priv fn c(name: str, group: Option<str>, help: str) -> Command {
     Command { name: name.clone(), group: group.clone(), help: help.clone() }
 }
 
-pub const COMMANDS: [Command; 89] = [
+pub const COMMANDS: [Command; 90] = [
     c("go", YOU, "focus a task's pane (or the coordinator's, or the board's)"),
     c("hide", YOU, "put the worker pane you're in away (into its capsule, or the background)"),
     c("adopt", COORDINATOR, "(coordinator) make tasks yours: their news comes to this pane"),
@@ -77,7 +77,7 @@ pub const COMMANDS: [Command; 89] = [
     c("finish", WORKER, "(worker) the task is done with nothing to merge: no PR, no review; --keep-branch: its branch has commits to keep unmerged, and the person's close keeps it"),
     c("verdict", WORKER, "(reviewer) approve a task or send it back with findings"),
     c("_auto_accept", INTERNAL, ""),
-    c("handoff", SETUP, "swap a coordinator to another agent in place (--agent claude|agy|opencode, --back), keeping its ID, pane, tasks and news; handoff.md carries what it knew"),
+    c("handoff", SETUP, "swap a coordinator to another agent in place (--agent claude|agy|opencode|codex, --back), keeping its ID, pane, tasks and news; handoff.md carries what it knew"),
     c("_handoff", INTERNAL, ""),
     c("up", SETUP, "start (or register) this repo's coordinator and the watcher"),
     c("config", SETUP, "show or change this repo's settings (--global: every repo's)"),
@@ -103,6 +103,7 @@ pub const COMMANDS: [Command; 89] = [
     c("_stuck", INTERNAL, ""),
     c("_limit", INTERNAL, ""),
     c("_agy_stop", INTERNAL, ""),
+    c("_codex_started", INTERNAL, ""),
     c("_agy_started", INTERNAL, ""),
     c("_opencode_stop", INTERNAL, ""),
     c("_chief_agy_stop", INTERNAL, ""),
@@ -183,6 +184,7 @@ pub fn run(name: str, argv: Vec<str>) -> Option<u8> needs { bp.Threads } fails {
         "_flush" => .Some(cmd.notifications.cmd_flush(argv)?),
         "_wake_check" => .Some(cmd.news.wake.cmd_wake_check(argv)?),
         "_agy_stop" => .Some(cmd.news.agy.cmd_stop(argv)?),
+        "_codex_started" => .Some(cmd.chat_ids.cmd_codex_started(argv)?),
         "_agy_started" => .Some(cmd.agy_resume.cmd_started(argv)?),
         "_opencode_stop" => .Some(cmd.news.opencode.cmd_stop(argv)?),
         "_chief_agy_stop" => .Some(cmd.chief.agy.cmd_stop(argv)?),

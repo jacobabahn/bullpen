@@ -134,6 +134,7 @@ pub fn limit_hit(
     let msg = bp.text.strip(msg).to_owned()
     let seen: Option<str> = if bp.json.at(t, "limit_seen") is .Some(.Str(l)) { .Some(l.clone()) } else { .None }
     let found = match agent {
+        .Codex => codex_hit(limit_text(session, block, state, msg, seen)?),
         .Agy => cmd.limit_agy.found(repo, t, who, session, block, state, seen)?,
         .OpenCode => cmd.limit_opencode.found(t, who, state),
         .Claude => claude_hit(repo, t, who, limit_text(session, block, state, msg, seen)?),
@@ -183,6 +184,12 @@ pub fn limit_hit(
 }
 
 /// A Claude Code agent's limit, from its message.
+priv fn codex_hit(said: Option<str>) -> Option<Hit> needs { bp.Sys } {
+    let text = said?
+    let reset = bp.rs.lower(text).replace("try again at ", "resets at ").replace("try again on ", "resets ")
+    .Some(Hit { text: bp.task.clip(text, 200), scope: bp.limit.CODEX, resets: limit_reset(reset, .None) })
+}
+
 priv fn claude_hit(
     repo: bp.repo.Repo,
     t: [bp.json.Field],

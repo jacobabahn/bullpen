@@ -78,3 +78,43 @@ class HandoffTest(AcpTest):
             "**c1 handed off** from Antigravity to Claude Code, cold: asked for with --cold. Claude Code goes on in "
             "its own conversation of c1, told what changed while it was away."])
         self.assertNotIn("Turn 2 done.", said, "a turn after the handoff isn't the handoff's")
+
+    def test_after_a_handoff_to_codex_the_thread_shows_codex_turns_once_it_registers(self):
+        """L139: Codex's thread is bound by the claim in its first message, whatever its
+        shell's REX_BLOCK says, and T3 goes on with Codex's turns, not Claude Code's."""
+        from test_codex import codex_turn, new_thread, rollout
+        self.env["BULLPEN_HANDOFF_WAIT"] = "1"
+        self.bp("config", "--t3-view", "on")
+        self.bp("up", "--no-board")
+        self.chat = self.coordinators()[0]["chat"]
+        self.say(*turn(1, "Look at the login"))
+        self.run_prompt(self.attach("c1"))
+        self.bp("handoff", "--agent", "codex", "--cold")
+        self.run_prompt("[bullpen handoff c1: claude to codex]")
+        self.say(*turn(2, "A late Claude turn"))
+        before = len(self.sends())
+        self.bp("_mirror", "c1")
+        self.assertEqual(self.sends()[before:], [], "no Claude turn after the handoff, before Codex registers")
+        c1 = self.coordinators()[0]
+        first = next(a for a in self.rex_calls() if a[0] == "split")[-1]
+        thread = new_thread()
+        rollout(self.env["CODEX_HOME"], thread, *codex_turn("2026-12-11T00:00:01Z", first, "Ready."))
+        (self.fake / "lost_gone1").touch()
+        self.env.update(CODEX_THREAD_ID=thread, REX_BLOCK="gone1")
+        self.bp("up", "--here", "--no-board", "--claim", c1["claim"])
+        del self.env["CODEX_THREAD_ID"]
+        self.env["REX_BLOCK"] = "me"
+        self.assertEqual(self.coordinators()[0]["chat"], thread)
+        self.bp("_mirror", "c1")
+        rollout(self.env["CODEX_HOME"], thread, *codex_turn("2026-12-11T00:00:02Z", "Look at BP-1", "On it."))
+        self.bp("_event", c1["block"], "working", "", "")
+        self.bp("_mirror", "c1")
+        sent = self.sends()[before:]
+        self.assertTrue(sent, "Codex's turns go to the thread")
+        said = [line for run in sent for line in self.run_prompt(run)]
+        self.assertTrue(sent[-1].startswith("[bullpen catch-up c1: 2 turns"), sent)
+        self.assertIn("Ready.", said)
+        self.assertIn("On it.", said)
+        self.assertNotIn("Turn 2 done.", said, "Claude Code's late turn isn't Codex's")
+        starts = [c for c in self.t3_calls() if c[:2] == ["thread", "start"]]
+        self.assertEqual(len(starts), 1, "one thread throughout")

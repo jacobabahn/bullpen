@@ -30,7 +30,7 @@ test "named takes the other names too" {
     assert named("agy") is .Some(k) && k.name() == "agy"
     assert named("antigravity") is .Some(k) && k.name() == "agy"
     assert named("claude") is .Some(k) && k.name() == "claude"
-    assert named("codex") is .None
+    assert named("codex") is .Some(k) && k.resume("abc") == ["resume", "abc"]
     assert named("opencode") is .Some(k) && k.name() == "opencode"
     assert named("") is .None
 }

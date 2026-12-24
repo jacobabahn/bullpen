@@ -1,6 +1,7 @@
 # The chief
 
-The chief is one agent for the whole machine (Claude Code, or [Antigravity](#on-antigravity)), apart from every repository:
+The chief is one agent for the whole machine (Claude Code, [Codex](codex.md) or
+[Antigravity](#on-antigravity)), apart from every repository:
 the person's deputy across them. It reads each repository's state, answers questions
 about all of them at once ("what's waiting everywhere?"), and passes work to the
 coordinator whose repository it is. Each repository keeps its own coordinator; the
@@ -41,7 +42,7 @@ as `chief`. When its pane closes, the watcher takes it out of the index.
 
 ## What it runs
 
-The chief is Claude Code or Antigravity, run as the global `coordinator_cmd` is, unless
+The chief is Claude Code, Codex or Antigravity, run as the global `coordinator_cmd` is, unless
 `chief_cmd` (in the global `config.json` only, set by hand) names another command, say for
 another model or the other agent. There's no `chief_model`: the model is the command's
 `--model`, as for a coordinator.
@@ -50,6 +51,12 @@ another model or the other agent. There's no `chief_model`: the model is the com
 {"chief_cmd": ["claude", "--permission-mode", "auto", "--model", "opus"]}
 {"chief_cmd": ["agy", "--model", "gemini-4-neon-high"]}
 ```
+
+For a [Codex](codex.md) chief, set `"chief_cmd": ["codex"]` in global settings and
+run `bullpen chief up`. Bullpen keeps the executable and model and sets
+`--sandbox read-only --ask-for-approval on-request`. Start it in its own new
+pane so those settings apply. The chief registers its thread from that pane
+and receives its news through `codex queue`.
 
 An Antigravity model is named as `agy models` lists it, by its ID (`gemini-4-neon-high`);
 `agy` also takes the name it shows (`"Gemini 4 Neon (High)"`).

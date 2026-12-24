@@ -76,7 +76,7 @@ class WorkerHookTest(BullpenTest):
     def test_a_worker_that_isnt_claude_gets_no_hook(self):
         self.bp("up")
         path = next((self.tmp / "state").rglob("config.json"))
-        path.write_text(json.dumps({**json.loads(path.read_text()), "worker": ["codex"]}))
+        path.write_text(json.dumps({**json.loads(path.read_text()), "worker": ["other-agent"]}))
         tid = self.bp("add", "Fix it", "--brief", "Make it work.").stdout.strip()
         self.bp("start", tid)
         t = self.show(tid)

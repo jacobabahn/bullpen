@@ -42,6 +42,12 @@ pub fn cmd_worker_stop(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } 
     let parsed = try { bp.json.parse(input)? }
     match move parsed {
         .Ok(.Dict(said)) => {
+            if argv.len() > 1 && argv[1] == "codex" {
+                if cmd.stop_hook.codex.worker(record_at, said) {
+                    let _ = try bp.json.write_obj(record_at, record(said))
+                }
+                return 0
+            }
             let fields: Vec<bp.json.Field> = if cmd.stop_hook.opencode.is_input(said) {
                 cmd.stop_hook.opencode.as_claudes(said)
             } else {

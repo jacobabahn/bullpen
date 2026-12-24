@@ -13,6 +13,7 @@ namespace bp.limit
 
 /// Seconds a limit with no known reset time holds `start` back.
 pub const LIMIT_FORGET: f64 = 18000.0
+pub const CODEX: str = "codex"
 pub const GLOBAL: str = "global"
 pub const AGY: str = "antigravity"
 pub const OPENCODE: str = "opencode"
@@ -31,6 +32,7 @@ pub enum Runs {
     Claude(Option<str>)
     Agy(Option<str>)
     OpenCode(Option<str>)
+    Codex(Option<str>)
 }
 
 pub fn Runs.model(r: Runs) -> Option<str> {
@@ -38,6 +40,7 @@ pub fn Runs.model(r: Runs) -> Option<str> {
         .Claude(m) => m.clone(),
         .Agy(m) => m.clone(),
         .OpenCode(m) => m.clone(),
+        .Codex(m) => m.clone(),
     }
 }
 
@@ -192,8 +195,9 @@ pub fn applies(scope: str, runs: Runs) -> bool {
                 scope == OPENCODE
             }
         },
+        .Codex(_) => scope == CODEX,
         .Claude(model) => {
-            let theirs = scope.starts_with(AGY) || scope.starts_with(OPENCODE)
+            let theirs = scope == CODEX || scope.starts_with(AGY) || scope.starts_with(OPENCODE)
             if scope == GLOBAL { return true }
             if theirs { return false }
             match model {
@@ -217,6 +221,7 @@ pub fn applies(scope: str, runs: Runs) -> bool {
 
 pub fn name(scope: str) -> str {
     if scope == GLOBAL || scope.is_empty() { return "the usage limit" }
+    if scope == CODEX { return "Codex's limit" }
     if scope == AGY { return "Antigravity's limit" }
     if scope.starts_with(AGY_MODEL) {
         let family: view str = scope[AGY_MODEL.len()..]
@@ -233,6 +238,7 @@ pub fn name(scope: str) -> str {
 
 pub fn mark(scope: str) -> str {
     if scope == GLOBAL || scope.is_empty() { return "Usage limit" }
+    if scope == CODEX { return "Codex limit" }
     if scope == AGY { return "Antigravity limit" }
     if scope.starts_with(AGY_MODEL) {
         let family: view str = scope[AGY_MODEL.len()..]
@@ -453,6 +459,7 @@ pub fn lit(t: [u32], i: u64, word: str) -> Option<u64> {
 
 pub fn runs_of(cmd: [str]) -> Runs {
     match bp.task.AgentKind.of_cmd(cmd) {
+        .Some(.Codex) => .Codex(bp.task.model_in(cmd)),
         .Some(.Agy) => .Agy(bp.task.model_in(cmd)),
         .Some(.OpenCode) => {
             let m = bp.task.model_in(cmd)

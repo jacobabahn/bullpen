@@ -89,14 +89,28 @@ class ChiefTest(BullpenTest):
         settings = json.loads((self.state() / "chief" / ".claude" / "settings.local.json").read_text())
         self.assertEqual(settings["permissions"]["deny"], ["Write", "Edit", "NotebookEdit"])
 
-    def test_chief_cmd_chooses_its_command_and_only_claude_or_antigravity_runs_as_the_chief(self):
+    def test_a_codex_chief_registers_only_its_own_thread_and_inherits_only_the_model(self):
+        self.global_config(coordinator_cmd=["codex", "-m", "gpt-test", "--sandbox", "workspace-write"])
+        block = self.chief()
+        argv = self.started()
+        self.assertTrue(argv[0].endswith("codex"))
+        self.assertEqual(argv[1:-1], ["--model", "gpt-test", "--sandbox", "read-only",
+                                      "--ask-for-approval", "on-request"])
+        self.assertIn("_codex_started chief", argv[-1])
+        self.assertIn("Your guide follows", argv[-1])
+        self.env["CODEX_THREAD_ID"] = "chief-thread"
+        self.assertNotEqual(self.bp_in("other", "_codex_started", "chief", ok=False).returncode, 0)
+        self.bp_in(block, "_codex_started", "chief")
+        self.assertEqual(self.record()["chat"], "chief-thread")
+
+    def test_chief_cmd_chooses_its_command_and_refuses_unsupported_agents(self):
         self.global_config(chief_cmd=["claude", "--model", "opus"], coordinator_cmd=["claude", "--model", "haiku"])
         self.chief()
         self.assertEqual(self.models(self.started()), ["opus"])
         (self.fake / "alive" / self.record()["block"]).unlink()
         self.global_config(coordinator_cmd=["aider"])
         said = self.bp("chief", "up", ok=False).stderr
-        self.assertIn("the chief runs Claude Code or Antigravity, and its command is `aider`: set `chief_cmd`", said)
+        self.assertIn("the chief runs Claude Code, Codex or Antigravity, and its command is `aider`: set `chief_cmd`", said)
 
     def test_its_guide_names_this_bullpen_and_its_rules(self):
         guide = self.bp("chief", "guide", cwd=self.tmp).stdout

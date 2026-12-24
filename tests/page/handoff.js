@@ -15,6 +15,18 @@ const texts = (s) => [...document.querySelectorAll(s)].map((e) => e.textContent)
 const pressed = () => [...document.querySelectorAll("#strip [data-ho-flag]")].map((b) => `${b.dataset.hoFlag} ${b.getAttribute("aria-pressed")}`);
 
 module.exports = {
+  "A coordinator can switch to Codex and return to its saved thread": async (t) => {
+    const v = await t.open("#bullpen/c4", { fleet: handing(), stage: SLOW });
+    await v.click("#more");
+    await v.click("#menu [data-act=handoff]");
+    await v.click('#strip [data-ho="codex"]');
+    await v.sees("to Codex", () => stage.posts, ['bullpen/c4/handoff {"agent":"codex","fresh":false,"cold":false}']);
+    const w = await t.open("#bullpen/c4", { fleet: handing({ back: "codex" }), stage: SLOW });
+    await w.click("#more");
+    await w.click("#menu [data-act=handoff]");
+    t.is("previous agent", await w.text('#strip [data-ho="back"]'), "Back to Codex");
+  },
+
   "A coordinator's ⋯ has Hand off…, which opens the choice in the strip; to the other agent, or anew with its own, each posts once": async (t) => {
     const v = await t.open("#bullpen/c4", { fleet: handing(), stage: SLOW });
     t.is("no strip till it's asked", await v.count("#strip .strip"), 0);
@@ -22,7 +34,7 @@ module.exports = {
     t.is("the menu", await v.run(texts, "#menu [role=menuitem]"), ["Open in Rex", "Hand off…"]);
     await v.click("#menu [data-act=handoff]");
     await v.sees("the choice", () => [...document.querySelectorAll("#strip .strip-words > *, #strip button")].map((e) => e.textContent),
-      ["Hand c4 off", "Claude Code now", "New conversation", "Cold", "Cancel", "Claude Code, anew", "To Antigravity"]);
+      ["Hand c4 off", "Claude Code now", "New conversation", "Cold", "Cancel", "Claude Code, anew", "To Codex", "To Antigravity"]);
     t.is("the menu closed, the keyboard on To", [await v.run(() => document.getElementById("menu").hidden), await v.run(() => document.activeElement.dataset.ho)],
       [true, "agy"]);
     t.is("both switches off", await v.run(pressed), ["fresh false", "cold false"]);
@@ -51,7 +63,7 @@ module.exports = {
     const v = await t.open("#bullpen/c4", { fleet: handing({ agent: "agy", other: "claude", back: "claude", last: { from: "claude", to: "agy" } }), stage: SLOW });
     await v.click("#more");
     await v.click("#menu [data-act=handoff]");
-    await v.sees("Back", () => [...document.querySelectorAll("#strip [data-ho]")].map((b) => b.textContent), ["Antigravity, anew", "Back to Claude Code"]);
+    await v.sees("Back", () => [...document.querySelectorAll("#strip [data-ho]")].map((b) => b.textContent), ["Antigravity, anew", "To Codex", "Back to Claude Code"]);
     await v.click('#strip [data-ho-flag="fresh"]');
     await v.click('#strip [data-ho-flag="cold"]');
     await v.click('#strip [data-ho="back"]');

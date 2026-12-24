@@ -46,6 +46,11 @@ pub fn line_still_waits_on_enter(agent: cmd.host.Agent, outbox: str) -> bool nee
         }
     }
     if !waiting { return false }
+    if agent.kind == .Codex {
+        if codex_still_waits(agent, line)? { return true }
+        drop_unentered(outbox)?
+        return false
+    }
     let typed = agent.typed_in_box()?
     let holds = match typed {
         .Some(t) => box_holds_just(t, line),
@@ -55,11 +60,29 @@ pub fn line_still_waits_on_enter(agent: cmd.host.Agent, outbox: str) -> bool nee
         let entered: Result<(), bp.Fail> = try { agent.enter()? }
         if entered is .Err(_) { return true }
     }
+    drop_unentered(outbox)?
+    false
+}
+
+/// Take the lines whose Enter failed out of the outbox.
+priv fn drop_unentered(outbox: str) needs { bp.Sys } fails { bp.Fail } {
     let taken = cmd.news.take_lines(outbox)?
     let rest: Vec<str> = []
     for l in taken {
         if unentered(l) is .None { rest.push(l.clone()) }
     }
     cmd.news.add_lines(outbox, rest)?
-    false
+}
+
+/// Press Enter where Codex's composer holds just this line. True while it still waits on it, or
+/// the composer can't be read.
+priv fn codex_still_waits(agent: cmd.host.Agent, line: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    let draft = agent.typed_in_box()? ?? { return true }
+    if !cmd.screen.codex.holds_message(draft, std.text.replace(line, cmd.news.LINE_BREAK, "\n")) { return false }
+    if (try agent.enter()) is .Err(_) { return true }
+    for _ in 0..20 {
+        std.sys.Clock.sleep(std.time.millis(100))
+        if agent.typed_in_box()? == .Some("") { return false }
+    }
+    true
 }

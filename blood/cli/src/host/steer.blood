@@ -44,6 +44,7 @@ pub struct Ask {
 
 /// Send the message now, if its pane shows that it's queued.
 pub fn send_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } fails { bp.Fail } {
+    if a.kind == .Codex { return codex_now(a, ask) }
     if a.kind == .OpenCode { return opencode_now(a, ask)? }
     let from = std.sys.Clock.now()
     let keys: Vec<str> = []
@@ -75,6 +76,20 @@ priv enum Look {
 
 priv fn past(from: u64, limit: std.time.Duration) -> bool needs { bp.Sys } {
     std.sys.Clock.now() - from >= limit.ns.to_u64()
+}
+
+priv fn codex_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } {
+    if !ask.fresh { return .NotQueued(.Some("Codex manages its queue in the pane")) }
+    let path = try { bp.chat.codex.find(a.chat)?.0 } catch {
+        _ => return .NotQueued(.Some("no recorded Codex rollout to confirm delivery")),
+    }
+    let since = std.sys.Clock.wall().ns / 1000000 - TYPED
+    let from = std.sys.Clock.now()
+    loop {
+        if bp.chat.codex.typed_since(path, ask.words, since) { return .Taken }
+        if past(from, TAKES) { return .Left { why: "Codex hasn't recorded this message yet", pressed: true } }
+        std.sys.Clock.sleep(LOOK)
+    }
 }
 
 priv fn opencode_now(a: cmd.host.Agent, ask: Ask) -> Now needs { bp.Sys } fails { bp.Fail } {

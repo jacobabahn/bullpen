@@ -22,7 +22,7 @@ pub fn switched(repo: bp.repo.Repo, was: str) -> Vec<str> needs { bp.Sys } fails
         if cmd.news.hook.refusal(repo) is .Some(why) { fail bp.said(why) }
         let _ = cmd.news.hook.install(repo)?
     }
-    if now == "monitor" && cmd.news.hook.waits(repo) {
+    if now == "monitor" && cmd.news.hook.cannot_monitor(repo) {
         fail bp.said(cmd.news.hook.no_monitor(repo))
     }
     if now == was { return [] }

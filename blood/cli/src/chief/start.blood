@@ -1,4 +1,4 @@
-/// Starting the chief: `chief up`, and `bullpen chief` when none runs. It is Claude Code or
+/// Starting the chief: `chief up`, and `bullpen chief` when none runs. It is Claude Code, Codex or
 /// Antigravity (agy.blood), run as `chief_cmd` says, else the global `coordinator_cmd`, in its
 /// own folder (<state>/chief/); in a tab of the `chief` session (a new session when there
 /// is none). Claude Code is named LABEL, with a session ID bullpen picks and its guide as its
@@ -45,11 +45,22 @@ pub fn up() -> (Vec<bp.json.Field>, bool) needs { bp.Sys } fails { bp.Fail } {
 pub fn start(restart: Option<bp.json.Value>) -> Vec<bp.json.Field> needs { bp.Sys } fails { bp.Fail } {
     let argv0 = command()?
     let agy = bp.task.is_antigravity(argv0)
+    let codex = bp.task.AgentKind.runs(.Codex, argv0)
     let me = bp.paths.self_bin()
     let text = cmd.chief.guide.text_for(agy)?
     let argv: Vec<str> = []
     let chat: Option<str> = .None
-    if !agy {
+    if codex {
+        bp.files.make_dirs(cmd.chief.folder())?
+        argv = bp.proc.resolve(argv0)
+        if restart is .Some(r) && cmd.agy_resume.restart_agent(r) == .Codex {
+            for w in cmd.agy_resume.again(r, "", text) { argv.push(w.clone()) }
+            if bp.json.in_(r, "chat") is .Some(.Str(id)) { chat = .Some(id.clone()) }
+        } else {
+            let first = cmd.chat_ids.register_codex(first_message(me), "chief")
+            argv.push("$first${bp.chat.agy.GUIDE_FOLLOWS}\n\n$text")
+        }
+    } else if !agy {
         let c = claude(argv0, me)?
         argv = c.0.clone()
         chat = c.1.clone()
@@ -71,10 +82,19 @@ pub fn command() -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
     let cfg = bp.config.inherited_config()?
     let argv = bp.json.strs(cfg, "chief_cmd")
     if argv.is_empty() { argv = cmd.chief.agy.inherited(bp.json.strs(cfg, "coordinator_cmd")) }
+    if bp.task.AgentKind.runs(.Codex, argv) {
+        let safe: Vec<str> = [argv[0].clone()]
+        if bp.task.model_in(argv) is .Some(model) {
+            safe.push("--model")
+            safe.push(model.clone())
+        }
+        for w in ["--sandbox", "read-only", "--ask-for-approval", "on-request"] { safe.push(w.clone()) }
+        return safe
+    }
     if !bp.task.is_claude(argv) && !bp.task.is_antigravity(argv) {
         fail bp.said(
-            "the chief runs Claude Code or Antigravity, and its command is `${std.text.join(argv, " ")}`: set "
-                .concat("`chief_cmd` in the global config.json to a claude or agy command"),
+            "the chief runs Claude Code, Codex or Antigravity, and its command is `${std.text.join(argv, " ")}`: set "
+                .concat("`chief_cmd` in the global config.json to a claude, codex or agy command"),
         )
     }
     if bp.task.is_antigravity(argv) { cmd.chief.agy.check(argv)? }
@@ -168,6 +188,11 @@ priv fn here() -> u8 needs { bp.Sys } fails { bp.Fail } {
         fail bp.said("--here: Rex can't say which session holds this pane ($block); is its server up?")
     }
     cmd.persons.check_anywhere("making this pane the chief", cmd.persons.SAY)?
+    let codex = cmd.codex_coordinator.thread().is_some()
+    if !codex && cmd.rex.program_status(session, block)? is .Some(p) {
+        codex = bp.json.s(p, "app") == "codex" || bp.json.s(p, "effective_app") == "codex"
+    }
+    if codex { fail bp.said("start a read-only Codex chief with `bullpen chief up` in a new pane") }
     let agy = cmd.chat_ids.in_agy()
     let argv: Vec<str> = if agy { agy_here()? } else { [] }
     let role = bp.json.s(bp.repo.block_entry(block), "role").to_owned()

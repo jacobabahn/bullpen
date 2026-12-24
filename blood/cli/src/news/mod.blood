@@ -438,11 +438,11 @@ priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fa
         let path = outbox_path(repo, bp.json.s(c, "id"))
         if !bp.files.exists(path) { continue }
         let agent = cmd.host.Agent.of(c)
-        if cmd.news.enter.line_still_waits_on_enter(agent, path)? || agent.holds()? is .Some(_) {
+        if cmd.news.enter.line_still_waits_on_enter(agent, path)? || (!queues(agent) && agent.holds()? is .Some(_)) {
             done = false
             continue
         }
-        if !type_all(agent, path, take_unsent(path)?)? { done = false }
+        if !type_all(repo, agent, path, take_unsent(path)?)? { done = false }
     }
     done
 }
@@ -460,9 +460,28 @@ priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
 
 /// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter failed:
 /// it and those after it are back in the outbox, before any that came meanwhile.
-priv fn type_all(agent: cmd.host.Agent, path: str, lines: Vec<str>) -> bool needs { bp.Sys } fails { bp.Fail } {
+priv fn type_all(
+    repo: bp.repo.Repo,
+    agent: cmd.host.Agent,
+    path: str,
+    lines: Vec<str>,
+) -> bool needs { bp.Sys } fails { bp.Fail } {
     for i in 0..lines.len() {
-        let sent = try agent.type_message(std.text.replace(lines[i], LINE_BREAK, "\n"))
+        let message = std.text.replace(lines[i], LINE_BREAK, "\n")
+        if queues(agent) {
+            let since = std.sys.Clock.wall().ns / 1000000
+            if queue_codex(agent, bp.json.strs(repo.cfg, "coordinator_cmd"), message)
+                || codex_recorded(agent, message, since) {
+                continue
+            }
+            if !((try agent.holds()) is .Ok(.None)) {
+                add_lines(path, lines.view_of()[i..])?
+                cmd.lines.eprintln("bullpen: Codex queue failed; news retained for retry")
+                return false
+            }
+            cmd.lines.eprintln("bullpen: Codex queue failed; news typed into its empty composer instead")
+        }
+        let sent = try agent.type_message(message)
         match sent {
             .Ok(.Entered) => {},
             .Ok(.NotEntered(_)) => {
@@ -660,4 +679,20 @@ priv fn vt_esc(text: str) -> Option<(u64, Esc)> {
         if st < text.len() { return .Some((st + 2, .Other)) }
     }
     if c >= '@' && c <= '_' { .Some((2, .Other)) } else { .None }
+}
+
+/// Does its news go by `codex queue`? Once its thread is known.
+pub fn queues(agent: cmd.host.Agent) -> bool { agent.kind == .Codex && !agent.chat.is_empty() }
+
+/// Has its thread recorded the message since then (in milliseconds)? A queue that timed out may have.
+priv fn codex_recorded(agent: cmd.host.Agent, message: str, since: i64) -> bool needs { bp.Sys } {
+    let path = try { bp.chat.codex.find(agent.chat)?.0 } catch { _ => return false }
+    bp.chat.codex.typed_since(path, message, since)
+}
+
+pub fn queue_codex(agent: cmd.host.Agent, argv: [str], message: str) -> bool needs { bp.Sys } {
+    let queue = std.sys.command(if agent.kind.runs(argv) { argv[0].clone() } else { "codex" })
+    for a in ["queue", "--thread", agent.chat.clone(), "--message", message.clone()] { std.sys.arg(mut queue, a) }
+    let done = try { bp.proc.quiet(move queue, 10)? } catch { _ => return false }
+    done.ok()
 }

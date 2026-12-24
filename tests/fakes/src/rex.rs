@@ -32,6 +32,15 @@
 //!                           `argv` here, in `cwd`. Without it `--submit` is an unknown flag,
 //!                           and `format` ignores `area`, as 1.0.1 does
 //!   submit_refused          the server refuses `--submit`, as one older than the CLI would
+//!   codex_tui_<block>       the pane runs Codex's composer (`screen_<block>` drawn from it):
+//!                           `send` adds to its draft (`codex_draft_<block>`, what it shows in
+//!                           `codex_shown_<block>`: a paste of more than 1000 characters as
+//!                           `[Pasted Content N chars]`, and with `codex_burst_<block>` its
+//!                           first 2 characters typed before Codex saw a paste); Enter sends the
+//!                           draft (a JSON line in `codex_sent_<block>`) and empties the composer,
+//!                           but an Enter within `codex_enter_window_<block>` ms of a `send` is a
+//!                           line break in the draft, as Codex takes one in a paste's burst; with
+//!                           `codex_enter_lost_<block>` Enter does nothing at all
 //!
 //! A `send` of text that starts with `-` fails without `--` before it, as Rex's own does.
 //! A `--help` goes to help.log, not rex.log: it asks the CLI, not the server.
@@ -254,6 +263,26 @@ impl Rex {
                 msg: Some(msg),
             });
         }
+        if first == "send" {
+            let b = opt(a, "-b")?;
+            if self.file(&format!("codex_composer_{b}")).exists() {
+                std::fs::write(
+                    self.file(&format!("screen_{b}")),
+                    format!("────\n› {}\n────\n", a.last().unwrap()),
+                )
+                .map_err(io)?;
+            }
+        }
+        if first == "send" && self.file(&format!("codex_tui_{}", opt(a, "-b")?)).exists() {
+            let b = opt(a, "-b")?;
+            return self.codex_paste(b, a.last().map(String::as_str).unwrap_or(""));
+        }
+        if first == "send-key" && a.last().map(String::as_str) == Some("enter") {
+            let b = opt(a, "-b")?;
+            if self.file(&format!("codex_tui_{b}")).exists() && !self.file(&format!("key_fails_{b}")).exists() {
+                return self.codex_enter(b);
+            }
+        }
         if first == "send" && a.iter().any(|x| x == "--submit") {
             return self.submit(opt(a, "-b")?);
         }
@@ -369,6 +398,81 @@ impl Rex {
             self.api(&a[2..])?;
         }
         Ok(())
+    }
+
+    fn codex_read(&self, name: &str, b: &str) -> Res<String> {
+        let f = self.file(&format!("{name}_{b}"));
+        if f.exists() {
+            read_text(&f)
+        } else {
+            Ok(String::new())
+        }
+    }
+
+    fn codex_write(&self, name: &str, b: &str, text: &str) -> Res<()> {
+        std::fs::write(self.file(&format!("{name}_{b}")), text).map_err(io)
+    }
+
+    fn codex_draw(&self, b: &str) -> Res<()> {
+        let shown = self.codex_read("codex_shown", b)?;
+        let mut rows = shown.split('\n');
+        let first = rows
+            .next()
+            .filter(|r| !r.is_empty() || !shown.is_empty())
+            .unwrap_or("Ask Codex to do anything");
+        let mut screen = format!("• Ready.\n\n────\n› {first}\n");
+        for row in rows {
+            screen.push_str(&format!("  {row}\n"));
+        }
+        screen.push_str("────\n  ? for shortcuts\n");
+        self.codex_write("screen", b, &screen)
+    }
+
+    fn codex_paste(&self, b: &str, text: &str) -> Res<()> {
+        let n = text.chars().count();
+        let shown = if n <= 1000 {
+            text.to_string()
+        } else if self.file(&format!("codex_burst_{b}")).exists() {
+            let head: String = text.chars().take(2).collect();
+            format!("{head}[Pasted Content {} chars]", n - 2)
+        } else {
+            format!("[Pasted Content {n} chars]")
+        };
+        self.codex_write("codex_draft", b, &(self.codex_read("codex_draft", b)? + text))?;
+        self.codex_write("codex_shown", b, &(self.codex_read("codex_shown", b)? + &shown))?;
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| broke("clock"))?
+            .as_millis();
+        self.codex_write("codex_pasted_at", b, &now.to_string())?;
+        self.codex_draw(b)
+    }
+
+    fn codex_enter(&self, b: &str) -> Res<()> {
+        if self.file(&format!("codex_enter_lost_{b}")).exists() {
+            return Ok(());
+        }
+        let window: u128 = self.codex_read("codex_enter_window", b)?.trim().parse().unwrap_or(0);
+        let at: u128 = self.codex_read("codex_pasted_at", b)?.trim().parse().unwrap_or(0);
+        let now = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_err(|_| broke("clock"))?
+            .as_millis();
+        if now < at + window {
+            self.codex_write("codex_draft", b, &(self.codex_read("codex_draft", b)? + "\n"))?;
+            self.codex_write("codex_shown", b, &(self.codex_read("codex_shown", b)? + "\n"))?;
+            return self.codex_draw(b);
+        }
+        let draft = self.codex_read("codex_draft", b)?;
+        if !draft.trim().is_empty() {
+            append(
+                &self.file(&format!("codex_sent_{b}")),
+                &serde_json::to_string(&draft).map_err(|_| broke("draft"))?,
+            )?;
+        }
+        self.codex_write("codex_draft", b, "")?;
+        self.codex_write("codex_shown", b, "")?;
+        self.codex_draw(b)
     }
 
     fn is_new(&self) -> bool {

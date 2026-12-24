@@ -105,6 +105,18 @@ class TourTest(unittest.TestCase):
     def tour_file(self, tid):
         return json.loads(next((self.tmp / "state").rglob(f"{tid}.tour.json")).read_text())
 
+    def test_codex_tour_reads_the_prompt_in_an_ephemeral_read_only_session(self):
+        agent = self.fake / "codex"
+        agent.write_text(FAKE_TOUR)
+        agent.chmod(0o755)
+        (self.tmp / "xdg/bullpen/config.json").write_text(json.dumps({"tour": [str(agent)]}))
+        tid = self.two_file_task()
+        self.answer([{"title": "The fix", "note": "Why it changed.", "hunks": [{"file": "fix1.txt", "lines": [1, 1]}]}])
+        self.bp("tour", tid, "--wait")
+        self.assertEqual((self.fake / "tour.log").read_text().strip(),
+                         "exec --ephemeral --sandbox read-only --color never -")
+        self.assertIn("The fix", str(self.tour_file(tid)))
+
     def test_a_tour_of_a_ready_task_covers_every_hunk(self):
         tid = self.two_file_task()
         self.answer([{"title": "The fix", "note": "Why it changed.", "hunks": [{"file": "fix1.txt", "lines": [1, 1]}]},

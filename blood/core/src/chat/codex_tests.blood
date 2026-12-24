@@ -1,0 +1,83 @@
+namespace bp.chat.codex
+
+priv fn child(kind: str) -> str {
+    "{\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{\"type\":\"SubAgentActivity\","
+        .concat("\"agent_thread_id\":\"child\",\"agent_path\":\"review\",\"kind\":\"$kind\"}}}\n")
+}
+
+test "follows children across reads and restarts" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/rollout-test.jsonl"
+        let one = "${child("started")}${child("interacted")}"
+        bp.files.write(path, one)?
+        let now = std.sys.Clock.wall()
+        let f = bp.chat.subagents.Followed.new(path)
+        let got = f.read(now)
+        assert got.len() == 1 && got[0].role == "review"
+        assert f.count(now) == 1
+        let .Some(g) = bp.chat.subagents.Followed.resumed(f.kept()) else { assert false; return }
+        bp.files.write(path, "$one${child("completed")}")?
+        assert g.count(now) == 0
+    }
+}
+
+test "completed items and command results" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let path = "${env.dir}/rollout-test.jsonl"
+        let lines: Vec<str> = [
+            r#"{"timestamp":"t1","type":"event_msg","payload":{"type":"task_started"}}"#,
+            r#"{"timestamp":"2026-12-11T20:04:50.914Z","ordinal":8,"type":"event_msg","payload":{"type":"item_completed","item":{"type":"UserMessage","id":"m","content":[{"type":"text","text":"say OK","text_elements":[]}]}}}"#,
+            r#"{"timestamp":"t3","type":"event_msg","payload":{"type":"item_completed","item":{"type":"Reasoning","content":[{"type":"text","text":"hidden"}]}}}"#,
+            r#"{"timestamp":"t4","type":"event_msg","payload":{"type":"item_started","item":{"type":"CommandExecution","id":"cmd","command":["echo","OK"]}}}"#,
+            r#"{"timestamp":"t5","type":"event_msg","payload":{"type":"item_completed","item":{"type":"CommandExecution","id":"cmd","command":["echo","OK"],"exit_code":0,"aggregated_output":"OK"}}}"#,
+            r#"{"timestamp":"t6","type":"event_msg","payload":{"type":"item_completed","item":{"type":"AgentMessage","id":"a","content":[{"type":"Text","text":"Done"}]}}}"#,
+        ]
+        bp.files.write(path, "${std.text.join(lines, "\n")}\n")?
+        assert turn_began(path) == .Some("t1")
+        assert typed_since(path, "say OK", 0)
+        assert !typed_since(path, "say OK", std.i64.MAX)
+        assert !typed_since(path, "hidden", 0)
+        let t = bp.chat.Transcript.new(path, .Recorded)
+        let _ = t.read()?
+        let items = t.chat.items()
+        assert items.len() == 3
+        assert bp.json.str_at(items[0].json(), "text") == "say OK"
+        assert bp.json.compact(items[1].json()).contains("echo OK")
+        assert bp.json.str_at(items[2].json(), "text") == "Done"
+    }
+}
+
+test "only the recorded thread and displayed messages" {
+    provide { bp.Testing } {
+        let env = bp.testenv.new()?
+        defer bp.testenv.close(move env)
+        let day = "${env.dir}/2026/12/11"
+        bp.files.make_dirs(day)?
+        let id = "01a266a2-f931-7312-bc0f-000000000001"
+        let path = "$day/rollout-2026-12-11T11-44-46-$id.jsonl"
+        let lines: Vec<str> = [
+            r#"{"type":"session_meta","payload":{"instructions":"private"}}"#,
+            r#"{"timestamp":"t1","type":"event_msg","payload":{"type":"user_message","message":"Hello"}}"#,
+            r#"{"timestamp":"t2","type":"event_msg","payload":{"type":"agent_reasoning","message":"private"}}"#,
+            r#"{"timestamp":"t3","type":"response_item","payload":{"type":"message","message":"duplicate"}}"#,
+            r#"{"timestamp":"t4","type":"event_msg","payload":{"type":"agent_message","message":"Done"}}"#,
+            r#"{"timestamp":"t5","type":"event_msg","payload":{"type":"task_complete","last_agent_message":"Done"}}"#,
+        ]
+        bp.files.write(path, "${std.text.join(lines, "\n")}\n")?
+        assert rollout(env.dir, "") is .None
+        assert rollout(env.dir, id.replace("001", "002")) is .None
+        assert rollout(env.dir, id) == .Some(path.clone())
+        let t = bp.chat.Transcript.new(path, .Recorded)
+        let _ = t.read()?
+        let items = t.chat.items()
+        assert items.len() == 2
+        assert bp.json.str_at(items[0].json(), "text") == "Hello"
+        assert bp.json.str_at(items[1].json(), "text") == "Done"
+        assert t.chat.turns_ended() == 1
+        assert t.read()?.is_empty()
+    }
+}

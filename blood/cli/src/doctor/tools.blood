@@ -160,7 +160,9 @@ priv struct AgentProg {
 pub fn check_agents(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails { bp.Fail } {
     let progs: Vec<AgentProg> = []
     for key in AGENT_KEYS {
-        if !bp.json.yes(cfg, key) || (key == "tour" && !bp.task.is_antigravity(bp.json.strs(cfg, key))) {
+        let argv = bp.json.strs(cfg, key)
+        let theirs = bp.task.is_antigravity(argv) || bp.task.AgentKind.runs(.Codex, argv)
+        if !bp.json.yes(cfg, key) || (key == "tour" && !theirs) {
             continue
         }
         let list = bp.json.strs(cfg, key)
@@ -182,6 +184,7 @@ pub fn check_agents(cfg: [bp.json.Field]) -> (str, str) needs { bp.Sys } fails {
             let what: str = match bp.task.AgentKind.of_cmd([p.prog.clone()]) {
                 .Some(.Claude) => "${p.prog} isn't on PATH: install Claude Code (https://claude.com/claude-code)",
                 .Some(.Agy) => "${p.prog} isn't on PATH: install Antigravity CLI (https://antigravity.google)",
+                .Some(.Codex) => "${p.prog} isn't on PATH: install Codex CLI",
                 .Some(.OpenCode) => "${p.prog} isn't on PATH: install OpenCode (https://opencode.ai)",
                 .None => "${p.prog} isn't on PATH",
             }

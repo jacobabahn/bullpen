@@ -39,7 +39,7 @@ test "resuming takes the worker's own conversation" {
     assert resume(["claude"], t) == Chat { id: .Some("abc"), flags: ["--resume", "abc"] }
     // none recorded, or not Claude Code: the newest in the worktree, as before
     assert resume(["claude"], []) == Chat { id: .None, flags: ["--continue"] }
-    assert resume(["codex"], t) == Chat { id: .None, flags: ["--continue"] }
+    assert resume(["codex"], t) == Chat { id: .Some("abc"), flags: ["resume", "abc"] }
 }
 
 test "an Antigravity worker goes on with its own conversation or begins anew" {
@@ -51,7 +51,7 @@ test "an Antigravity worker goes on with its own conversation or begins anew" {
         assert resume_in(proj(), agy, claudes).is_none() // Claude Code's
         assert resume_in(proj(), ["claude"], own).is_none() // and the other way round
         assert resume_in(proj(), ["claude"], claudes) == .Some(resume(["claude"], claudes))
-        assert resume_in(proj(), ["codex"], claudes) == .Some(Chat { id: .None, flags: ["--continue"] })
+        assert resume_in(proj(), ["codex"], claudes).is_none()
     }
 }
 

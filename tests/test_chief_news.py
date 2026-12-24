@@ -166,6 +166,28 @@ class ChiefNewsTest(ChiefNewsCase):
         self.assertTrue(stop["command"].endswith("chief news --wake"), stop)
         self.assertTrue(stop["asyncRewake"])
 
+    def test_codex_digest_retries_until_the_queue_accepts_it(self):
+        tid = self.chiefs_task()
+        cmd = self.fake / "codex"
+        cmd.write_text("#!/bin/sh\nexit 1\n")
+        cmd.chmod(0o755)
+        cfg = self.tmp / "xdg/bullpen/config.json"
+        cfg.parent.mkdir(parents=True, exist_ok=True)
+        cfg.write_text(json.dumps({"chief_cmd": [str(cmd)]}))
+        block = self.chief()
+        self.env["CODEX_THREAD_ID"] = "chief-thread"
+        self.bp_in(block, "_codex_started", "chief")
+        self.ask(tid, "Which one?")
+        self.bp("_wake_check")
+        log = self.tmp / "queued"
+        cmd.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" >> "{log}"\n')
+        self.bp("_wake_check")
+        self.bp("_wake_check")
+        self.assertEqual(log.read_text().splitlines()[:4], ["queue", "--thread", "chief-thread", "--message"])
+        self.assertEqual(log.read_text().count("Which one?"), 1)
+        self.assertEqual(self.typed_to(block), [])
+        self.assertEqual(self.bp_in(block, "chief", "news").stdout, "")
+
     def test_the_backstop_types_the_digest_into_its_pane_after_a_minute(self):
         tid = self.chiefs_task()
         block = self.chief()

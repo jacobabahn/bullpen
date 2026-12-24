@@ -60,7 +60,8 @@ pub fn Chief.to_json(c: Chief) -> bp.json.Value {
         bp.json.of("session", bp.json.text(bp.json.s(c.record, "chat"))),
         bp.json.of("since", if since.is_empty() { .Null } else { bp.json.text(since) }),
     ]
-    if bp.task.AgentKind.of(c.record) is .Agy { chat.push(bp.json.of("agy", .Bool(true))) }
+    let kind = bp.task.AgentKind.of(c.record)
+    if kind is .Agy | .Codex { chat.push(bp.json.of(kind.name(), .Bool(true))) }
     let hold: bp.json.Value = if c.hold is .Some(h) { .Dict(h.clone()) } else { .Null }
     .Dict([
         bp.json.of("state", bp.json.text(c.pane.word())),

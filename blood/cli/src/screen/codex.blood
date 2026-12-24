@@ -1,0 +1,135 @@
+/// Codex CLI's composer is between two horizontal rules. A blank line can
+/// belong to the draft. Old submitted messages also start with ›.
+namespace cmd.screen.codex
+
+priv const PASTED: str = "[Pasted Content "
+
+priv fn is_rule(l: str) -> bool {
+    let t = bp.rs.trim(l)
+    t.starts_with("───") && std.text.replace(t.to_owned(), "─", "").is_empty()
+}
+
+/// What is typed in the composer ("" for nothing), or None when the screen shows none.
+pub fn typed_in(screen: str) -> Option<str> {
+    let lines = bp.rs.lines(bp.rs.trim_end(screen))
+    let start = lines.len()
+    for back in 0..lines.len() {
+        let i = lines.len() - 1 - back
+        if (i == 0 || is_rule(lines[i - 1])) && bp.rs.trim_start(lines[i]).starts_with("›") {
+            start = i
+            break
+        }
+    }
+    if start == lines.len() { return .None }
+    let end = start + 1
+    while end < lines.len() && !is_rule(lines[end]) { end += 1 }
+    if end < lines.len() {
+        if start == 0 || lines.len() - end > 4 { return .None }
+    } else if start > 0 {
+        return .None
+    }
+    let row: view str = bp.rs.trim_start(lines[start])
+    let text = bp.rs.trim(row["›".len()..]).to_owned()
+    for i in start + 1..end {
+        text.push("\n")
+        text.push(bp.rs.trim(lines[i]))
+    }
+    let draft = bp.rs.trim(text)
+    .Some(if draft == "Ask Codex to do anything" { "" } else { draft.to_owned() })
+}
+
+/// The text with no whitespace.
+pub fn bare(t: str) -> str {
+    let out: str = ""
+    for w in bp.rs.words(t) { out.push(w) }
+    out
+}
+
+/// Is the draft this text, as it is or with parts of it shown as pasted?
+pub fn holds_message(draft: str, text: str) -> bool {
+    let want = bare(text)
+    if want.is_empty() { return false }
+    let shown: Vec<str> = []
+    let pasted: u64 = 0
+    let from: u64 = 0
+    loop {
+        let i = std.text.find_from(draft, PASTED, from) ?? { break }
+        let after = i + PASTED.len()
+        let end = std.text.find_from(draft, "]", after) ?? { break }
+        let words = bp.rs.words(draft[after..end])
+        if words.len() < 2 || words[1] != "chars" { break }
+        let n = std.num.parse_u64(words[0]) ?? { break }
+        shown.push(bare(draft[from..i]))
+        pasted += n
+        from = end + 1
+    }
+    shown.push(bare(draft[from..]))
+    if pasted == 0 { return bare(draft) == want }
+    let at: u64 = 0
+    let seen: u64 = 0
+    for part in shown {
+        if part.is_empty() { continue }
+        let i = std.text.find_from(want, part, at) ?? { return false }
+        at = i + part.len()
+        seen += part.char_count()
+    }
+    let hidden = want.char_count() - seen
+    hidden <= pasted && pasted <= text.char_count()
+}
+
+/// The menu it asks to run a command or make an edit with.
+pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> {
+    let rows: Vec<view str> = []
+    for l in bp.rs.lines(bp.rs.trim_end(screen)) { rows.push(bp.rs.trim(l)) }
+    if rows.is_empty() { return .None }
+    let last = rows.len() - 1
+    let footer = std.text.ascii_lower_str(rows[last].to_owned())
+    if !footer.contains("enter to confirm") || !footer.contains("esc to cancel") { return .None }
+    let top = rows.len()
+    let first = rows.len()
+    for i in 0..rows.len() {
+        if rows[i] == "Would you like to run the following command?"
+            || rows[i] == "Would you like to make the following edits?" {
+            top = i
+        }
+    }
+    if top >= last { return .None }
+    for i in top..last {
+        if cmd.screen.prompt.option(rows[i]) is .Some(o) { if o.2 == "1" { first = i } }
+    }
+    if first == rows.len() { return .None }
+    let asked: Vec<str> = []
+    for i in top..first { asked.push(rows[i].to_owned()) }
+    let question = bp.rs.trim(std.text.join(asked, "\n")).to_owned()
+    let chosen: Option<u64> = .None
+    let options: Vec<(str, str)> = []
+    let identity: Vec<str> = [question.clone()]
+    for i in first..last {
+        if rows[i].is_empty() { continue }
+        let (_, marked, key, label) = cmd.screen.prompt.option(rows[i])?
+        if key != "${options.len() + 1}" { return .None }
+        if marked {
+            if chosen.is_some() { return .None }
+            chosen = .Some(options.len())
+        }
+        identity.push("$key. $label")
+        options.push((key, label))
+    }
+    if options.len() < 2 || !options[0].1.starts_with("Yes") || !options[options.len() - 1].1.starts_with("No") {
+        return .None
+    }
+    if chosen.is_none() { return .None }
+    let id = cmd.screen.prompt.prompt_id(identity)
+    .Some(cmd.screen.prompt.Prompt { question, options, id, chosen })
+}
+
+/// What its screen shows it doing.
+pub fn state(screen: str) -> Option<str> {
+    if read_menu(screen).is_some() { return .Some("blocked") }
+    if typed_in(screen).is_none() { return .None }
+    let lines = bp.rs.lines(screen)
+    for i in lines.len().saturating_sub(12)..lines.len() {
+        if lines[i].contains("esc to interrupt") { return .Some("working") }
+    }
+    .Some("idle")
+}

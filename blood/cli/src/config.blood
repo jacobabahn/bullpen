@@ -22,7 +22,7 @@ priv fn spec() -> Vec<cmd.args.Arg> {
         cmd.args.flag("--global", "change the settings every repository gets unless it sets its own, in $$XDG_CONFIG_HOME/bullpen/config.json (default ~/.config/bullpen/config.json)"),
         cmd.args.value("--unset", "KEY", "drop this repo's own value for a setting, like merge or worker_model, so the global one (or the default) applies; with --global, drop the global one (repeatable)"),
         cmd.args.flag("--json", "print the settings as JSON, with each one's source under \"sources\""),
-        cmd.args.value("--agent", "AGENT", "run the coordinator, workers, reviewers and tours with claude, or with antigravity (agy, with --dangerously-skip-permissions: it asks before nothing), or the coordinator, workers and reviewers with opencode (with --auto: it asks before nothing). Sets worker, coordinator_cmd, reviewer and tour").choices(["claude", "antigravity", "opencode"]),
+        cmd.args.value("--agent", "AGENT", "run the coordinator, workers, reviewers and tours with claude, or with antigravity (agy, with --dangerously-skip-permissions: it asks before nothing), or the coordinator, workers and reviewers with opencode (with --auto: it asks before nothing) or use codex for all four roles (its own permissions). Sets worker, coordinator_cmd, reviewer and tour").choices(["claude", "antigravity", "opencode", "codex"]),
     ]
     for s in bp.settings.SETTINGS {
         if !flagged(s) { continue }
@@ -80,11 +80,13 @@ priv fn config_changes(a: cmd.args.Args) -> Vec<bp.json.Field> fails { bp.Fail }
     if a.opt("--agent") is .Some(agent) {
         let command: Vec<str> = match agent {
             "antigravity" => ["agy", "--dangerously-skip-permissions"],
+            "codex" => ["codex"],
             "opencode" => ["opencode", "--standalone", "--auto"],
             _ => ["claude", "--permission-mode", "auto"],
         }
         for key in ["worker", "coordinator_cmd", "reviewer"] { bp.json.set(mut ch, key, bp.json.of_strs(command)) }
-        bp.json.set(mut ch, "tour", bp.json.of_strs([if agent == "antigravity" { "agy" } else { "claude" }]))
+        let tour: str = match agent { "antigravity" => "agy", "codex" => "codex", _ => "claude" }
+        bp.json.set(mut ch, "tour", bp.json.of_strs([tour]))
     }
     ch
 }
@@ -195,7 +197,7 @@ priv fn settle_news(
     given: bool,
 ) needs { bp.Sys } fails { bp.Fail } {
     let cant = match news_was {
-        "monitor" => cmd.news.hook.waits(repo),
+        "monitor" => cmd.news.hook.cannot_monitor(repo),
         "wake" => cmd.news.hook.refusal(repo) is .Some(_),
         _ => false,
     }

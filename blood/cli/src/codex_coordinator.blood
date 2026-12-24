@@ -1,0 +1,140 @@
+/// Which coordinator a Codex thread is, by its CODEX_THREAD_ID rather than its REX_BLOCK
+/// (docs/codex.md, Registering a coordinator).
+///
+/// Codex can run an agent's commands from an app server that outlives the pane it started
+/// in and serves other panes' threads too, so the REX_BLOCK those commands see may name an
+/// older pane, one that is gone or someone else's. A coordinator bullpen starts on Codex
+/// (`up`, `handoff`) is given a one-time claim in its first message, kept on its entry
+/// (`claim`), and registers with `up --here --claim`: the thread that shows the claim is
+/// bound to that entry's pane, and where its local rollout can be read that must hold the
+/// claim. After that the thread on a Codex coordinator's entry (`chat`) says a command is
+/// that coordinator's (`calling_coordinator`), and a thread bound to none is no coordinator's.
+/// `up --here` without a claim registers by REX_BLOCK only while that names a live pane
+/// that Rex says runs Codex and whose resume record names the thread, and not a Codex
+/// coordinator that waits for its claim or is another thread's.
+namespace cmd.codex_coordinator
+
+/// Seconds a claim waits for its entry: `up` and `handoff` may not have saved it yet.
+priv const CLAIM_WAIT: f64 = 30.0
+priv const LOOK: std.time.Duration = std.time.millis(250)
+
+priv const RECOVER: str =
+    "Nothing was registered. A Codex coordinator bullpen started registers with the `up --here --claim …` command in its first message; for one without, the person can run `bullpen handoff --agent codex --fresh` to start it again with one (docs/codex.md)"
+
+pub fn thread() -> Option<str> needs { bp.Sys } {
+    let id = bp.Env.var("CODEX_THREAD_ID") ?? ""
+    if id.is_empty() { .None } else { .Some(id) }
+}
+
+priv fn is_codex(c: [bp.json.Field]) -> bool { bp.task.AgentKind.of(c) == .Codex }
+
+/// The coordinator this Codex thread is bound to.
+pub fn bound(repo: bp.repo.Repo, thread: str) -> Option<[bp.json.Field]> from { repo } {
+    let all = cmd.coordinators.coordinators(repo)
+    for i in 0..all.len() {
+        if is_codex(all[i]) && bp.json.s(all[i], "chat") == thread { return .Some(all[i]) }
+    }
+    .None
+}
+
+/// Bind the thread to the coordinator that waits for this claim: its ID. The claim is spent.
+pub fn claimed(mut repo: bp.repo.Repo, claim: str, thread: str) -> str needs { bp.Sys } fails { bp.Fail } {
+    let c = waits_for(mut repo, claim)? ?? {
+        if bound(repo, thread) is .Some(b) { return bp.json.s(b, "id").to_owned() }
+        fail bp.said("no coordinator of ${repo.name()} waits for that claim. $RECOVER")
+    }
+    let cid = bp.json.s(c, "id").to_owned()
+    if !is_codex(c) { fail bp.said("$cid doesn't run Codex now: its claim is void. $RECOVER") }
+    if !cmd.coordinators.alive(.Some(c))? {
+        fail bp.said("$cid's pane (${bp.json.s(c, "block")}) is gone. $RECOVER")
+    }
+    for o in cmd.coordinators.coordinators(repo) {
+        if bp.json.s(o, "id") != cid && is_codex(o) && bp.json.s(o, "chat") == thread {
+            fail bp.said("this Codex thread is ${bp.json.s(o, "id")}'s already, not $cid's. $RECOVER")
+        }
+    }
+    if rollout_has(thread, claim) == .Some(false) {
+        fail bp.said("this Codex thread ($thread) wasn't given $cid's claim: its rollout doesn't show it. $RECOVER")
+    }
+    let _ = bp.json.remove(mut c, cmd.up.CLAIM)
+    let _ = cmd.coordinators.put_coordinator(mut repo, move c)
+    cid
+}
+
+/// The entry with this claim, read again until it's there; None when the wait is over.
+priv fn waits_for(
+    mut repo: bp.repo.Repo,
+    claim: str,
+) -> Option<Vec<bp.json.Field>> needs { bp.Sys } fails { bp.Fail } {
+    let thread = thread() ?? ""
+    let wait = std.num.parse_f64(bp.Env.var("BULLPEN_CLAIM_WAIT") ?? "") ?? CLAIM_WAIT
+    let from = std.sys.Clock.now()
+    loop {
+        for c in cmd.coordinators.coordinators(repo) {
+            if bp.json.s(c, cmd.up.CLAIM) == claim { return .Some(c.to_vec()) }
+        }
+        if bound(repo, thread).is_some() { return .None }
+        if (std.sys.Clock.now() - from).to_f64() >= wait * 1000000000.0 { return .None }
+        std.sys.Clock.sleep(LOOK)
+        repo = bp.repo.Repo.new(repo.root.clone())?
+    }
+}
+
+/// Does the thread's rollout show the claim? None when it can't be read here.
+priv fn rollout_has(thread: str, claim: str) -> Option<bool> needs { bp.Sys } {
+    let path = try { bp.chat.codex.find(thread)?.0 } catch { _ => return .None }
+    let text = try { bp.files.read(path)? } catch { _ => return .None }
+    .Some(text?.contains(claim))
+}
+
+/// Refuse a pane that isn't shown to be this thread's.
+pub fn check_pane(
+    repo: bp.repo.Repo,
+    session: str,
+    block: str,
+    thread: str,
+) needs { bp.Sys } fails { bp.Fail } {
+    if !cmd.rex.alive(session, block)? {
+        fail bp.said(
+            "REX_BLOCK ($block) names no live pane: this shell's environment is out of date (Codex can run commands "
+                .concat("from an app server another pane started). $RECOVER"),
+        )
+    }
+    let known: Vec<bp.json.Field> = []
+    if cmd.coordinators.coordinator_at(repo, block, false) is .Some(c) { if is_codex(c) { known = c.to_vec() } }
+    let app: str = ""
+    let status = cmd.rex.program_status(session, block)?
+    if status is .Some(st) {
+        app = bp.json.s(st, "effective_app").to_owned()
+        if app.is_empty() { app = bp.json.s(st, "app").to_owned() }
+    }
+    if app != "codex" && !(status.is_none() && !known.is_empty()) {
+        if app.is_empty() { fail bp.said("Rex doesn't say that pane $block runs Codex. $RECOVER") }
+        fail bp.said("pane $block runs $app, not Codex: it isn't this thread's. $RECOVER")
+    }
+    if !known.is_empty() {
+        let cid = bp.json.s(known, "id")
+        if !bp.json.s(known, cmd.up.CLAIM).is_empty() {
+            fail bp.said(
+                "pane $block is $cid's, which waits for the Codex thread its first message went to: that thread "
+                    .concat("registers with the `up --here --claim …` command there. $RECOVER"),
+            )
+        }
+        let chat = bp.json.s(known, "chat")
+        if !chat.is_empty() && chat != thread {
+            fail bp.said("pane $block is $cid's, bound to Codex thread $chat, and this is thread $thread. $RECOVER")
+        }
+    }
+    resumes_thread(session, block, thread)?
+}
+
+/// Rex's resume record for the pane names the thread, or this fails.
+priv fn resumes_thread(session: str, block: str, thread: str) needs { bp.Sys } fails { bp.Fail } {
+    for r in cmd.rex.resume_records(session, block)? ?? [] {
+        if bp.json.compact(r).contains(thread) { return }
+    }
+    fail bp.said(
+        "nothing ties pane $block to this Codex thread ($thread): Rex's resume record for it doesn't name the thread, "
+            .concat("and REX_BLOCK alone may be another pane's. $RECOVER"),
+    )
+}

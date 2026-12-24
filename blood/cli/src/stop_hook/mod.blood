@@ -13,10 +13,10 @@
 /// or a question.
 ///
 /// An Antigravity worker's is in its worktree's `.agents/hooks.json` (agy_hooks.blood), an
-/// OpenCode worker's in its `.opencode/plugins/bullpen.js` (opencode_plugin.blood), and
-/// none where that isn't bullpen's to write.
+/// OpenCode worker's in its `.opencode/plugins/bullpen.js` (opencode_plugin.blood),
+/// a Codex worker's in its `.codex/hooks.json` (codex.blood); none where that isn't bullpen's to write.
 ///
-/// The task keeps `stop_hook` (true, "agy" or "opencode", once its hook was written: doctor checks those),
+/// The task keeps `stop_hook` (true, "agy", "opencode" or "codex", once its hook was written: doctor checks those),
 /// `turn_at` (when its turn began: an older record is a past turn's) and `job` (what it
 /// waits on, while it does).
 namespace cmd.stop_hook
@@ -44,11 +44,14 @@ pub fn path(t: [bp.json.Field]) -> str {
 
 /// What the hook runs. `|| true`: whatever happens to bullpen, the hook exits 0, so it
 /// never blocks the worker's turn (exit 2 would).
-pub fn command(repo: bp.repo.Repo, id: str) -> str needs { bp.Sys } {
+pub fn command(repo: bp.repo.Repo, id: str) -> str needs { bp.Sys } { stop_command(repo, id, false) }
+
+priv fn stop_command(repo: bp.repo.Repo, id: str, codex: bool) -> str needs { bp.Sys } {
     let argv: Vec<str> = []
     argv.push(bp.paths.self_bin())
     argv.push(COMMAND.clone())
     argv.push(record_path(repo, id))
+    if codex { argv.push("codex") }
     "${bp.text.shell_join(argv)} 2>/dev/null || true"
 }
 
@@ -166,9 +169,10 @@ pub fn has(settings: [bp.json.Field], command: str) -> bool {
     false
 }
 
-/// What Antigravity and OpenCode run: its answer is JSON, whatever happens to bullpen.
-fn answering_command(repo: bp.repo.Repo, id: str) -> str needs { bp.Sys } {
-    "${command(repo, id)}; echo '{}'"
+/// What Antigravity, OpenCode and Codex run: its answer is JSON, whatever happens to bullpen.
+fn answering_command(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } {
+    let codex = bp.json.s(t, "stop_hook") == "codex"
+    "${stop_command(repo, bp.json.s(t, "id"), codex)}; echo '{}'"
 }
 
 /// Write the Stop hook to the task's worktree when its worker is Claude Code (cmd: the
@@ -214,7 +218,7 @@ pub fn install(repo: bp.repo.Repo, mut t: Vec<bp.json.Field>, cmdline: [str]) ne
 pub fn rewrite(repo: bp.repo.Repo, t: [bp.json.Field]) needs { bp.Sys } fails { bp.Fail } {
     if file_of(t) is .Some(file) {
         let top = bp.json.s(t, "worktree")
-        let cmdline = answering_command(repo, bp.json.s(t, "id"))
+        let cmdline = answering_command(repo, t)
         file.put(repo, top, cmd.agy_hooks.WORKER, cmdline)?
         return
     }
@@ -233,6 +237,7 @@ fn file_for(kind: Option<bp.task.AgentKind>) -> Option<cmd.agy_hooks.Hooks> {
         .None => .None,
         .Some(.Agy) => .Some(.Agy),
         .Some(.OpenCode) => .Some(.OpenCode),
+        .Some(.Codex) => .Some(.Codex),
         .Some(.Claude) => .None,
     }
 }
@@ -245,6 +250,10 @@ pub fn file_of(t: [bp.json.Field]) -> Option<cmd.agy_hooks.Hooks> {
     let opencode: cmd.agy_hooks.Hooks = .OpenCode
     if bp.json.s(t, "stop_hook") == opencode.stop_hook() {
         return .Some(opencode)
+    }
+    let codex: cmd.agy_hooks.Hooks = .Codex
+    if bp.json.s(t, "stop_hook") == codex.stop_hook() {
+        return .Some(codex)
     }
     .None
 }
@@ -300,7 +309,7 @@ pub fn missing(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> needs { bp
         if file.refusal(top) is .Some(_) {
             return .None
         }
-        let got = try file.current(top, cmd.agy_hooks.WORKER, answering_command(repo, bp.json.s(t, "id")))
+        let got = try file.current(top, cmd.agy_hooks.WORKER, answering_command(repo, t))
         match got {
             .Err(e) => return .Some("$e"),
             .Ok(true) => return .None,

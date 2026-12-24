@@ -222,7 +222,8 @@ pub fn home_of(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<bp.json.Field> nee
 
 /// The coordinator whose own pane ran this command, or None. Rex gives each pane its
 /// block ID as REX_BLOCK. Unsure (no REX_BLOCK, or a stored block that is out of date)
-/// counts as none.
+/// counts as none. A Codex thread is the one it is bound to (codex_coordinator.blood).
 pub fn calling_coordinator(repo: bp.repo.Repo) -> Option<[bp.json.Field]> from { repo } needs { bp.Sys } {
+    if cmd.codex_coordinator.thread() is .Some(thread) { return cmd.codex_coordinator.bound(repo, thread) }
     coordinator_at(repo, bp.Env.var("REX_BLOCK") ?? "", false)
 }

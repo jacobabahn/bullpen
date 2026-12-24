@@ -16,7 +16,7 @@ priv fn pane_arg() -> cmd.args.Arg { cmd.args.value("--pane", "PANE", PANE).choi
 priv fn start_args() -> Vec<cmd.args.Arg> {
     [
         id_arg(),
-        cmd.args.value("--model", "MODEL", "claude's --model for this task's worker, over the config's"),
+        cmd.args.value("--model", "MODEL", "this task's worker model (codex:MODEL selects Codex), over the config's"),
         session_arg(),
         cmd.args.flag("--force", "start even while the usage limit is reached or what it waits on isn't done"),
         cmd.args.flag(
@@ -113,8 +113,8 @@ pub fn start_task(
     let committed = cmd.rules.committed_rules_on(repo, cmd.modes.task_base_ref(repo, t)?)?
     let rules = cmd.rules.rules_text(cmd.rules.rule_sources(repo, committed, "")?)
     bp.files.write("${repo.dir}/briefs/$id.rules.md", if rules.is_empty() { "" } else { "$rules\n" })?
-    let first = opening(id, write_full(repo, t, rules)?)
     if model is .Some(m) { bp.json.set(mut t, "worker_model", .Str(m.clone())) } // this task's own, over the config's
+    let first = opening(id, write_full(repo, t, rules)?)
     launch(repo, mut t, session, first, false)?
     cmd.issues.write.started(repo, mut t)? // an issue's task: `bullpen: started` on it
     true
@@ -176,8 +176,13 @@ pub fn worker_command(repo: bp.repo.Repo, t: [bp.json.Field]) -> Vec<str> {
     let model: Option<str> = .None
     for o in [t, repo.cfg.view_of()] {
         if model.is_none() && bp.json.at(o, "worker_model") is .Some(v) {
-            if bp.task.usable_model(worker, v) { model = .Some(bp.json.py_str(v)) }
+            let codex = v is .Str(m) && m.starts_with("codex:")
+            if codex || bp.task.usable_model(worker, v) { model = .Some(bp.json.py_str(v)) }
         }
+    }
+    if model is .Some(m) && m.starts_with("codex:") {
+        let base: Vec<str> = if bp.task.AgentKind.runs(.Codex, worker) { worker } else { ["codex"] }
+        return bp.task.with_model(base, .Some(m["codex:".len()..].clone()))
     }
     bp.task.with_model(worker, model)
 }
@@ -204,6 +209,7 @@ pub fn launch(
     } else {
         first.clone()
     }
+    if bp.task.AgentKind.runs(.Codex, command) && resumed.is_none() { words = cmd.chat_ids.register_codex(words, id) }
     let chat = resumed ?? cmd.chat_ids.start(command) ?? cmd.chat_ids.Chat { id: .None, flags: [] }
     for f in chat.flags { argv.push(f.clone()) }
     bp.json.set(mut t, "chat", bp.json.opt(chat.id)) // its conversation (chat_ids.blood)
@@ -467,10 +473,11 @@ priv fn findings_of(repo: bp.repo.Repo, d: str) -> Vec<str> needs { bp.Sys } {
 }
 
 /// The repo's workers' agent, by name: the one whose memory and settings a worker leaves alone.
-priv fn agent_name(repo: bp.repo.Repo) -> str {
-    match bp.task.AgentKind.of_cmd(bp.json.strs(repo.cfg, "worker")) {
+priv fn agent_name(repo: bp.repo.Repo, t: [bp.json.Field]) -> str {
+    match bp.task.AgentKind.of_cmd(worker_command(repo, t)) {
         .Some(.Agy) => bp.task.AgentKind.title(.Agy),
         .Some(.OpenCode) => bp.task.AgentKind.title(.OpenCode),
+        .Some(.Codex) => bp.task.AgentKind.title(.Codex),
         _ => "Claude",
     }
 }
@@ -488,7 +495,7 @@ priv fn footer(repo: bp.repo.Repo, t: [bp.json.Field]) -> str needs { bp.Sys } f
         Fill { name: "base", value: bp.json.py_str(bp.json.cloned(t, "base")) },
         Fill { name: "bin", value: bp.paths.self_bin() },
         Fill { name: "root", value: repo.root_str() },
-        Fill { name: "agent", value: agent_name(repo) },
+        Fill { name: "agent", value: agent_name(repo, t) },
         Fill { name: "verify", value: cmd.verify_skill.brief_line(at, "- ") },
     ])
 }

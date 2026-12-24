@@ -42,17 +42,21 @@ pub fn check_workers(
     let before = tasks.len() - hooked
     let agy: u64 = 0
     let opencode: u64 = 0
+    let codex: u64 = 0
     for t in tasks {
         let mark = bp.json.s(t, "stop_hook")
         if mark == "agy" { agy += 1 }
         if mark == "opencode" { opencode += 1 }
+        if mark == "codex" { codex += 1 }
     }
-    let agent: str = if agy == 0 && opencode == 0 {
+    let agent: str = if agy == 0 && opencode == 0 && codex == 0 {
         "Claude "
-    } else if agy == hooked && opencode == 0 {
+    } else if agy == hooked {
         "Antigravity "
-    } else if agy == 0 && opencode == hooked {
+    } else if opencode == hooked {
         "OpenCode "
+    } else if codex == hooked {
+        "Codex "
     } else {
         ""
     }

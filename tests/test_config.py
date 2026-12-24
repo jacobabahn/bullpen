@@ -232,7 +232,7 @@ class ConfigTest(BullpenTest):
         self.assertEqual(self.models(self.last_command()), ["sonnet"])
 
     def test_other_agents_commands_are_left_alone(self):
-        self.set_commands(worker=["codex", "--permission-mode", "auto"])
+        self.set_commands(worker=["other-agent", "--permission-mode", "auto"])
         cfg = json.loads(self.bp("config", "--model", "opus", "--json").stdout)
         self.assertIn("not claude", cfg["models"]["worker"])
         self.assertEqual(cfg["models"]["reviewer"], "opus")

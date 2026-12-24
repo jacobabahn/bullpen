@@ -97,6 +97,7 @@ priv fn records(r: [bp.json.Field]) -> Vec<Record> {
         "system" => system(r),
         "queue-operation" => queue(r),
         "attachment" => absorbed(r),
+        "event_msg" => bp.chat.codex.records(r),
         "opencode" => bp.chat.opencode.records(r),
         _ => bp.chat.agy.records(r),
     }

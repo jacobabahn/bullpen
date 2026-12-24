@@ -279,6 +279,8 @@ class BullpenTest(unittest.TestCase):
                     "BULLPEN_CLAUDE_TMP": str(self.tmp / "ctmp"),
                     "GIT_AUTHOR_NAME": "T", "GIT_AUTHOR_EMAIL": "t@example.com",
                     "GIT_COMMITTER_NAME": "T", "GIT_COMMITTER_EMAIL": "t@example.com"}
+        self.env.pop("CODEX_THREAD_ID", None)
+        self.env["CODEX_HOME"] = str(self.tmp / "codex-home")
         self.env.pop("CLAUDE_CODE_SESSION_ID", None)  # the agent running the tests: not the test's coordinator
         self.env.pop("ANTIGRAVITY_CONVERSATION_ID", None)
         self.env.pop("REX_SESSION", None)

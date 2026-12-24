@@ -433,6 +433,10 @@ pub fn tour_command(repo: bp.repo.Repo) -> Vec<str> needs { bp.Sys } {
     }
     let command = bp.task.with_model(bp.json.strs(repo.cfg, "tour"), model)
     let argv = bp.proc.resolve(command)
+    if bp.task.AgentKind.runs(.Codex, command) {
+        argv.append_move(["exec", "--ephemeral", "--sandbox", "read-only", "--color", "never", "-"])
+        return argv
+    }
     if bp.task.is_antigravity(command) {
         // stdin gives the prompt (print mode); plan keeps it read-only, settings allow git read commands
         argv.append_move([

@@ -358,7 +358,7 @@ test "noted orders limits and change writes and removes the file under its lock"
 test "what each command runs on" {
     assert runs_of(cmd(["claude", "--model", "opus"])) == Runs.Claude(.Some("opus"))
     assert runs_of(cmd(["claude"])) == Runs.Claude(.None)
-    assert runs_of(cmd(["codex", "--model", "opus"])) == Runs.Claude(.None)
+    assert runs_of(cmd(["codex", "--model", "opus"])) == Runs.Codex(.Some("opus"))
     assert runs_of(cmd(["agy", "--model", "gemini-4-neon-high"])) == Runs.Agy(.Some("gemini-4-neon-high"))
     assert runs_of(cmd(["agy"])) == Runs.Agy(.None)
     assert runs_of(cmd(["opencode", "--model", "opencode/big-pickle"]))

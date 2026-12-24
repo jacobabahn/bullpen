@@ -271,9 +271,9 @@ priv fn news_reader(repo: bp.repo.Repo) -> str needs { bp.Sys } {
 /// it reads the primary's news, as before.
 priv fn not_a_reader(mut repo: bp.repo.Repo, cid: str) -> bool needs { bp.Sys } fails { bp.Fail } {
     let block = bp.Env.var("REX_BLOCK") ?? ""
-    if block.is_empty() || cid.is_empty() { return false }
+    if (block.is_empty() && cmd.codex_coordinator.thread().is_none()) || cid.is_empty() { return false }
     repo.cfg = bp.config.load_config(repo.dir)? // read again: it can change while we follow
-    if cmd.coordinators.coordinator_at(repo, block, false) is .Some(me) { bp.json.s(me, "id") != cid } else { true }
+    if cmd.coordinators.calling_coordinator(repo) is .Some(me) { bp.json.s(me, "id") != cid } else { true }
 }
 
 /// How a reading ended: on its own, the reader gone (a closed pipe), or at a signal.

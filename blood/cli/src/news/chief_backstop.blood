@@ -12,10 +12,12 @@ pub fn check() -> bool needs { bp.Sys } fails { bp.Fail } {
     let agent = cmd.host.Agent.of(rec)
     if still_waits_on_enter(agent)? { return true }
     let first = cmd.news.chief_digest.first_wake(cmd.news.chief_digest.unread()?) ?? { return false }
-    if bp.timeutil.seconds_since(first, .None) < cmd.news.wake.UNREAD_FOR || cmd.news.chief_waiter.has_waiter() {
-        return true
+    if !cmd.news.queues(agent) {
+        if bp.timeutil.seconds_since(first, .None) < cmd.news.wake.UNREAD_FOR || cmd.news.chief_waiter.has_waiter() {
+            return true
+        }
+        if agent.holds()? is .Some(_) { return true }
     }
-    if agent.holds()? is .Some(_) { return true }
     let got = try { bp.lock.try_lock(cmd.news.chief_waiter.lock_path())? } catch { e => fail bp.io(e) }
     match move got {
         .Some(reading) => {
@@ -38,7 +40,12 @@ priv fn type_digest(agent: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.F
     let said = cmd.news.chief_digest.digest(read, bp.timeutil.now()) ?? { return false }
     let guide = cmd.chief.guide.change()
     if guide is .Some(g) { said.push("\n${g.said}") }
-    let sent = agent.type_message(said)?
+    let sent: cmd.host.Sent = if cmd.news.queues(agent) {
+        if !cmd.news.queue_codex(agent, cmd.chief.start.command()?, said) { return true }
+        .Entered
+    } else {
+        agent.type_message(said)?
+    }
     if guide is .Some(g) { cmd.chief.guide.given(g) }
     if sent is .NotEntered(_) {
         let typed: Vec<bp.json.Field> = [

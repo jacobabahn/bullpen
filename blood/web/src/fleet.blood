@@ -477,6 +477,7 @@ priv fn chat(r: bp.fleet.RepoState, cid: str) -> bp.json.Value needs { bp.Sys } 
         .None => .None,
     }
     match kind {
+        .Some(.Codex) => bp.json.set(mut chat, "codex", .Bool(true)),
         .Some(.Agy) => bp.json.set(mut chat, "agy", .Bool(true)),
         .Some(.OpenCode) => bp.json.set(mut chat, "opencode", .Bool(true)),
         _ => (),
@@ -497,8 +498,8 @@ priv fn handoff(r: bp.fleet.RepoState, cid: str) -> bp.json.Value {
         found
     }
     let kind = bp.task.AgentKind.of(entry)
-    let agent: bp.task.AgentKind = if kind is .Agy { .Agy } else { .Claude }
-    let other: bp.task.AgentKind = if kind is .Agy { .Claude } else { .Agy }
+    let agent: bp.task.AgentKind = if kind is .Agy | .Codex { kind } else { .Claude }
+    let other: bp.task.AgentKind = if kind is .Agy | .Codex { .Claude } else { .Agy }
     let last = bp.json.obj(entry, "handoff")
     let from = bp.json.s(last, "from")
     let back: Option<str> = if from.is_empty() { .None } else { .Some("$from") }
@@ -562,7 +563,9 @@ priv fn on_screen(c: [bp.json.Field], runs: bp.limit.Runs) -> Option<bp.json.Val
     }
     let model = bp.limit.Runs.model(runs)
     let open_code = runs is .OpenCode(_)
-    let scope = if open_code {
+    let scope = if runs is .Codex(_) {
+        bp.limit.CODEX
+    } else if open_code {
         bp.limit.opencode_scope(model)
     } else {
         bp.limit.scope_of(text, model)

@@ -874,7 +874,7 @@ class ClaudeAndCodexTest(BullpenTest):
         self.assertEqual(p["question"], "Run shell command? (y/n)")
 
     def test_another_agents_news_whose_enter_failed_isnt_entered_or_typed_again(self):
-        self.set_commands(coordinator_cmd=["codex"])
+        self.set_commands(coordinator_cmd=["other-agent"])
         self.bp("up")
         (self.fake / "screen_blk1").write_text("❯ half\n")
         self.bp("say", "Look at this")

@@ -43,8 +43,9 @@ its worker's thread, and a question there when a task is ready: accept it, send 
 findings back, drop it, or leave it for later ([bullpen acp](acp.md)). The commands
 (`worker`, `reviewer`, `coordinator_cmd`, `tour`) have no flags: set them in either
 `config.json` by hand, or all four with `--agent antigravity` (which skips its permission
-prompts: see [Antigravity](antigravity.md)), the three but `tour` with `--agent opencode`
-([OpenCode](opencode.md)), and back with `--agent claude`. `chief_cmd`,
+prompts: see [Antigravity](antigravity.md)) or `--agent codex` ([Codex](codex.md)).
+`--agent opencode` ([OpenCode](opencode.md)) selects OpenCode for the three interactive
+roles. Switch back with `--agent claude`. `chief_cmd`,
 the command [the chief](chief.md) runs, is in the global `config.json` only, set by hand
 (unset: `coordinator_cmd`'s); it must run Claude Code or Antigravity ([The chief: On
 Antigravity](chief.md#on-antigravity)), and its model is its own `--model`. Two more of the chief's are global
@@ -195,7 +196,8 @@ and light reviews too); `--worker-model`, `--reviewer-model` and
 [Guided review tours](tours.md)). It takes anything `claude --model`
 does (an alias like `opus`, or a full model ID), and `default` lets Claude Code pick
 again. Bullpen adds `--model` when it starts an agent, in place of any `--model` in its
-command; it leaves other agents' commands alone. (To use a `--model` written in the
+command. For [Codex](codex.md), a task can select its own worker with
+`--model codex:default`. (To use a `--model` written in the
 command instead, set `worker_model` or `reviewer_model` back to `null` in `config.json`,
 or `bullpen config --unset worker_model` when it was only set for this repository.) `bullpen config` shows the models in
 use, and `bullpen show BP-3` the one a worker was started with.

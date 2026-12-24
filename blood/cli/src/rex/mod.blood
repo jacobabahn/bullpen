@@ -402,10 +402,16 @@ pub fn pane_process(session: str, block: str) -> Option<bp.json.Value> needs { b
 pub fn bare_shell(session: str, block: str) -> bool needs { bp.Sys } fails { bp.Fail } {
     let .Some(child) = pane_process(session, block)? else { return false }
     if !in_shell(child) { return false }
+    let .Some(records) = resume_records(session, block)? else { return false }
+    records.is_empty()
+}
+
+/// How Rex would resume the pane's programs after a restart, or None when it doesn't say.
+pub fn resume_records(session: str, block: str) -> Option<Vec<bp.json.Value>> needs { bp.Sys } fails { bp.Fail } {
     let p = bp.proc.run(rex_argv(session, ["block", "call"], ["-b", block.clone(), "program_resume_records"]), false)?
-    if !p.ok() { return false }
-    let .Some(v) = parsed(p.stdout) else { return false }
-    if bp.json.in_(v, "records") is .Some(.List(records)) { records.is_empty() } else { false }
+    if !p.ok() { return .None }
+    let .Some(v) = parsed(p.stdout) else { return .None }
+    if bp.json.in_(v, "records") is .Some(.List(records)) { .Some(records.clone()) } else { .None }
 }
 
 priv fn in_shell(p: bp.json.Value) -> bool {

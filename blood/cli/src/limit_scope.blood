@@ -13,7 +13,7 @@ pub fn worker_runs(repo: bp.repo.Repo, t: [bp.json.Field]) -> bp.limit.Runs {
 pub fn worker_model(repo: bp.repo.Repo, t: [bp.json.Field]) -> Option<str> {
     match worker_runs(repo, t) {
         .Claude(model) => model,
-        .Agy(_) | .OpenCode(_) => .None,
+        .Agy(_) | .OpenCode(_) | .Codex(_) => .None,
     }
 }
 
@@ -80,6 +80,8 @@ pub fn hit_line(
     if !first { return line }
     let tasks: str = if scope == bp.limit.GLOBAL {
         ""
+    } else if scope == bp.limit.CODEX {
+        " Codex tasks"
     } else if scope == bp.limit.AGY {
         " Antigravity's tasks"
     } else if scope.starts_with(bp.limit.AGY) {

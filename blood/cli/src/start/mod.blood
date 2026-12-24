@@ -15,7 +15,7 @@ priv fn id_arg() -> cmd.args.Arg { cmd.args.pos("id", .One, "the task, like BP-3
 
 priv fn add_args() -> Vec<cmd.args.Arg> {
     let after = "a task this one waits on (repeat, or comma-separated): it starts once they're accepted"
-    let model = "claude's --model for this task's worker, over the config's, whenever it starts (by itself too) or "
+    let model = "this task's worker model (codex:MODEL selects Codex), over the config's, whenever it starts (by itself too) or "
     let review = "its first review: full, light, or auto (light for a small or docs-only change; the default)"
     [
         cmd.args.pos("title", .One, "a short name for the task"),

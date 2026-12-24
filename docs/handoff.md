@@ -1,7 +1,8 @@
 # Handoff
 
 `bullpen handoff` swaps a repository's coordinator from one agent to another (Claude Code,
-[Antigravity](antigravity.md) and [OpenCode](opencode.md)) without losing its place: when one
+[Antigravity](antigravity.md), [Codex](codex.md) and [OpenCode](opencode.md)) without losing
+its place: when one
 is at its usage limit, or you'd rather the other drive for a while.
 
 ```sh
@@ -12,7 +13,8 @@ bullpen handoff --agent agy --fresh           # a new conversation, even with on
 bullpen handoff --agent agy --cold            # don't ask the outgoing one to write handoff.md
 ```
 
-`--agent` takes `claude`, `agy` (`antigravity` too) or `opencode`. With several coordinators,
+`--agent` takes `claude`, `agy` (`antigravity` too), `codex` or `opencode`. With several
+coordinators,
 name one with `--coordinator c2`, or run it in that coordinator's pane.
 
 ## What stays
@@ -29,10 +31,10 @@ The coordinator is the same one after the swap, and after a swap back:
   workers', reviewers' and tours' agent, and running workers aren't touched.
 
 The repository's `coordinator_cmd` becomes the new agent's command: the one it had last
-time (its model too), else the repository's when that runs it, else `agy
+time (its model too), else the repository's when that runs it, else `codex`, `agy
 --dangerously-skip-permissions` or `opencode --standalone --auto` (as `config --agent` sets
 them) or Claude Code's default. `--model` sets its `--model`; a Claude Code name (`opus`)
-isn't passed to `agy` or `opencode`, which pick their own, and `handoff` says so.
+isn't passed to `agy`, `codex` or `opencode`, which pick their own, and `handoff` says so.
 
 ## handoff.md
 
@@ -57,7 +59,8 @@ outgoing coordinator leaves the next one, which is told to read it first.
 
 Each agent's conversation of the coordinator is kept when it steps down. Handed back to an
 agent that has one (and no `--fresh`), the agent resumes it in the same place (`claude
---resume <ID>`, with the guide again as its system prompt; `agy --conversation <ID>` and
+--resume <ID>`, with the guide again as its system prompt; `agy --conversation <ID>`,
+`codex resume <ID>` and
 `opencode --session <ID>`, the guide added only if it changed) and is told, first, one
 compact message: that it is back, since when the other agent had its place, the news for it
 since then (the last 8 lines, and how many there were), the open tasks now, and where
@@ -65,7 +68,7 @@ since then (the last 8 lines, and how many there were), the open tasks now, and 
 
 With `--fresh`, or no conversation of its own to go back to, it starts anew, as `up`
 starts a coordinator: its guide (a system prompt for Claude Code, its first message for
-Antigravity and OpenCode), told to read `handoff.md` before it says it's ready. `--fresh` to
+Antigravity, Codex and OpenCode), told to read `handoff.md` before it says it's ready. `--fresh` to
 the agent it has already is how to give a coordinator a clean conversation in place.
 
 ## Its hooks

@@ -130,11 +130,13 @@ pub fn Calls.running(c: Calls) -> Vec<Launch> {
 
 priv enum Reader {
     Claude(Calls)
+    Codex(Vec<Launch>)
     Agy(bp.chat.agy_subagents.Launches)
     OpenCode(bp.chat.opencode_subagents.Launches)
 }
 
 priv fn Reader.of(path: str) -> Reader {
+    if (std.path.file_name(path) ?? "").starts_with("rollout-") { return .Codex([]) }
     if bp.chat.opencode.session_of(path) is .Some(_) {
         return .OpenCode(bp.chat.opencode_subagents.Launches.new())
     }
@@ -152,6 +154,10 @@ priv fn Reader.line(mut r: Reader, line: str) {
             c.line(line)
             r = .Claude(c)
         },
+        .Codex(c) => {
+            bp.chat.codex.activity(mut c, line)
+            r = .Codex(c)
+        },
         .Agy(a) => {
             a.line(line)
             r = .Agy(a)
@@ -166,6 +172,7 @@ priv fn Reader.line(mut r: Reader, line: str) {
 priv fn Reader.running(r: Reader) -> Vec<Launch> {
     match r {
         .Claude(c) => c.running(),
+        .Codex(c) => c.clone(),
         .Agy(a) => a.running(),
         .OpenCode(o) => o.running(),
     }
@@ -173,7 +180,7 @@ priv fn Reader.running(r: Reader) -> Vec<Launch> {
 
 priv fn Reader.wakeable(r: Reader) -> Vec<Launch> {
     match r {
-        .Claude(_) => [],
+        .Claude(_) | .Codex(_) => [],
         .Agy(a) => a.wakeable(),
         .OpenCode(o) => o.wakeable(),
     }
@@ -186,6 +193,7 @@ priv fn Reader.resume(mut r: Reader, move launches: Vec<Launch>) {
             c.launches = launches
             r = .Claude(c)
         },
+        .Codex(_) => r = .Codex(launches),
         .Agy(a) => {
             a.resume(move launches)
             r = .Agy(a)
@@ -379,6 +387,10 @@ priv fn Followed.live(mut f: Followed, now: std.time.Timestamp) -> Vec<(Launch, 
 
 priv fn Followed.file_of(f: Followed, l: Launch) -> Option<str> needs { bp.Sys } {
     match f.calls {
+        .Codex(_) => match (try bp.chat.codex.find(l.agent)) {
+            .Ok((path, _)) => .Some(path),
+            .Err(_) => .None,
+        },
         .Agy(_) => if l.agent.is_empty() { .None } else { bp.chat.agy_subagents.transcript_of(f.path, l.agent) },
         .OpenCode(_) => if l.agent.is_empty() {
             .None
@@ -439,8 +451,7 @@ priv fn Followed.doing_of(mut f: Followed, file: str) -> str needs { bp.Sys } {
     let lines = bp.rs.lines(tail_text)
     let words: Option<str> = match f.calls {
         .Agy(_) => bp.chat.agy_subagents.latest_call(lines),
-        .Claude(_) => latest_call(lines),
-        .OpenCode(_) => latest_call(lines),
+        .Claude(_) | .OpenCode(_) | .Codex(_) => latest_call(lines),
     }
     let words = words ?? ""
     f.doing.insert("$file", Doing { at, len, words: words.clone() })
@@ -464,7 +475,7 @@ priv fn tail(file: str, len: u64) -> Option<str> needs { bp.Sys } {
 priv fn latest_call(lines: [view str]) -> Option<str> {
     let last: Option<bp.chat.records.Call> = .None
     for i in 0..lines.len() {
-        if !lines[i].contains("\"tool_use\"") { continue }
+        if !lines[i].contains("\"tool_use\"") && !lines[i].contains("\"CommandExecution\"") { continue }
         for r in move bp.chat.records.parse_sidechain(lines[i]) {
             match move r {
                 .Call(c) => last = .Some(c),

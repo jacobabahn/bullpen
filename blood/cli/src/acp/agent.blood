@@ -45,6 +45,7 @@ pub fn Homes.find(
     let found = try {
         match kind {
             .Agy => bp.chat.agy.find(h.brain, chat, cwd, whose, dir, since)?,
+            .Codex => bp.chat.codex.find(chat)?,
             .OpenCode => bp.chat.opencode.find(h.opencode, chat)?,
             .Claude => bp.chat.find(h.projects, chat, cwd, whose, since)?,
         }

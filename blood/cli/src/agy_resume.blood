@@ -159,6 +159,7 @@ pub fn again(restart: bp.json.Value, follow: str, guide: str) -> Vec<str> {
     let pick: str = "--conversation"
     let first: str = "--prompt-interactive"
     match restart_agent(restart) {
+        .Codex => return ["resume", chat.to_owned(), said],
         .OpenCode => {
             pick = "--session"
             first = "--prompt"

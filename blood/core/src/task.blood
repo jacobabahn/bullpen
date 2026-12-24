@@ -308,15 +308,17 @@ pub enum AgentKind {
     Claude
     Agy
     OpenCode
+    Codex
 }
 
-pub const ALL_AGENTS: [AgentKind; 3] = [.Claude, .Agy, .OpenCode]
+pub const ALL_AGENTS: [AgentKind; 4] = [.Claude, .Agy, .OpenCode, .Codex]
 
 pub fn AgentKind.name(k: AgentKind) -> str {
     match k {
         .Claude => "claude",
         .Agy => "agy",
         .OpenCode => "opencode",
+        .Codex => "codex",
     }
 }
 
@@ -325,6 +327,7 @@ pub fn AgentKind.title(k: AgentKind) -> str {
         .Claude => "Claude Code",
         .Agy => "Antigravity",
         .OpenCode => "OpenCode",
+        .Codex => "Codex",
     }
 }
 
@@ -395,12 +398,12 @@ pub fn is_opencode(cmd: [str]) -> bool {
 
 /// Does bullpen pass `--model` to this agent?
 pub fn supports_model(cmd: [str]) -> bool {
-    is_claude(cmd) || is_antigravity(cmd) || is_opencode(cmd)
+    AgentKind.of_cmd(cmd) is .Some(_)
 }
 
 priv fn runs_model(cmd: [str], model: str) -> bool {
     match AgentKind.of_cmd(cmd) {
-        .Some(.Agy) => !is_claude_alias(model),
+        .Some(.Agy) | .Some(.Codex) => !is_claude_alias(model),
         .Some(.OpenCode) => model == "default" || model.contains("/"),
         _ => true,
     }
@@ -447,7 +450,7 @@ pub fn agy_settings(dir: str) -> bp.json.Value {
 }
 
 /// The command with an interactive agent's name and first message, as Claude Code takes
-/// them; Antigravity and OpenCode take no name, and their message by a flag.
+/// them. Codex takes just the prompt. Antigravity and OpenCode take no name, and their message by a flag.
 pub fn launch_argv(cmd: [str], name: str, first: str) -> Vec<str> {
     let out: Vec<str> = []
     for a in cmd { out.push("$a") }
@@ -460,6 +463,7 @@ pub fn launch_argv(cmd: [str], name: str, first: str) -> Vec<str> {
             out.push("--prompt")
             out.push("$first")
         },
+        .Some(.Codex) => out.push("$first"),
         _ => {
             out.push("-n")
             out.push("$name")
@@ -476,9 +480,10 @@ pub fn usable_model(cmd: [str], model: bp.json.Value) -> bool {
 }
 
 pub fn model_in(cmd: [str]) -> Option<str> {
+    let codex = AgentKind.runs(.Codex, cmd)
     for i in 0..cmd.len() {
         let a = cmd[i]
-        if a == "--model" && i + 1 < cmd.len() {
+        if (a == "--model" || (a == "-m" && codex)) && i + 1 < cmd.len() {
             return .Some(cmd[i + 1].clone())
         }
         if a.starts_with("--model=") {
@@ -488,9 +493,9 @@ pub fn model_in(cmd: [str]) -> Option<str> {
     .None
 }
 
-/// cmd with `--model` set to model, replacing any it has (for Claude Code and Antigravity).
+/// Set a supported agent’s model, replacing any existing --model or Codex -m.
 /// No model: cmd as it is; "default": no `--model`, so the agent picks. Bare Claude aliases
-/// (`opus`, `sonnet`, `haiku`) are ignored for Antigravity, so Claude defaults or global
+/// (`opus`, `sonnet`, `haiku`) are ignored for Codex and Antigravity, so Claude defaults or global
 /// settings don't break `agy`; OpenCode's are `provider/model`. Other agents are left alone.
 pub fn with_model(cmd: [str], model: Option<str>) -> Vec<str> {
     let m: view str = match model {
@@ -504,10 +509,11 @@ pub fn with_model(cmd: [str], model: Option<str>) -> Vec<str> {
     }
     let out: Vec<str> = []
     let skip: bool = false
+    let codex = AgentKind.runs(.Codex, cmd)
     for a in cmd {
         if skip {
             skip = false
-        } else if a == "--model" {
+        } else if a == "--model" || (a == "-m" && codex) {
             skip = true
         } else if !a.starts_with("--model=") {
             out.push("$a")
@@ -531,7 +537,7 @@ pub fn model_phrase(cmd: [str], model: Option<str>) -> str {
         }
     }
     let kind = AgentKind.of_cmd(cmd)
-    if kind is .Some(k) && (k is .Agy || k is .OpenCode) {
+    if kind is .Some(k) {
         let argv = with_model(cmd, model)
         let got = model_in(argv)
         match move got {

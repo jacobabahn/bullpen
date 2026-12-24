@@ -45,6 +45,7 @@ priv fn turn_of(r: [bp.json.Field], screen: str) -> cmd.host.Turn {
 
 priv fn box_screen(a: cmd.host.Agent) -> str needs { bp.Sys } fails { bp.Fail } {
     match a.kind {
+        .Codex => cmd.rex.read.screen_enough(a.within, a.id) { _t => true }?,
         .Agy => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.agy.on_screen(t) }?,
         .OpenCode => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.opencode.on_screen(t) }?,
         .Claude => cmd.rex.read.capture_vt_enough(a.within, a.id) { t => cmd.screen.queue.whole_input_box(t) }?,
@@ -54,6 +55,7 @@ priv fn box_screen(a: cmd.host.Agent) -> str needs { bp.Sys } fails { bp.Fail } 
 /// The end of its screen; claude: whether that much of a Claude Code pane is enough.
 priv fn tail(a: cmd.host.Agent, claude: str -> bool) -> str needs { bp.Sys } fails { bp.Fail } {
     match a.kind {
+        .Codex => cmd.rex.read.screen_enough(a.within, a.id) { _t => true }?,
         .Agy => cmd.rex.read.screen_enough(a.within, a.id) { t => cmd.screen.agy.on_screen(t) }?,
         .OpenCode => cmd.rex.read.screen_enough(a.within, a.id) { t => cmd.screen.opencode.on_screen(t) }?,
         .Claude => cmd.rex.read.screen_enough(a.within, a.id, claude)?,
@@ -81,6 +83,7 @@ priv fn agy_turn(screen: str) -> cmd.host.Turn needs { bp.Sys } {
 /// What its screen shows it doing.
 priv fn state_in(a: cmd.host.Agent, text: str) -> Option<str> {
     match a.kind {
+        .Codex => cmd.screen.codex.state(text),
         .Agy => cmd.screen.agy.state(text),
         .OpenCode => cmd.screen.opencode.state(text),
         .Claude => cmd.screen.screen_state(text),
@@ -132,22 +135,32 @@ pub fn start(
 pub fn alive(a: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } { cmd.rex.alive(a.within, a.id)? }
 
 pub fn tell(a: cmd.host.Agent, msg: str) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
-    if cmd.screen.queue.in_shell_mode(box_screen(a)?) { return .Some(SHELL_MODE) }
-    cmd.rex.input.type_into(a.within, a.id, msg)?
+    match submit(a, msg)? {
+        .Entered => .None,
+        .NotTyped(why) | .NotEntered(why) => .Some(why.clone()),
+    }
+}
+
+/// Type msg into its input box and enter it, as its kind takes one.
+priv fn submit(a: cmd.host.Agent, msg: str) -> cmd.rex.input.Typing needs { bp.Sys } fails { bp.Fail } {
+    if a.kind == .Codex { return cmd.rex.input.submit_codex(a.within, a.id, msg)? }
+    if cmd.screen.queue.in_shell_mode(box_screen(a)?) { return .NotTyped(SHELL_MODE) }
+    cmd.rex.input.submit(a.within, a.id, msg)?
 }
 
 pub fn type_message(a: cmd.host.Agent, msg: str) -> cmd.host.Sent needs { bp.Sys } fails { bp.Fail } {
-    if cmd.screen.queue.in_shell_mode(box_screen(a)?) { fail bp.said(SHELL_MODE) }
-    match cmd.rex.input.submit(a.within, a.id, msg)? {
+    match submit(a, msg)? {
         .Entered => .Entered,
+        .NotTyped(why) if why == SHELL_MODE => fail bp.said(why),
         .NotTyped(why) => fail bp.said("couldn't type into its pane: $why"),
-        .NotEntered(why) => .NotEntered(why),
+        .NotEntered(why) => .NotEntered(why.clone()),
     }
 }
 
 pub fn typed_in_box(a: cmd.host.Agent) -> Option<str> needs { bp.Sys } fails { bp.Fail } {
     let screen = box_screen(a)?
     match a.kind {
+        .Codex => cmd.screen.codex.typed_in(screen),
         .Agy => cmd.screen.agy.typed_in(screen),
         .OpenCode => cmd.screen.opencode.typed_in(screen),
         .Claude => if cmd.screen.queue.in_shell_mode(screen) { .None } else { cmd.news.typed_in(screen) },
@@ -233,6 +246,7 @@ pub fn compacting(a: cmd.host.Agent, msg: str) -> bool needs { bp.Sys } fails { 
 pub fn shell_running(a: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail } {
     let text = tail(a) { t => bp.rs.lines(t).len() >= cmd.screen.FOOTER_LINES }?
     match a.kind {
+        .Codex => false,
         .Agy => cmd.screen.agy.task_running(text),
         .OpenCode => cmd.screen.opencode.shell_running(text),
         .Claude => cmd.screen.shell_running(text),
@@ -241,6 +255,7 @@ pub fn shell_running(a: cmd.host.Agent) -> bool needs { bp.Sys } fails { bp.Fail
 
 pub fn question(a: cmd.host.Agent) -> Option<cmd.screen.prompt.Prompt> needs { bp.Sys } fails { bp.Fail } {
     match a.kind {
+        .Codex => return cmd.screen.codex.read_menu(box_screen(a)?),
         .Agy => return cmd.screen.agy.read_menu(tail(a) { _t => true }?),
         .OpenCode => return cmd.screen.opencode.read_menu(box_screen(a)?),
         .Claude => {}
@@ -301,6 +316,10 @@ pub fn check(a: cmd.host.Agent, prompt: cmd.screen.prompt.Prompt, keys: [str]) n
 pub fn holds(a: cmd.host.Agent) -> Option<cmd.host.Hold> needs { bp.Sys } fails { bp.Fail } {
     let screen = box_screen(a)?
     let draft = match a.kind {
+        .Codex => {
+            let typed = cmd.screen.codex.typed_in(screen) ?? { return .Some(.Menu) }
+            !typed.is_empty()
+        }
         .Agy => {
             if cmd.screen.agy.shows_menu(screen) { return .Some(.Menu) }
             cmd.screen.agy.has_draft(screen)

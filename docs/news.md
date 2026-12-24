@@ -84,9 +84,11 @@ It presses Enter rather than leaving the line for you because news is for the
 coordinator, which often works with nobody watching: a line left in its box would hold
 every line after it until you came back, and Enter fails when Rex hiccups, which the next
 round usually doesn't. Claude Code's box and Antigravity's are read off the screen
-(`rex capture --format=vt`). Another agent's (Codex) isn't: bullpen can't see what's in
-it, so it presses nothing there and drops the line, which goes along with the next line
-of news typed, as one message.
+(`rex capture --format=vt`). For [Codex](codex.md), Bullpen queues news by
+thread ID once the coordinator registers. Until then it types news into the
+pane's input box. A line counts as the box's whole content when Codex shows
+some of it as `[Pasted Content N chars]`. The watcher keeps a marked line
+waiting while the box can't be read, and while Enter hasn't emptied the box.
 
 ## One delivery at a time
 

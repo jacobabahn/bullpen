@@ -165,6 +165,8 @@ test "a handoff hands a coordinator to the agent named or back fresh and cold as
         web.started("/state", "bullpen")
         let t = task()
         let c = coordinator()
+        assert args_of(try command("handoff", c, body(r#"{"agent": "codex"}"#)))
+            == ["handoff", "--coordinator", "c1", "--agent", "codex"]
         assert args_of(try command("handoff", c, body(r#"{"agent": "agy", "cold": true}"#)))
             == ["handoff", "--coordinator", "c1", "--agent", "agy", "--cold"]
         assert args_of(try command("handoff", c, body(r#"{"agent": "claude", "fresh": true, "cold": false}"#)))
@@ -172,9 +174,9 @@ test "a handoff hands a coordinator to the agent named or back fresh and cold as
         assert args_of(try command("handoff", c, body(r#"{"agent": "back"}"#)))
             == ["handoff", "--coordinator", "c1", "--back"]
         assert failure(try command("handoff", c, body("{}")))
-            == "a handoff needs an agent: claude, agy, or back"
+            == "a handoff needs an agent: claude, agy, codex, or back"
         assert failure(try command("handoff", c, body(r#"{"agent": "--fresh"}"#)))
-            == "--fresh isn't an agent a coordinator can be handed to: claude or agy"
+            == "--fresh isn't an agent a coordinator can be handed to: claude, agy or codex"
         assert failure(try command("handoff", t, body(r#"{"agent": "agy"}"#)))
             == "BP-1 is a task: a handoff hands a coordinator to another agent"
         assert slow("handoff")

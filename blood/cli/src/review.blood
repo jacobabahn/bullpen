@@ -732,6 +732,8 @@ pub fn start_review(
         },
         .None => .None,
     }
+    let codex = bp.task.AgentKind.runs(.Codex, agent_cmd)
+    let first = if codex { cmd.chat_ids.register_codex(first, id) } else { first }
     let argv = bp.task.launch_argv(argv, "${id} review", first)
     let session = if bp.json.s(t, "session") == "" {
         cmd.coordinators.session_for(repo, .None)?

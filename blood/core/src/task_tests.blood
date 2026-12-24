@@ -386,10 +386,10 @@ test "models in agent commands" {
     assert with_model(c, .Some("sonnet")) == cmd(["/usr/bin/claude", "-p", "--model", "sonnet"])
     assert with_model(c, .Some("default")) == cmd(["/usr/bin/claude", "-p"])
     assert with_model(c, .None) == c
-    assert with_model(cmd(["codex", "--model", "x"]), .Some("y")) == cmd(["codex", "--model", "x"])
+    assert with_model(cmd(["codex", "--model", "x"]), .Some("y")) == cmd(["codex", "--model", "y"])
     assert model_phrase(cmd(["claude"]), .Some("opus")) == "opus"
     assert model_phrase(cmd(["claude"]), .None) == "default (Claude Code picks)"
-    assert model_phrase(cmd(["codex"]), .None) == "not set by bullpen: the command is codex, not claude"
+    assert model_phrase(cmd(["codex"]), .None) == "default (Codex picks)"
     assert model_phrase(cmd([]), .None) == "not set by bullpen: the command is empty, not claude"
 }
 
@@ -785,6 +785,14 @@ test "agent names paths and models have edges" {
     assert !usable_model(cmd(["opencode"]), bp.json.text("bare"))
     assert launch_argv(cmd(["python3", "script.py"]), "name", "brief")
         == cmd(["python3", "script.py", "-n", "name", "brief"])
-    assert model_phrase(cmd(["codex", "--model", "x"]), .Some("opus"))
-        == "not set by bullpen: the command is codex, not claude"
+    assert model_phrase(cmd(["codex", "--model", "x"]), .Some("opus")) == "x"
+}
+
+test "codex models and positional prompt" {
+    let base = cmd(["/bin/codex", "-m", "gpt-test", "--no-alt-screen"])
+    assert model_in(base) == .Some("gpt-test")
+    assert with_model(base, .Some("sonnet")) == base
+    assert with_model(base, .Some("default")) == cmd(["/bin/codex", "--no-alt-screen"])
+    assert launch_argv(cmd(["codex"]), "title", "prompt") == cmd(["codex", "prompt"])
+    assert !bp.limit.applies("global", bp.limit.runs_of(base))
 }

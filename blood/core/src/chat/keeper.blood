@@ -103,6 +103,7 @@ priv fn Keeper.agents(
                     k.brain, kept.chat, kept.cwd, bp.chat.Agent.Worker(key.id.clone()), key.dir, .None,
                 )?)
             } catch { _ => .None },
+            .Codex => try { .Some(bp.chat.codex.find(kept.chat)?) } catch { _ => .None },
             .OpenCode => try { .Some(bp.chat.opencode.find(k.opencode, kept.chat)?) } catch { _ => .None },
             .Claude => try {
                 .Some(bp.chat.find(

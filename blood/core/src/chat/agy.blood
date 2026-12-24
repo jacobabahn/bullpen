@@ -138,7 +138,8 @@ pub fn ended_in_error(transcript: str) -> Option<str> needs { bp.Sys } {
     .Some(bp.rs.trim(text).to_owned())
 }
 
-priv fn steps_back(transcript: str) -> Option<Vec<bp.json.Value>> needs { bp.Sys } {
+/// The end of a file of JSON lines, the last first.
+pub fn steps_back(transcript: str) -> Option<Vec<bp.json.Value>> needs { bp.Sys } {
     let size = bp.files.size(transcript) ?? { return .None }
     let from = if size > TURN_TAIL { size - TURN_TAIL } else { 0 }
     let tail = bp.files.read_part(transcript, from, size) ?? { return .None }

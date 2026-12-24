@@ -1,0 +1,41 @@
+namespace cmd.screen.codex
+
+test "menu identity follows selection but changes with command" {
+    let menu = "Would you like to run the following command?\n  $$ cargo test\n› 1. Yes, proceed (y)\n"
+        .concat("  2. No, and tell Codex what to do differently (esc)\nPress enter to confirm or esc to cancel")
+    assert state(menu) == .Some("blocked")
+    let first = read_menu(menu) ?? { assert false; return }
+    let moved = read_menu(menu.replace("› 1", "  1").replace("  2", "› 2")) ?? { assert false; return }
+    assert first.id == moved.id
+    assert moved.chosen == .Some(1)
+    let other = read_menu(menu.replace("cargo test", "cargo check")) ?? { assert false; return }
+    assert first.id != other.id
+    assert read_menu("$menu\n────\n› \n────").is_none()
+    assert read_menu(menu.replace("› ", "")).is_none()
+}
+
+test "a draft holds a message as text or as pasted parts" {
+    let long: str = "bullpen · Your guide changed:\n"
+    for _ in 0..60 { long.push("│ line of the guide\n") }
+    let n = long.char_count()
+    assert holds_message("bullpen · BP-3\naccepted", "bullpen · BP-3 accepted")
+    assert holds_message("[Pasted Content $n chars]", long)
+    assert holds_message("[Pasted Content $n chars #2]", long)
+    assert holds_message("bu[Pasted Content ${n - 2} chars]", long)
+    assert holds_message("[Pasted Content 600 chars][Pasted Content ${n - 600} chars]", long)
+    assert !holds_message("my draft [Pasted Content $n chars]", long)
+    assert !holds_message("[Pasted Content ${n + 1} chars]", long)
+    assert !holds_message("[Pasted Content 20 chars]", long)
+    assert !holds_message("bullpen · BP-3 accepted and more", "bullpen · BP-3 accepted")
+    assert !holds_message("", "x")
+    assert !holds_message("", "")
+}
+
+test "only the current composer counts" {
+    assert typed_in("› previous\nreply\n────\n› Ask Codex to do anything\n────\n  ? for shortcuts") == .Some("")
+    assert typed_in("────\n› first\n\n   last\n────\n  ? for shortcuts") == .Some("first\n\nlast")
+    assert typed_in("────\n› \n  draft\n────") == .Some("draft")
+    assert typed_in("› previous\nanswer\n────\n  Confirm?").is_none()
+    assert typed_in("────\n› first\n  › quote\n────") == .Some("first\n› quote")
+    assert typed_in("No composer").is_none()
+}

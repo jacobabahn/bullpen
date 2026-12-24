@@ -1,0 +1,228 @@
+/// Local Codex JSONL rollouts. Look up only a recorded thread, never a
+/// neighbouring session (a worker and reviewer share a working directory).
+namespace bp.chat.codex
+
+priv const DAY_MS: i64 = 86_400_000
+
+pub fn find(chat: str) -> (str, bp.chat.Source) needs { bp.Sys } fails { bp.chat.Unfound } {
+    let home = bp.Env.var("CODEX_HOME") ?? ""
+    if home.is_empty() { home = std.path.join(bp.paths.user_home(), ".codex") }
+    let path = rollout(std.path.join(home, "sessions"), chat) ?? { fail .Nothing }
+    (path, .Recorded)
+}
+
+priv fn rollout(root: str, id: str) -> Option<str> needs { bp.Sys } {
+    if id.len() != 36 { return .None }
+    let ms: i64 = 0
+    for i in 0..id.len() {
+        let c = id.byte(i)
+        if c != '-' && !std.text.is_ascii_hexdigit(c) { return .None }
+        if i < 13 && c != '-' {
+            let d = if c <= '9' { c - '0' } else { (c | 0x20) - 'a' + 10 }
+            ms = ms * 16 + d.to_i64()
+        }
+    }
+    let suffix = "-$id.jsonl"
+    for days in [0i64, -1, 1] {
+        let on = std.time.format_date(std.time.civil_from_days(ms / DAY_MS + days))
+        let dir = std.path.join(root, std.text.replace(on, "-", "/"))
+        let found: Vec<std.sys.DirEntry> = try { std.sys.Fs.list(dir)? } catch { _ => [] }
+        for e in found {
+            if e.name.starts_with("rollout-") && e.name.ends_with(suffix) {
+                return .Some(std.path.join(dir, e.name))
+            }
+        }
+    }
+    .None
+}
+
+priv fn one(move r: bp.chat.records.Record) -> Vec<bp.chat.records.Record> {
+    let out: Vec<bp.chat.records.Record> = []
+    out.push(r)
+    out
+}
+
+priv fn field(o: [bp.json.Field], key: str) -> str { bp.json.s(o, key).to_owned() }
+
+priv fn command_run(item: [bp.json.Field], at: str, completed: bool) -> Vec<bp.chat.records.Record> {
+    let id = field(item, "id")
+    let words = bp.json.strs(item, "command")
+    let out = one(.Call(bp.chat.records.Call {
+        uuid: "codex-$id",
+        at: "$at",
+        message: "",
+        name: "Bash",
+        id: "$id",
+        input: .Dict([bp.json.of("command", .Str(std.text.join(words, " ")))]),
+        cwd: field(item, "cwd"),
+    }))
+    if completed {
+        let status = bp.json.s(item, "status")
+        let failed = if bp.json.at(item, "exit_code") is .Some(.Int(n)) { n != 0 } else { false }
+        out.push(.Result(bp.chat.records.Outcome {
+            at: "$at",
+            id,
+            error: failed || status == "Failed" || status == "Declined",
+            text: field(item, "aggregated_output"),
+            detail: .Null,
+        }))
+    }
+    out
+}
+
+/// What an `event_msg` line says.
+pub fn records(r: [bp.json.Field]) -> Vec<bp.chat.records.Record> {
+    if !(bp.json.at(r, "payload") is .Some(.Dict(_))) { return [] }
+    let p = bp.json.obj(r, "payload")
+    let at = field(r, "timestamp")
+    let kind = field(p, "type")
+    let text = field(p, "message")
+    if kind == "item_started" || kind == "item_completed" {
+        let item = bp.json.obj(p, "item")
+        let ty = bp.json.s(item, "type")
+        if ty == "CommandExecution" && !bp.json.s(item, "id").is_empty() {
+            return command_run(item, at, kind == "item_completed")
+        }
+        if kind != "item_completed" { return [] }
+        kind = match ty {
+            "UserMessage" => "user_message",
+            "AgentMessage" => "agent_message",
+            _ => return [],
+        }
+        text = ""
+        if bp.json.list(item, "content") is .Some(parts) {
+            for c in parts {
+                let what = bp.json.str_at(c, "type")
+                if what == "text" || what == "Text" { text.push(bp.json.str_at(c, "text")) }
+            }
+        }
+    }
+    if kind == "user_message"
+        && (text.starts_with("You are the bullpen coordinator for ") || text.starts_with(bp.chat.agy.CHIEF_OPENS)) {
+        let cut = text.find(bp.chat.agy.GUIDE_FOLLOWS) ?? text.len()
+        text = text[..cut].clone()
+    }
+    let uuid = "codex-$kind-$at-${bp.sha256.hex(std.bytes.of_str(text))}"
+    match kind {
+        "user_message" => if text.is_empty() { [] } else { one(.Typed { uuid, at, text }) },
+        "agent_message" => if text.is_empty() { [] } else { one(.Said { uuid, at, message: "", text }) },
+        "task_complete" => one(.Stopped),
+        "turn_aborted" => one(.Interrupted { uuid, at }),
+        _ => [],
+    }
+}
+
+pub fn typed_since(path: str, words: str, since: i64) -> bool needs { bp.Sys } {
+    let events = bp.chat.agy.steps_back(path) ?? { return false }
+    for e in events {
+        if bp.json.str_at(e, "type") != "event_msg" { continue }
+        let at = bp.timeutil.parse(bp.json.str_at(e, "timestamp")) ?? { continue }
+        if at.ns / 1_000_000 < since { continue }
+        for r in records(bp.json.as_obj(e) ?? []) {
+            if r is .Typed { text, .. } && bp.rs.trim(text) == bp.rs.trim(words) { return true }
+        }
+    }
+    false
+}
+
+pub fn turn_began(path: str) -> Option<str> needs { bp.Sys } {
+    for e in bp.chat.agy.steps_back(path)? {
+        if bp.json.str_at(e, "type") != "event_msg" { continue }
+        let o = bp.json.as_obj(e) ?? { continue }
+        match bp.json.s(bp.json.obj(o, "payload"), "type") {
+            "task_started" => {
+                if bp.json.at(o, "timestamp") is .Some(.Str(at)) { return .Some(at.clone()) }
+                return .None
+            },
+            "task_complete" | "turn_aborted" => return .None,
+            _ => {},
+        }
+    }
+    .None
+}
+
+priv fn change(mut active: Vec<bp.chat.subagents.Launch>, at: str, id: str, start: bool, role: str) {
+    if id.is_empty() { return }
+    if !start {
+        active.retain { l => l.agent != id }
+        return
+    }
+    for l in active { if l.agent == id { return } }
+    active.push(bp.chat.subagents.Launch {
+        agent: "$id",
+        call: "$id",
+        at: "$at",
+        role: if role.is_empty() { "Agent" } else { bp.task.clip(role, 120) },
+        kind: "codex",
+        ended: false,
+    })
+}
+
+/// The status a sub-agent's state names: the text itself, or its object's first key.
+priv fn status_of(state: bp.json.Value) -> str {
+    let word: str = match state {
+        .Str(t) => t.clone(),
+        .Dict(o) => if o.is_empty() { "" } else { o[0].key.clone() },
+        _ => "",
+    }
+    std.text.ascii_lower_str(word)
+}
+
+priv fn end_the_ended(mut active: Vec<bp.chat.subagents.Launch>, at: str, states: [bp.json.Field]) {
+    for f in states {
+        match status_of(f.value) {
+            "completed" | "errored" | "shutdown" | "interrupted" | "not_found" =>
+                change(mut active, at, f.key, false, ""),
+            _ => {},
+        }
+    }
+}
+
+priv fn collab_call(mut active: Vec<bp.chat.subagents.Launch>, at: str, item: [bp.json.Field]) {
+    let start: Option<bool> = match bp.json.s(item, "tool") {
+        "SpawnAgent" | "ResumeAgent" | "FollowupTask" | "SendInput" => .Some(true),
+        "CloseAgent" | "InterruptAgent" => .Some(false),
+        _ => .None,
+    }
+    if start is .Some(on) {
+        for id in bp.json.strs(item, "receiver_thread_ids") {
+            change(mut active, at, id, on, bp.json.s(item, "prompt"))
+        }
+    }
+    end_the_ended(mut active, at, bp.json.obj(item, "agents_states"))
+}
+
+/// The sub-agents running after this line.
+pub fn activity(mut active: Vec<bp.chat.subagents.Launch>, line: str) {
+    if !line.contains("SubAgentActivity") && !line.contains("CollabAgentToolCall") && !line.contains("collab_") {
+        return
+    }
+    let v = try { bp.json.parse(line)? } catch { _ => return }
+    if bp.json.str_at(v, "type") != "event_msg" { return }
+    if v is .Dict(e) { event(mut active, e) }
+}
+
+priv fn event(mut active: Vec<bp.chat.subagents.Launch>, e: [bp.json.Field]) {
+    let at = bp.json.s(e, "timestamp")
+    let p = bp.json.obj(e, "payload")
+    let item = bp.json.obj(p, "item")
+    match bp.json.s(p, "type") {
+        "item_completed" => {
+            let ty = bp.json.s(item, "type")
+            if ty == "SubAgentActivity" {
+                let start = match std.text.ascii_lower_str(field(item, "kind")) {
+                    "started" | "interacted" => true,
+                    "completed" | "interrupted" => false,
+                    _ => return,
+                }
+                change(mut active, at, bp.json.s(item, "agent_thread_id"), start, bp.json.s(item, "agent_path"))
+            } else if ty == "CollabAgentToolCall" && bp.json.s(item, "status") == "Completed" {
+                collab_call(mut active, at, item)
+            }
+        },
+        "collab_agent_spawn_end" => change(mut active, at, bp.json.s(p, "new_thread_id"), true, bp.json.s(p, "prompt")),
+        "collab_close_end" => change(mut active, at, bp.json.s(p, "receiver_thread_id"), false, ""),
+        "collab_agent_waiting_end" => end_the_ended(mut active, at, bp.json.obj(p, "statuses")),
+        _ => {},
+    }
+}

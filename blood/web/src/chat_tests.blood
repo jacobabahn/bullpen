@@ -191,3 +191,20 @@ test "an opencode agent's chat is its session and says so" {
         }
     }
 }
+
+test "codex sessions are located for workers and coordinators" {
+    provide { web.Testing } {
+        let snap = web.object(r#"{"repos": [{
+            "name": "proj", "root": "/src/proj",
+            "coordinators": [{"id": "c1", "chat": {"session": "thread-c", "codex": true}}],
+            "tasks": [{"task": {"id": "BP-1", "worktree": "/wt/BP-1", "chat": "thread-w", "agent": "codex"}}]
+        }]}"#)
+        for id in ["c1", "BP-1"] {
+            let w = locate(snap, target_of("proj", id, .None)) ?? { assert false; return }
+            assert w.kind == bp.task.AgentKind.Codex
+            let missing = answer(w, .Not(.Nothing), .None)
+            assert bp.json.flag(bp.json.obj(missing, "agent"), "codex")
+            assert bp.json.s(missing, "why") == "No local Codex rollout found for this thread."
+        }
+    }
+}
