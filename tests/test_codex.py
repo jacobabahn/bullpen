@@ -123,6 +123,12 @@ class CodexTest(BullpenTest):
         self.ask(tid, "check delivery")
         outbox = next((self.tmp / "state").rglob("outbox-*.txt"))
         self.assertIn("check delivery", outbox.read_text())
+        self.codex.write_text(f'#!/bin/sh\necho "came meanwhile" >> "{outbox}"\nexit 1\n')
+        self.bp("_flush")
+        first, second = outbox.read_text().splitlines()
+        self.assertIn("check delivery", first, "the older line stays first")
+        self.assertEqual(second, "came meanwhile")
+        outbox.write_text(first + "\n")
         record = self.tmp / "queued"
         self.codex.write_text(f'#!/bin/sh\nprintf "%s\\n" "$@" > "{record}"\n')
         self.bp("_flush")

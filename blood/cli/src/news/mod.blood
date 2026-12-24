@@ -458,8 +458,9 @@ priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
     false
 }
 
-/// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter failed:
-/// it and those after it are back in the outbox, before any that came meanwhile.
+/// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter
+/// failed, or Codex's queue did and its composer isn't free: it and those after it are back in
+/// the outbox, before any that came meanwhile.
 priv fn type_all(
     repo: bp.repo.Repo,
     agent: cmd.host.Agent,
@@ -475,7 +476,7 @@ priv fn type_all(
                 continue
             }
             if !((try agent.holds()) is .Ok(.None)) {
-                add_lines(path, lines.view_of()[i..])?
+                put_back(path, lines.view_of()[i..].to_vec())?
                 cmd.lines.eprintln("bullpen: Codex queue failed; news retained for retry")
                 return false
             }
@@ -485,11 +486,9 @@ priv fn type_all(
         match sent {
             .Ok(.Entered) => {},
             .Ok(.NotEntered(_)) => {
-                let came_meanwhile = take_lines(path)?
                 let left: Vec<str> = [cmd.news.enter.mark(lines[i])]
                 for j in i + 1..lines.len() { left.push(lines[j].clone()) }
-                left.append_move(move came_meanwhile)
-                add_lines(path, left)?
+                put_back(path, move left)?
                 return false
             },
             .Err(e) => {
@@ -499,6 +498,13 @@ priv fn type_all(
         }
     }
     true
+}
+
+/// Put these lines back in the outbox at path, before any that came since they were taken.
+priv fn put_back(path: str, move lines: Vec<str>) needs { bp.Sys } fails { bp.Fail } {
+    let came_meanwhile = take_lines(path)?
+    lines.append_move(move came_meanwhile)
+    add_lines(path, lines)?
 }
 
 /// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new

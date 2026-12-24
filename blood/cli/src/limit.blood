@@ -184,12 +184,6 @@ pub fn limit_hit(
 }
 
 /// A Claude Code agent's limit, from its message.
-priv fn codex_hit(said: Option<str>) -> Option<Hit> needs { bp.Sys } {
-    let text = said?
-    let reset = bp.rs.lower(text).replace("try again at ", "resets at ").replace("try again on ", "resets ")
-    .Some(Hit { text: bp.task.clip(text, 200), scope: bp.limit.CODEX, resets: limit_reset(reset, .None) })
-}
-
 priv fn claude_hit(
     repo: bp.repo.Repo,
     t: [bp.json.Field],
@@ -200,6 +194,12 @@ priv fn claude_hit(
     let scope = bp.limit.scope_of(text, agent_model(repo, t, who))
     let resets = limit_reset(text, .None)
     .Some(Hit { text, scope, resets })
+}
+
+priv fn codex_hit(said: Option<str>) -> Option<Hit> needs { bp.Sys } {
+    let text = said?
+    let reset = bp.rs.lower(text).replace("try again at ", "resets at ").replace("try again on ", "resets ")
+    .Some(Hit { text: bp.task.clip(text, 200), scope: bp.limit.CODEX, resets: limit_reset(reset, .None) })
 }
 
 /// The agent the task waits on is working again: forget its limit, and let `start` through.
