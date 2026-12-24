@@ -31,7 +31,7 @@ and `bullpen web`. A verification run touches none of it:
   through its own proxy on a free 127.0.0.1 port.
 - **Never the real Rex.** Only the fake `rex` in the run. No scratch Rex server, no `rex` command.
 - **Never a real agent**, but in a run made with `new --agy` or `new --opencode`. The run's
-  `PATH` starts with its fakes, where `claude` and `agy` refuse and say so (logged to
+  `PATH` starts with its fakes, where `claude`, `agy` and `codex` refuse and say so (logged to
   `sandbox/fake/refused.log`, and `doctor` fails on it). A journey that needs a Claude Code
   agent to answer isn't verifiable here: say so. One that needs Antigravity's runs with `--agy`
   ([features/agy.md](features/agy.md)):

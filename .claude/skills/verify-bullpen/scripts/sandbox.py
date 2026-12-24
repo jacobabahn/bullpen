@@ -66,7 +66,7 @@ echo "$(basename "$0") $*" >> "$FAKE_DIR/refused.log"
 echo "verify-bullpen: no real $(basename "$0") in a sandbox: $*" >&2
 exit 1
 """
-AGENTS = ("claude", "agy")
+AGENTS = ("claude", "agy", "codex")
 
 
 def die(msg):
