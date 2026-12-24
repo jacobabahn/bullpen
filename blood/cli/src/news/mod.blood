@@ -459,8 +459,8 @@ priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
 }
 
 /// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter
-/// failed, or Codex's queue did and its composer isn't free: it and those after it are back in
-/// the outbox, before any that came meanwhile.
+/// failed, or Codex's queue did and its composer isn't free; fails when one couldn't be typed.
+/// Either way it and those after it are back in the outbox, before any that came meanwhile.
 priv fn type_all(
     repo: bp.repo.Repo,
     agent: cmd.host.Agent,
@@ -492,7 +492,7 @@ priv fn type_all(
                 return false
             },
             .Err(e) => {
-                add_lines(path, lines.view_of()[i..])?
+                put_back(path, lines.view_of()[i..].to_vec())?
                 fail e.clone()
             },
         }

@@ -326,6 +326,17 @@ class NewsTest(BullpenTest):
         self.addCleanup(p.communicate)
         return p
 
+    def test_lines_put_back_when_their_text_failed_stay_ahead_of_what_came_meanwhile(self):
+        self.bp("up")
+        delivery, sending = self.deliver_partway()
+        outbox = next((self.tmp / "state" / "repos").iterdir()) / "outbox-c1.txt"
+        with outbox.open("a") as f:
+            f.write("Came meanwhile\n")
+        (self.fake / "send_fails_blk1").write_text("")
+        sending.unlink()
+        self.assertNotEqual(delivery.wait(timeout=30), 0)
+        self.assertEqual(outbox.read_text().splitlines(), ["Look at this", "And then this", "Came meanwhile"])
+
     def test_two_deliveries_at_once_type_each_line_once_and_in_order(self):
         tid = self.start_task()
         before = len(self.typed())
