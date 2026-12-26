@@ -62,15 +62,11 @@ pub fn cmd_stats(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let a = cmd.args.Args.parse("stats", argv, STATS)?
     let repo = bp.repo.Repo.new(bp.repo.repo_root()?)?
     let at = bp.timeutil.now()
-    let news = cmd.stats.old.news_by_task(repo.dir)
     let id: view str = a.arg("id") ?? ""
     if !id.is_empty() {
         let t = repo.task(id)?
-        let st = if news.get_view_str(bp.json.s(t, "id")) is .Some(items) {
-            task_stats(repo, t, items.view_of(), at, true)
-        } else {
-            task_stats(repo, t, [], at, true)
-        }
+        let news = cmd.stats.old.news_for(repo.dir, bp.json.s(t, "id"))
+        let st = task_stats(repo, t, news, at, true)
         let said: str = ""
         if a.flag("--json") {
             said = bp.json.dumps_obj(st)
@@ -115,12 +111,7 @@ pub fn cmd_stats(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let tasks: Vec<Vec<bp.json.Field>> = []
     for i in start..closed.len() {
         let t = closed[i].1.view_of()
-        let st = if news.get_view_str(bp.json.s(t, "id")) is .Some(items) {
-            task_stats(repo, t, items.view_of(), at, false)
-        } else {
-            task_stats(repo, t, [], at, false)
-        }
-        tasks.push(st)
+        tasks.push(task_stats(repo, t, [], at, false))
     }
     let all = across(move tasks)
     let what: str = ""

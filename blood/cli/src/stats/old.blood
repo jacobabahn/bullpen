@@ -3,21 +3,19 @@
 /// but they don't say every change of status, so its phases stay unknown.
 namespace cmd.stats.old
 
-/// Each task's news, oldest first, as timeline entries (event "news": kind, text).
-pub fn news_by_task(dir: str) -> Map<str, Vec<Vec<bp.json.Field>>> needs { bp.Sys } {
-    let out: Map<str, Vec<Vec<bp.json.Field>>> = Map.new()
+/// One task's news, oldest first, as timeline entries (event "news": kind, text).
+pub fn news_for(dir: str, task: str) -> Vec<Vec<bp.json.Field>> needs { bp.Sys } {
+    let out: Vec<Vec<bp.json.Field>> = []
     let text = std.sys.Fs.read_text(std.path.join(dir, "news.log")) ?? ""
     for line in bp.rs.lines(text) {
         if line.starts_with("\t") { continue }
-        if news_entry(line) is .Some(p) {
-            out.push_entry(p.0, p.1)
-        }
+        if news_entry(line, task) is .Some(e) { out.push(e) }
     }
     out
 }
 
-/// A news record's first line as (task ID, entry), or None for one that isn't a task's.
-pub fn news_entry(line: str) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys } {
+/// A news record's first line as a timeline entry, if it's for this task.
+pub fn news_entry(line: str, task: str) -> Option<Vec<bp.json.Field>> needs { bp.Sys } {
     let a = line.find(" ") ?? { return .None }
     let at: view str = line[..a]
     let rest0: view str = line[a + 1..]
@@ -30,6 +28,7 @@ pub fn news_entry(line: str) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys
     }
     let b = rest.find(" ") ?? { return .None }
     let id: view str = rest[..b]
+    if id != task { return .None }
     let rest2: view str = rest[b + 1..]
     let c = rest2.find(": ") ?? { return .None }
     let kind: view str = rest2[..c]
@@ -50,5 +49,5 @@ pub fn news_entry(line: str) -> Option<(str, Vec<bp.json.Field>)> needs { bp.Sys
     bp.json.set(mut e, "event", .Str("news".clone()))
     bp.json.set(mut e, "kind", .Str(kind.to_owned()))
     bp.json.set(mut e, "text", .Str(bp.task.clip(text, 160)))
-    .Some((id.to_owned(), e))
+    .Some(e)
 }
