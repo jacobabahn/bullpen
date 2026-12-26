@@ -16,9 +16,13 @@ function toolsItem(item) {
   const head = item.doing
     ? [mark("working"), h("span", { class: "run" }, item.doing)]
     : [svg(ICON.chev), h("span", {}, item.summary || "Used tools")];
-  return h("div", { class: open ? "tools msg open" : "tools msg", "data-tools": item.id },
-    h("button", { type: "button", "aria-expanded": String(open) }, head, item.ms >= 1000 ? h("span", { class: "dur" }, span(item.ms)) : ""),
-    h("div", { class: "calls" }, (item.calls || []).map(callLine)));
+  const button = h("button", { type: "button", "aria-expanded": String(open) }, head,
+    item.ms >= 1000 ? h("span", { class: "dur" }, span(item.ms)) : "");
+  const calls = h("div", { class: "calls" });
+  const fill = () => { for (const call of item.calls || []) calls.append(callLine(call)); };
+  if (open) fill();
+  else button.addEventListener("click", fill, { once: true });
+  return h("div", { class: open ? "tools msg open" : "tools msg", "data-tools": item.id }, button, calls);
 }
 
 const WORDS = new Set(["Agent", "Task", "WebSearch", "Skill", "ToolSearch", "invoke_subagent", "search_web", "send_message", "schedule"]);

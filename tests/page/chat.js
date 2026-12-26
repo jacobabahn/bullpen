@@ -60,6 +60,7 @@ module.exports = {
       { id: "6", kind: "queued", text: bad }, { id: "7", kind: "coordinator", at: iso(8), text: bad }, { id: "8", kind: "brief", file: bad, at: iso(9) },
       { id: "9", kind: "said", html: "<p><b>the server's</b></p>" }] });
     await v.send("prompt", { ...PROMPT, question: bad, asked: [bad, bad], options: [{ key: "1", label: bad }] });
+    await v.click(".tools > button");
     t.is("elements in the column", await v.run(() => [document.querySelectorAll("#col img").length, [...document.querySelectorAll("#col b")].map((e) => e.textContent),
       window.ran]), [0, ["the server's"], undefined]);
     t.is("its text is there", await v.run((x) => document.getElementById("col").textContent.split(x).length > 8, bad), true);
@@ -92,10 +93,19 @@ module.exports = {
     const open = () => [getComputedStyle(document.querySelector(".tools .calls")).display !== "none",
       document.querySelector(".tools > button").getAttribute("aria-expanded")];
     t.is("closed", await v.run(open), [false, "false"]);
+    const tails = () => [...document.querySelectorAll(".tools .call .out")].map((e) => e.textContent);
+    const update = (tail) => v.send("chat", { items: [{ id: "tools", kind: "tools", calls: [{ name: "Bash", tail }] }] });
+    t.is("no hidden calls drawn", await v.count(".tools .call"), 0);
+    await update("first");
     await v.click(".tools > button");
     t.is("open", await v.run(open), [true, "true"]);
-    await v.send("chat", { items: [{ id: "m", kind: "said", html: "<p>x</p>" }] });
+    t.is("latest output", await v.run(tails), ["first"]);
+    await v.click(".tools > button");
+    await v.click(".tools > button");
+    t.is("only once on reopening", await v.run(tails), ["first"]);
+    await update("second");
     t.is("over a redraw", await v.run(open), [true, "true"]);
+    t.is("updated while open", await v.run(tails), ["second"]);
   },
 
   "Earlier puts the items before in front, and the place stays": async (t) => {
