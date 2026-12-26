@@ -6,7 +6,7 @@ import subprocess
 import time
 from pathlib import Path
 
-from support import BullpenTest, setUpModule, tearDownModule
+from support import BULLPEN, BullpenTest, setUpModule, tearDownModule
 
 WRAPPED_MENU = """\
   Would you like to run the following command?
@@ -167,6 +167,31 @@ class CodexTest(BullpenTest):
         self.assertIn("check delivery", args[4])
         self.assertFalse(outbox.exists())
         self.assertEqual(screen.read_text(), "› my draft")
+
+    def test_a_delivery_stopped_while_it_queues_leaves_the_rest_in_order(self):
+        tid = self.start_task()
+        self.register("blk1")
+        (self.fake / "screen_blk1").write_text("› my draft")
+        self.ask(tid, "first")
+        outbox = next((self.tmp / "state").rglob("outbox-*.txt"))
+        outbox.write_text("first\nsecond\nthird\n")
+        record, go_on = self.tmp / "queued", self.tmp / "go-on"
+        self.codex.write_text(f'#!/bin/sh\necho "$5" >> "{record}"\n'
+                              f'while [ ! -e "{go_on}" ]; do sleep 0.05; done\n')
+        self.addCleanup(go_on.touch)
+        delivery = subprocess.Popen([str(BULLPEN), "_flush"], cwd=self.repo, env=self.env)
+        self.addCleanup(delivery.wait)
+        end = time.time() + 10
+        while not record.exists() and time.time() < end:
+            time.sleep(0.02)
+        delivery.kill()
+        delivery.wait()
+        go_on.touch()
+        with outbox.open("a") as f:
+            f.write("came meanwhile\n")
+        self.bp("_flush")
+        self.assertEqual(record.read_text().splitlines(), ["first", "second", "third", "came meanwhile"])
+        self.assertFalse(outbox.exists())
 
     def first_message(self):
         """The message the last Codex coordinator bullpen split or ran a pane for was started with."""

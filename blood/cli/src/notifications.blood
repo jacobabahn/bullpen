@@ -119,6 +119,10 @@ pub fn repo_at(d: str) -> bp.repo.Repo needs { bp.Sys } fails { bp.Fail } {
     repo
 }
 
+pub fn with_outboxes() -> Vec<str> needs { bp.Sys } {
+    folders_with({ n => n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len() })
+}
+
 /// `_flush` (the watcher): deliver news, and send notifications, that had to wait.
 pub fn cmd_flush(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     let _ = cmd.args.Args.parse("_flush", argv, [])?
@@ -126,7 +130,7 @@ pub fn cmd_flush(argv: Vec<str>) -> u8 needs { bp.Sys } fails { bp.Fail } {
     cmd.news.wake.remove_mark(mark)?
     let waiting = false
     let failed: Option<bp.Fail> = .None
-    for d in folders_with({ n => n.starts_with("outbox") && n.ends_with(".txt") && n.len() >= "outbox.txt".len() }) {
+    for d in with_outboxes() {
         let done = try deliver_at(d)
         match done {
             .Ok(all) => waiting = waiting || !all,

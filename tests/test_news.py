@@ -337,6 +337,66 @@ class NewsTest(BullpenTest):
         self.assertNotEqual(delivery.wait(timeout=30), 0)
         self.assertEqual(outbox.read_text().splitlines(), ["Look at this", "And then this", "Came meanwhile"])
 
+    def stop_partway(self):
+        """A delivery of c1's two lines, killed in the middle of typing the first, with a third
+        come meanwhile. Its outbox."""
+        self.bp("up")
+        delivery, sending = self.deliver_partway()
+        delivery.kill()
+        delivery.wait()
+        sending.unlink()
+        outbox = next((self.tmp / "state" / "repos").iterdir()) / "outbox-c1.txt"
+        with outbox.open("a") as f:
+            f.write("Came meanwhile\n")
+        return outbox
+
+    def test_a_delivery_stopped_partway_leaves_the_rest_to_the_next_in_order(self):
+        outbox = self.stop_partway()
+        self.bp("_flush")
+        self.assertEqual(self.typed(), [("blk1", "Look at this"), ("blk1", "And then this"), ("blk1", "Came meanwhile")])
+        self.assertFalse(outbox.exists())
+
+    def test_the_line_in_hand_at_a_stop_is_entered_when_the_box_holds_just_that(self):
+        self.stop_partway()
+        self.in_box("Look at this")
+        (self.fake / "on_enter_blk1").write_text("❯ \n")
+        enters = self.enters()
+        self.bp("_flush")
+        self.assertEqual([t for _, t in self.typed()], ["Look at this", "And then this", "Came meanwhile"])
+        self.assertEqual(self.enters() - enters, 3)
+
+    def test_after_a_stop_nothing_is_typed_into_a_draft(self):
+        outbox = self.stop_partway()
+        self.in_box("my own words")
+        enters = self.enters()
+        self.bp("_flush")
+        self.assertEqual((self.typed(), self.enters()), ([("blk1", "Look at this")], enters))
+        self.assertEqual(outbox.read_text(), "And then this\nCame meanwhile\n")
+
+    def test_a_gone_coordinators_news_stays_until_a_live_one_has_it(self):
+        self.bp("up")
+        gone = next((self.tmp / "state" / "repos").iterdir()) / "outbox-c9.txt"
+        live = gone.with_name("outbox-c1.txt")
+        gone.write_text("Look at this\nAnd then this\n")
+        live.write_text("Older\n")
+        live.chmod(0o444)
+        self.bp("_flush", ok=False)
+        self.assertEqual(gone.read_text(), "Look at this\nAnd then this\n")
+        live.chmod(0o644)
+        live.write_text("Older\nLook at this\nAnd then this\n")
+        self.bp("_flush")
+        self.assertEqual([t for _, t in self.typed()], ["Older", "Look at this", "And then this"])
+        self.assertFalse(gone.exists())
+
+    def test_a_new_watcher_looks_at_what_the_last_one_left(self):
+        self.stop_partway()
+        mark = self.tmp / "state" / "outbox"
+        self.assertFalse(mark.exists())
+        watcher = json.loads((self.tmp / "state" / "watcher.json").read_text())["block"]
+        (self.fake / "alive" / watcher).unlink()
+        self.bp("up")
+        self.assertTrue(mark.exists())
+
     def test_two_deliveries_at_once_type_each_line_once_and_in_order(self):
         tid = self.start_task()
         before = len(self.typed())

@@ -249,8 +249,8 @@ pub fn outboxes(dir: str) -> Vec<str> needs { bp.Sys } {
 /// Type a line into these coordinators' prompts, now or once their input is empty.
 pub fn type_news(repo: bp.repo.Repo, line: str, to: [str]) needs { bp.Sys } fails { bp.Fail } {
     bp.files.make_dirs(repo.dir)?
-    if to.is_empty() { bp.files.append(outbox_path(repo, ""), "$line\n")? }
-    for cid in to { bp.files.append(outbox_path(repo, cid), "$line\n")? }
+    if to.is_empty() { add_lines(outbox_path(repo, ""), [line.clone()])? }
+    for cid in to { add_lines(outbox_path(repo, cid), [line.clone()])? }
     deliver_or_leave_to_watcher(repo)?
 }
 
@@ -397,27 +397,60 @@ priv fn calling(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
 /// How much of the log's end `last_news` reads.
 priv const TAIL: u64 = 65536
 
-/// An outbox's lines, taken out of it.
-pub fn take_lines(path: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
+priv fn lines_of(path: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
     let text = bp.files.read(path)? ?? ""
     let out: Vec<str> = []
     for l in bp.text.splitlines(text) { out.push(l.to_owned()) }
-    bp.files.remove(path)?
     out
+}
+
+priv fn as_text(lines: [str]) -> str {
+    let text = ""
+    for l in lines { text.push("$l\n") }
+    text
+}
+
+/// Held for each change of an outbox, never while a line is typed (docs/news.md).
+priv fn change_lock(outbox: str) -> bp.lock.Held needs { bp.Sys } fails { bp.Fail } {
+    let dir = std.path.parent(outbox) ?? "."
+    try { bp.lock.lock("$dir/outbox.lock")? } catch { e => fail bp.io(e) }
+}
+
+priv fn write_lines(path: str, lines: [str]) needs { bp.Sys } fails { bp.Fail } {
+    if lines.is_empty() { return bp.files.remove(path)? }
+    try { bp.json.replace(path, std.text.join(lines.to_vec(), "\n"))? } catch { e => fail bp.io(e) }
 }
 
 pub fn add_lines(path: str, lines: [str]) needs { bp.Sys } fails { bp.Fail } {
     if lines.is_empty() { return }
-    let text = ""
-    for l in lines { text.push("$l\n") }
-    bp.files.append(path, text)?
+    let held = change_lock(path)?
+    defer bp.lock.release(move held)
+    bp.files.append(path, as_text(lines))?
 }
 
-/// An outbox's lines but those whose Enter failed (enter.blood), taken out of it.
-priv fn take_unsent(path: str) -> Vec<str> needs { bp.Sys } fails { bp.Fail } {
-    let lines = take_lines(path)?
-    lines.retain { l => cmd.news.enter.unentered(l) is .None }
-    lines
+pub fn drop_marked(path: str, marked: fn(str) -> bool) needs { bp.Sys } fails { bp.Fail } {
+    let held = change_lock(path)?
+    defer bp.lock.release(move held)
+    let lines = lines_of(path)?
+    let before = lines.len()
+    lines.retain { l => !marked(l) }
+    if lines.len() < before { write_lines(path, lines)? }
+}
+
+/// Put these in place of the outbox's first n lines.
+priv fn replace_first(path: str, n: u64, with: [str]) needs { bp.Sys } fails { bp.Fail } {
+    let held = change_lock(path)?
+    defer bp.lock.release(move held)
+    let now: Vec<str> = with.to_vec()
+    let lines = lines_of(path)?
+    for i in n..std.num.max(lines.len(), n) { now.push(lines[i].clone()) }
+    write_lines(path, now)?
+}
+
+/// Add these to the outbox, unless a hand-over stopped partway has already.
+priv fn hand_over(lines: [str], path: str) needs { bp.Sys } fails { bp.Fail } {
+    if "\n${as_text(lines_of(path)?)}".contains("\n${as_text(lines)}") { return }
+    add_lines(path, lines)?
 }
 
 priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
@@ -430,8 +463,13 @@ priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fa
     if live.is_empty() { return false }
     for path in files {
         if to_a_live_one(path, live) { continue }
-        let lines = take_unsent(path)?
-        for c in live { add_lines(outbox_path(repo, bp.json.s(c, "id")), lines)? }
+        let lines = lines_of(path)?
+        let seen = lines.len()
+        lines.retain { l => !cmd.news.enter.marked(l) }
+        if !lines.is_empty() {
+            for c in live { hand_over(lines, outbox_path(repo, bp.json.s(c, "id")))? }
+        }
+        replace_first(path, seen, [])?
     }
     let done = true
     for c in live {
@@ -442,7 +480,7 @@ priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fa
             done = false
             continue
         }
-        if !type_all(repo, agent, path, take_unsent(path)?)? { done = false }
+        if !type_all(repo, agent, path)? { done = false }
     }
     done
 }
@@ -458,53 +496,39 @@ priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
     false
 }
 
-/// Type these lines, taken out of the outbox at path, oldest first. False when one's Enter
-/// failed, or Codex's queue did and its composer isn't free; fails when one couldn't be typed.
-/// Either way it and those after it are back in the outbox, before any that came meanwhile.
-priv fn type_all(
-    repo: bp.repo.Repo,
-    agent: cmd.host.Agent,
-    path: str,
-    lines: Vec<str>,
-) -> bool needs { bp.Sys } fails { bp.Fail } {
-    for i in 0..lines.len() {
-        let message = std.text.replace(lines[i], LINE_BREAK, "\n")
+/// Type the lines in the outbox at path, oldest first, each taken out once it has gone and
+/// marked while it goes (enter.blood). False when one's Enter failed, or Codex's queue did and
+/// its composer isn't free; fails when one couldn't be typed.
+priv fn type_all(repo: bp.repo.Repo, agent: cmd.host.Agent, path: str) -> bool needs { bp.Sys } fails { bp.Fail } {
+    for line in lines_of(path)? {
+        let message = std.text.replace(line, LINE_BREAK, "\n")
         if queues(agent) {
             let since = std.sys.Clock.wall().ns / 1000000
+            replace_first(path, 1, [cmd.news.enter.mark_queued(line)])?
             if queue_codex(agent, bp.json.strs(repo.cfg, "coordinator_cmd"), message)
                 || codex_recorded(agent, message, since) {
+                replace_first(path, 1, [])?
                 continue
             }
             if !((try agent.holds()) is .Ok(.None)) {
-                put_back(path, lines.view_of()[i..].to_vec())?
+                replace_first(path, 1, [line.clone()])?
                 cmd.lines.eprintln("bullpen: Codex queue failed; news retained for retry")
                 return false
             }
             cmd.lines.eprintln("bullpen: Codex queue failed; news typed into its empty composer instead")
         }
+        replace_first(path, 1, [cmd.news.enter.mark(line)])?
         let sent = try agent.type_message(message)
         match sent {
-            .Ok(.Entered) => {},
-            .Ok(.NotEntered(_)) => {
-                let left: Vec<str> = [cmd.news.enter.mark(lines[i])]
-                for j in i + 1..lines.len() { left.push(lines[j].clone()) }
-                put_back(path, move left)?
-                return false
-            },
+            .Ok(.Entered) => replace_first(path, 1, [])?,
+            .Ok(.NotEntered(_)) => return false,
             .Err(e) => {
-                put_back(path, lines.view_of()[i..].to_vec())?
+                replace_first(path, 1, [line.clone()])?
                 fail e.clone()
             },
         }
     }
     true
-}
-
-/// Put these lines back in the outbox at path, before any that came since they were taken.
-priv fn put_back(path: str, move lines: Vec<str>) needs { bp.Sys } fails { bp.Fail } {
-    let came_meanwhile = take_lines(path)?
-    lines.append_move(move came_meanwhile)
-    add_lines(path, lines)?
 }
 
 /// What Claude Code puts in an empty input that is no suggestion, by how it starts: a new

@@ -68,7 +68,7 @@ old news is never printed again.
 
 On Rex 1.0.1, Rex types a line and presses Enter in two steps (`rex send`, then `rex send-key
 enter`); a Rex with `rex send --submit` does both as one, so only the first case below can
-happen there ([Rex](rex.md#typing-into-a-pane)). When the first fails, nothing was typed: the line goes back in the outbox, with those
+happen there ([Rex](rex.md#typing-into-a-pane)). When the first fails, nothing was typed: the line stays in the outbox, with those
 after it, and is typed again later. When only Enter fails, the line is in the
 coordinator's input box already, and it is never typed again: it waits at the head of
 the outbox, marked as typed (news that comes meanwhile goes after it, and a marked line
@@ -89,6 +89,36 @@ thread ID once the coordinator registers. Until then it types news into the
 pane's input box. A line counts as the box's whole content when Codex shows
 some of it as `[Pasted Content N chars]`. The watcher keeps a marked line
 waiting while the box can't be read, and while Enter hasn't emptied the box.
+
+## A delivery stopped partway
+
+A delivery can be stopped at any moment: `bullpen up` replaces the watcher, and closing its
+pane can end the `_flush` it started, or you press Ctrl-C. So a line stays in the outbox until it has gone, and the next delivery goes on with the rest, in order,
+before any that came meanwhile. A new watcher makes `<state>/outbox` when any outbox has
+lines, since the round that was stopped had taken that mark away.
+
+The line in hand may have gone or not, and nothing can tell for sure. It isn't sent twice:
+it is marked in the outbox just before it is sent, and what the next delivery does depends
+on how it was going:
+
+- Typed: it has the mark of [a line whose Enter failed](#a-line-typed-whose-enter-failed),
+  and is treated as one. Enter is pressed if the box holds just that line; otherwise the
+  box is left alone and the line is dropped.
+- By `codex queue`: it is dropped. The thread's rollout can't settle it, since a message
+  queued behind a turn isn't there yet.
+
+So a stop can cost the one line it came in the middle of, if that hadn't gone yet. That is
+the price of never saying a line twice: a repeated line can have the coordinator do
+something twice, while a dropped line of news is still in `news.log` (`bullpen news --recent`
+shows it). What `bullpen say` left waiting isn't logged there, so say it again if it
+didn't come.
+
+A gone coordinator's lines are added to each live one's outbox before its own is removed. A
+hand-over stopped between the two is done again, and passes over an outbox that has the
+lines already.
+
+News is added to an outbox while a delivery takes lines out of it, so each change to one
+holds `outbox.lock` beside the tasks, for that change alone and never while a line is typed.
 
 ## One delivery at a time
 

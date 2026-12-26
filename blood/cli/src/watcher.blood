@@ -78,6 +78,7 @@ pub fn ensure_watcher(session: str, copy: str, quiet: bool) -> Vec<cmd.up.Said> 
     }
     if block.is_empty() { fail bp.said("couldn't start the watcher") }
     if running { cmd.rex.rex_close(bp.json.s(w, "session"), bp.json.s(w, "block"))? }
+    if !cmd.notifications.with_outboxes().is_empty() { cmd.news.touch(cmd.news.watcher_retry_path())? }
     keep([
         bp.json.of("block", bp.json.text(block)),
         bp.json.of("session", bp.json.text(session)),

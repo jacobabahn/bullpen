@@ -15,6 +15,8 @@
   here, with nothing said. Once the lines are out, the waiter wakes whatever happens.
 - A typed line's cursor moves after the typing. A person told that news waits is noted as told
   first: told once, even if the sending fails.
+- A typed line stays in its outbox until it has gone, marked while it goes. One whose delivery
+  was stopped in the middle of it isn't sent again: dropped rather than told twice.
 - A mark (`outbox`, `wake-due`) is taken away before the round and made again after it, so news
   that comes meanwhile keeps its own.
 - The backstop drops a coordinator that is paused, has never read, or isn't running: `--resume`,
