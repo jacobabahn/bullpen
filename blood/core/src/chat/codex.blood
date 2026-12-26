@@ -57,12 +57,12 @@ priv fn command_run(item: [bp.json.Field], at: str, completed: bool) -> Vec<bp.c
         cwd: field(item, "cwd"),
     }))
     if completed {
-        let status = bp.json.s(item, "status")
+        let status = std.text.ascii_lower_str(field(item, "status"))
         let failed = if bp.json.at(item, "exit_code") is .Some(.Int(n)) { n != 0 } else { false }
         out.push(.Result(bp.chat.records.Outcome {
             at: "$at",
             id,
-            error: failed || status == "Failed" || status == "Declined",
+            error: failed || status == "failed" || status == "declined",
             text: field(item, "aggregated_output"),
             detail: .Null,
         }))
@@ -216,7 +216,8 @@ priv fn event(mut active: Vec<bp.chat.subagents.Launch>, e: [bp.json.Field]) {
                     _ => return,
                 }
                 change(mut active, at, bp.json.s(item, "agent_thread_id"), start, bp.json.s(item, "agent_path"))
-            } else if ty == "CollabAgentToolCall" && bp.json.s(item, "status") == "Completed" {
+            } else if ty == "CollabAgentToolCall"
+                && std.text.ascii_lower_str(field(item, "status")) == "completed" {
                 collab_call(mut active, at, item)
             }
         },

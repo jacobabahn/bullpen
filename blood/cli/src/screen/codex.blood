@@ -77,10 +77,15 @@ pub fn holds_message(draft: str, text: str) -> bool {
     hidden <= pasted && pasted <= text.char_count()
 }
 
-/// The menu it asks to run a command or make an edit with.
+/// The column text starts at in the row that ends with it.
+priv fn starts_at(row: str, text: str) -> u64 { bp.rs.trim_end(row).char_count() - text.char_count() }
+
+/// The menu it asks to run a command or make an edit with. A row right under an option, starting
+/// where the options' labels do, is the rest of that option (docs/codex.md).
 pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> {
+    let lines = bp.rs.lines(bp.rs.trim_end(screen))
     let rows: Vec<view str> = []
-    for l in bp.rs.lines(bp.rs.trim_end(screen)) { rows.push(bp.rs.trim(l)) }
+    for l in lines { rows.push(bp.rs.trim(l)) }
     if rows.is_empty() { return .None }
     let last = rows.len() - 1
     let footer = std.text.ascii_lower_str(rows[last].to_owned())
@@ -94,8 +99,15 @@ pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> {
         }
     }
     if top >= last { return .None }
+    let labels: u64 = 0
     for i in top..last {
-        if cmd.screen.prompt.option(rows[i]) is .Some(o) { if o.2 == "1" { first = i } }
+        if first < rows.len() && starts_at(lines[i], rows[i]) == labels { continue }
+        if cmd.screen.prompt.option(rows[i]) is .Some(o) {
+            if o.2 == "1" {
+                first = i
+                labels = starts_at(lines[i], o.3)
+            }
+        }
     }
     if first == rows.len() { return .None }
     let asked: Vec<str> = []
@@ -103,22 +115,27 @@ pub fn read_menu(screen: str) -> Option<cmd.screen.prompt.Prompt> {
     let question = bp.rs.trim(std.text.join(asked, "\n")).to_owned()
     let chosen: Option<u64> = .None
     let options: Vec<(str, str)> = []
-    let identity: Vec<str> = [question.clone()]
     for i in first..last {
         if rows[i].is_empty() { continue }
+        if i > first && !rows[i - 1].is_empty() && starts_at(lines[i], rows[i]) == labels {
+            let (key, label) = options.pop() ?? { return .None }
+            options.push((key, "$label ${rows[i]}"))
+            continue
+        }
         let (_, marked, key, label) = cmd.screen.prompt.option(rows[i])?
-        if key != "${options.len() + 1}" { return .None }
+        if key != "${options.len() + 1}" || starts_at(lines[i], label) != labels { return .None }
         if marked {
             if chosen.is_some() { return .None }
             chosen = .Some(options.len())
         }
-        identity.push("$key. $label")
         options.push((key, label))
     }
     if options.len() < 2 || !options[0].1.starts_with("Yes") || !options[options.len() - 1].1.starts_with("No") {
         return .None
     }
     if chosen.is_none() { return .None }
+    let identity: Vec<str> = [question.clone()]
+    for o in options { identity.push("${o.0}. ${o.1}") }
     let id = cmd.screen.prompt.prompt_id(identity)
     .Some(cmd.screen.prompt.Prompt { question, options, id, chosen })
 }

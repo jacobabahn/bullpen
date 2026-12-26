@@ -51,6 +51,30 @@ test "completed items and command results" {
     }
 }
 
+test "a declined or failed command is an error, whatever the case of its status" {
+    for (status, exit, wrong) in [
+        ("declined", "null", true), ("Declined", "null", true), ("failed", "null", true), ("Failed", "null", true),
+        ("failed", "2", true), ("completed", "0", false), ("Completed", "0", false),
+    ] {
+        let line = "{\"timestamp\":\"t1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\",\"item\":{"
+            .concat("\"type\":\"CommandExecution\",\"id\":\"cmd\",\"command\":[\"ls\"],")
+            .concat("\"status\":\"$status\",\"exit_code\":$exit}}}")
+        let got = records(bp.json.as_obj(bp.json.parse(line)?) ?? [])
+        assert got.len() == 2
+        assert got[1] is .Result(o) && o.error == wrong
+    }
+}
+
+test "a completed call to a child counts in either case" {
+    for status in ["completed", "Completed"] {
+        let active: Vec<bp.chat.subagents.Launch> = []
+        activity(mut active, "{\"timestamp\":\"t1\",\"type\":\"event_msg\",\"payload\":{\"type\":\"item_completed\","
+            .concat("\"item\":{\"type\":\"CollabAgentToolCall\",\"status\":\"$status\",\"tool\":\"SpawnAgent\",")
+            .concat("\"receiver_thread_ids\":[\"child\"],\"prompt\":\"review\"}}}"))
+        assert active.len() == 1
+    }
+}
+
 test "only the recorded thread and displayed messages" {
     provide { bp.Testing } {
         let env = bp.testenv.new()?

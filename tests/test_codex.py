@@ -8,6 +8,36 @@ from pathlib import Path
 
 from support import BullpenTest, setUpModule, tearDownModule
 
+WRAPPED_MENU = """\
+  Would you like to run the following command?
+ 
+  Environment: local
+ 
+  Reason: May I register this Codex thread in Bullpen’s state directory
+  outside the read-only sandbox?
+ 
+  $ /home/me/dev/bullpen/bin/bullpen up --here --no-board --claim
+  claim-37635e57aa6a4e28a6a202486573b3a9
+ 
+ 
+› 1. Yes, proceed (y)                                                           
+  2. Yes, and don't ask again for commands that start with `/home/me/dev/
+     bullpen/bin/bullpen up --here --no-board --claim claim-
+     37635e57aa6a4e28a6a202486573b3a9` (p)
+  3. No, and tell Codex what to do differently (esc)
+ 
+  Press enter to confirm or esc to cancel                                       
+"""
+RATE_LIMIT_MENU = """\
+  Approaching rate limits
+  Switch to gpt-6-luna for lower credit usage?
+
+› 1. Switch to gpt-6-luna
+  2. Keep current model
+  3. Keep current model (never show again)
+
+  enter select · esc back
+"""
 EMPTY = "────\n› Ask Codex to do anything\n────\n  ? for shortcuts\n"
 
 
@@ -321,6 +351,45 @@ class CodexTest(BullpenTest):
         (self.fake / f"on_down_{b}").write_text(menu.replace("› 1", "  1").replace("  2", "› 2"))
         self.bp("answer", tid, "2", "--prompt", prompt["id"])
         self.assertEqual([a[-1] for a in self.rex_calls() if a[0] == "send-key" and b in a], ["down", "enter"])
+
+    def test_a_menu_whose_options_wrap_is_read_and_answered(self):
+        self.set_commands(worker=["codex"])
+        tid = self.start_task()
+        b = self.block(tid)
+        screen = self.fake / f"screen_{b}"
+        self.bp("_event", b, "blocked", "permission", "Approve bullpen up")
+        screen.write_text(WRAPPED_MENU)
+        prompt = json.loads(self.bp("prompt", tid).stdout)
+        self.assertIn("claim-37635e57aa6a4e28a6a202486573b3a9", prompt["question"])
+        self.assertEqual([key for key, _ in prompt["options"]], ["1", "2", "3"])
+        self.assertTrue(prompt["options"][1][1].endswith("37635e57aa6a4e28a6a202486573b3a9` (p)"))
+        screen.write_text(WRAPPED_MENU.replace("  claim-3", "  claim-4"))
+        self.assertNotEqual(self.bp("answer", tid, "3", "--prompt", prompt["id"], ok=False).returncode, 0)
+        self.assertFalse([a for a in self.rex_calls() if a[0] == "send-key" and b in a])
+        screen.write_text(WRAPPED_MENU.replace("› 1", "  1").replace("  2. Yes", "› 2. Yes"))
+        (self.fake / f"on_down_{b}").write_text(WRAPPED_MENU.replace("› 1", "  1").replace("  3. No", "› 3. No"))
+        self.bp("answer", tid, "3", "--prompt", prompt["id"])
+        self.assertEqual([a[-1] for a in self.rex_calls() if a[0] == "send-key" and b in a], ["down", "enter"])
+
+    def test_news_waits_while_the_rate_limit_menu_shows(self):
+        self.bp("up")
+        tid = self.start_task()
+        self.bp("handoff", "--agent", "codex", "--cold")
+        b = self.coordinators()[0]["block"]
+        self.assertNotIn("chat", self.coordinators()[0], "its news is typed")
+        screen = self.fake / f"screen_{b}"
+        screen.write_text("• Ready.\n\n" + RATE_LIMIT_MENU)
+        self.assertIsNone(json.loads(self.bp("prompt", "--coordinator", "c1").stdout)["question"])
+        before = self.typed()
+        self.ask(tid, "Which file?")
+        self.bp("_flush")
+        self.assertEqual(self.typed(), before)
+        self.assertFalse([a for a in self.rex_calls() if a[0] == "send-key" and b in a])
+        self.assertIn("Which file?", next((self.tmp / "state").rglob("outbox-*.txt")).read_text())
+        (self.fake / f"codex_tui_{b}").touch()
+        screen.write_text(EMPTY)
+        self.bp("_flush")
+        self.assertIn("Which file?", (self.fake / f"codex_sent_{b}").read_text())
 
     def test_usage_limit_only_holds_codex(self):
         self.bp("up")

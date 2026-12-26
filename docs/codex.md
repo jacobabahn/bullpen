@@ -126,9 +126,11 @@ The hook records the worker's last reply for triage. Bullpen checks the pane
 and session so a reviewer sharing the worktree cannot replace that reply.
 
 For a blocked worker, `bullpen prompt BP-3` reads complete numbered Codex
-command and edit approvals. Check the command and options before using
-`bullpen answer BP-3 NUMBER --prompt ID`. Bullpen rechecks the prompt and
-selection before confirming. Answer other menus directly in Rex.
+command and edit approvals. An option that wraps in the pane is shown on one
+line, with a space where each row ended, even inside a path. Check the command
+and options before using `bullpen answer BP-3 NUMBER --prompt ID`. Bullpen
+rechecks the prompt and selection before confirming. Answer other menus
+directly in Rex.
 
 A reported Codex usage limit holds Codex tasks. Bullpen can continue them
 when it can read the reset time. If the message has no recognizable time,
