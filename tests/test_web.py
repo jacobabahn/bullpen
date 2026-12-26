@@ -5,6 +5,7 @@ serves, so none runs the real one or opens a port."""
 
 import datetime as dt
 import email.utils
+import gzip
 import html.parser
 import http.client
 import json
@@ -304,6 +305,24 @@ class WebTest(WebCase):
             self.assertEqual(headers["Content-Security-Policy"], "default-src 'self'; frame-ancestors 'none'", path)
             self.assertEqual(headers["X-Content-Type-Options"], "nosniff", path)
             self.assertTrue(body.strip(), path)
+
+    def test_the_pages_scripts_and_styles_use_gzip_when_offered(self):
+        self.serve()
+        for path in ("/chat.js", "/app.css"):
+            status, plain, body = self.request(path)
+            self.assertEqual((status, plain["Vary"], plain["Content-Encoding"]), (200, "Accept-Encoding", None))
+            for encoding in ("gzip, deflate, br", "br, GZip"):
+                status, h, packed = self.request(path, headers={"Accept-Encoding": encoding})
+                self.assertEqual((status, h["Vary"], h["Content-Encoding"]), (200, "Accept-Encoding", "gzip"))
+                self.assertEqual((h["Content-Type"], h["Cache-Control"]), (plain["Content-Type"], "no-store"))
+                self.assertLess(len(packed), len(body))
+                self.assertEqual(gzip.decompress(packed), body)
+            for encoding in ("br", "xgzip", "gzip;q=0, br", ["gzip", "gzip;q=0"]):
+                _, h, again = self.request(path, headers={"Accept-Encoding": encoding})
+                self.assertIsNone(h["Content-Encoding"])
+                self.assertEqual(again, body)
+        for path in ("/api/fleet", "/favicon.ico"):
+            self.assertIsNone(self.request(path, headers={"Accept-Encoding": "gzip"})[1]["Content-Encoding"])
 
     def test_the_pages_icons_are_linked_and_served_with_their_types(self):
         self.serve()

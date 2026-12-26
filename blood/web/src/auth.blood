@@ -185,6 +185,16 @@ priv fn ascii(v: [u8]) -> Option<str> {
     (try std.bytes.to_str(v)).ok()
 }
 
+/// Use gzip for the plain token browsers send. Leave weighted or repeated headers alone.
+pub fn accepts_gzip(head: [u8]) -> bool {
+    let value = only(head, "accept-encoding") ?? { return false }
+    if value.contains(";") { return false }
+    for part in value.split(",") {
+        if lower(bp.rs.trim(part)) == "gzip" { return true }
+    }
+    false
+}
+
 /// A header's (first) value as text ("" when it's missing or not text).
 priv fn value(head: [u8], name: str) -> str {
     let every = all(head, name)

@@ -7,6 +7,7 @@ namespace web
 pub bundle Web = {
     bp.Sys,
     web.page.C,
+    web.page.Gzip.Live,
     web.act.Runs.Live,
     web.crew.Bell.None,
     web.crew.Crew.Live,
@@ -24,6 +25,7 @@ pub bundle Web = {
 pub bundle Testing = {
     bp.Testing,
     web.page.C,
+    web.page.Gzip.Live,
     web.act.Runs.Live,
     web.crew.Bell.None,
     web.crew.Crew.Live,

@@ -86,7 +86,16 @@ pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { 
         if meta.route_id == FILE { return .Reply(typed(kinds[0], .Text(front.clone()))) }
         if meta.route_id > FILE && meta.route_id != http.NO_ROUTE {
             let i = (meta.route_id - FILE).to_u64()
-            return .Reply(typed(kinds[i], .Bytes(web.page.body(i).into_vec())))
+            let kind = kinds[i]
+            if kind == web.page.JS || kind == web.page.CSS {
+                let reply = if web.auth.accepts_gzip(head_of(req)) {
+                    typed(kind, .Bytes(web.page.compressed(i))).with_header("content-encoding", "gzip")
+                } else {
+                    typed(kind, .Bytes(web.page.body(i).into_vec()))
+                }
+                return .Reply(reply.with_header("vary", "Accept-Encoding"))
+            }
+            return .Reply(typed(kind, .Bytes(web.page.body(i).into_vec())))
         }
         .Reply(ready(meta, req))
     }
