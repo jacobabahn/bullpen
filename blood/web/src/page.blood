@@ -8,7 +8,7 @@
 namespace web.page
 
 const HTML: str = "text/html; charset=utf-8"
-const JS: str = "text/javascript; charset=utf-8"
+pub const JS: str = "text/javascript; charset=utf-8"
 pub const CSS: str = "text/css; charset=utf-8"
 pub const SVG: str = "image/svg+xml"
 const PNG: str = "image/png"
@@ -94,6 +94,26 @@ pub fn body(which: u64) -> std.bytes.Bytes needs { web.Web } {
     if which > 0 { return bytes }
     let text = bytes.into_str_lossy()
     std.bytes.Bytes.from_vec(std.bytes.of_str(text.replace("{{version}}", version())))
+}
+
+/// Only the embedded scripts and styles, keyed by their index in FILES. Each is compressed
+/// on its first request for gzip, outside the lock shared by the server's lanes.
+pub shareable service Gzip default Gzip.Live {
+    fn get(i: u64) -> Option<Vec<u8>>;
+    fn keep(i: u64, bytes: Vec<u8>);
+}
+
+pub layer Gzip.Live: Gzip {
+    let kept: std.sync.Mutex<Map<u64, Vec<u8>>> = std.sync.Mutex.new(Map.new())
+    fn get(i: u64) -> Option<Vec<u8>> { kept.with { mut m => m.lookup(i) } }
+    fn keep(i: u64, bytes: Vec<u8>) { kept.with { mut m => m.insert(i, bytes.clone()) } }
+}
+
+pub fn compressed(i: u64) -> Vec<u8> needs { web.Web } {
+    if Gzip.get(i) is .Some(bytes) { return bytes }
+    let bytes = std.compress.gzip.compress_level(body(i).view_of(), 3)
+    Gzip.keep(i, bytes)
+    bytes
 }
 
 /// The version of the page this program serves: another only when a file of page/ is.
