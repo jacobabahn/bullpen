@@ -373,20 +373,55 @@ class NewsTest(BullpenTest):
         self.assertEqual((self.typed(), self.enters()), ([("blk1", "Look at this")], enters))
         self.assertEqual(outbox.read_text(), "And then this\nCame meanwhile\n")
 
-    def test_a_gone_coordinators_news_stays_until_a_live_one_has_it(self):
-        self.bp("up")
-        gone = next((self.tmp / "state" / "repos").iterdir()) / "outbox-c9.txt"
-        live = gone.with_name("outbox-c1.txt")
-        gone.write_text("Look at this\nAnd then this\n")
-        live.write_text("Older\n")
-        live.chmod(0o444)
+    def hand_over_partway(self, gone="outbox-c9.txt"):
+        """Two lines of a gone coordinator's, in c1's outbox already and not in c2's, whose write
+        failed. c2's block, and the outboxes' folder."""
+        other = self.two_coordinators()
+        d = next((self.tmp / "state" / "repos").iterdir())
+        (d / gone).write_text("Look at this\nAnd then this\n")
+        theirs = d / "outbox-c2.txt"
+        theirs.write_text("Older\n")
+        theirs.chmod(0o444)
+        before = len(self.typed())
         self.bp("_flush", ok=False)
-        self.assertEqual(gone.read_text(), "Look at this\nAnd then this\n")
-        live.chmod(0o644)
-        live.write_text("Older\nLook at this\nAnd then this\n")
+        self.assertEqual(self.typed()[before:], [])
+        for f in (d / gone, d / "outbox-c1.txt"):
+            self.assertEqual([l.split("\x17")[-1] for l in f.read_text().splitlines()], ["Look at this", "And then this"])
+        theirs.chmod(0o644)
+        return other, d
+
+    def typed_to(self, block):
+        return [t for b, t in self.typed() if b == block]
+
+    def test_a_gone_coordinators_news_stays_until_every_live_one_has_it(self):
+        other, d = self.hand_over_partway()
         self.bp("_flush")
-        self.assertEqual([t for _, t in self.typed()], ["Older", "Look at this", "And then this"])
-        self.assertFalse(gone.exists())
+        self.assertEqual(self.typed_to("blk1"), ["Look at this", "And then this"])
+        self.assertEqual(self.typed_to(other), ["Older", "Look at this", "And then this"])
+        self.assertEqual(list(d.glob("outbox*.txt")), [])
+
+    def test_a_hand_over_done_again_after_more_news_came_tells_each_line_once(self):
+        other, d = self.hand_over_partway("outbox.txt")
+        with (d / "outbox.txt").open("a") as f:
+            f.write("Came meanwhile\n")
+        self.bp("_flush")
+        self.assertEqual(self.typed_to("blk1"), ["Look at this", "And then this", "Came meanwhile"])
+        self.assertEqual(self.typed_to(other), ["Older", "Look at this", "And then this", "Came meanwhile"])
+
+    def half_handed_copy_goes_too(self, gone):
+        other, d = self.hand_over_partway(gone)
+        (self.fake / "alive" / "blk1").unlink()
+        with (d / gone).open("a") as f:
+            f.write("Came meanwhile\n")
+        self.bp("_flush")
+        self.assertEqual(self.typed_to(other), ["Older", "Look at this", "And then this", "Came meanwhile"])
+        self.assertEqual(list(d.glob("outbox*.txt")), [])
+
+    def test_a_half_handed_copy_handed_on_first_is_told_once(self):
+        self.half_handed_copy_goes_too("outbox-c9.txt")
+
+    def test_a_half_handed_copy_handed_on_last_is_told_once(self):
+        self.half_handed_copy_goes_too("outbox-c0.txt")
 
     def test_a_new_watcher_looks_at_what_the_last_one_left(self):
         self.stop_partway()

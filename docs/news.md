@@ -114,9 +114,11 @@ something twice, while a dropped line of news is still in `news.log` (`bullpen n
 shows it). What `bullpen say` left waiting isn't logged there, so say it again if it
 didn't come.
 
-A gone coordinator's lines are added to each live one's outbox before its own is removed. A
-hand-over stopped between the two is done again, and passes over an outbox that has the
-lines already.
+A gone coordinator's lines are added to each live one's outbox before they are taken out of
+its own. Each is given an ID in the gone one's outbox first, and keeps it in every outbox it
+goes to until it's typed (without it). So a hand-over stopped partway is done again, and adds
+to an outbox only the lines whose ID isn't there, whatever news came since, and also when a
+coordinator that had them has gone in the meantime.
 
 News is added to an outbox while a delivery takes lines out of it, so each change to one
 holds `outbox.lock` beside the tasks, for that change alone and never while a line is typed.

@@ -447,10 +447,17 @@ priv fn replace_first(path: str, n: u64, with: [str]) needs { bp.Sys } fails { b
     write_lines(path, now)?
 }
 
-/// Add these to the outbox, unless a hand-over stopped partway has already.
-priv fn hand_over(lines: [str], path: str) needs { bp.Sys } fails { bp.Fail } {
-    if "\n${as_text(lines_of(path)?)}".contains("\n${as_text(lines)}") { return }
-    add_lines(path, lines)?
+priv fn hand_over(repo: bp.repo.Repo, gone: str, live: [Vec<bp.json.Field>]) needs { bp.Sys } fails { bp.Fail } {
+    let lines = lines_of(gone)?
+    let seen = lines.len()
+    lines.retain { l => !cmd.news.enter.marked(l) }
+    lines = cmd.news.handed.with_ids(lines, "${std.sys.Process.pid()}-${std.sys.Clock.wall().ns}")
+    replace_first(gone, seen, lines)?
+    for c in live {
+        let path = outbox_path(repo, bp.json.s(c, "id"))
+        add_lines(path, cmd.news.handed.missing(lines, lines_of(path)?))?
+    }
+    replace_first(gone, lines.len(), [])?
 }
 
 priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fail } {
@@ -463,13 +470,7 @@ priv fn deliver_alone(repo: bp.repo.Repo) -> bool needs { bp.Sys } fails { bp.Fa
     if live.is_empty() { return false }
     for path in files {
         if to_a_live_one(path, live) { continue }
-        let lines = lines_of(path)?
-        let seen = lines.len()
-        lines.retain { l => !cmd.news.enter.marked(l) }
-        if !lines.is_empty() {
-            for c in live { hand_over(lines, outbox_path(repo, bp.json.s(c, "id")))? }
-        }
-        replace_first(path, seen, [])?
+        hand_over(repo, path, live)?
     }
     let done = true
     for c in live {
@@ -501,7 +502,7 @@ priv fn to_a_live_one(path: str, live: [Vec<bp.json.Field>]) -> bool {
 /// its composer isn't free; fails when one couldn't be typed.
 priv fn type_all(repo: bp.repo.Repo, agent: cmd.host.Agent, path: str) -> bool needs { bp.Sys } fails { bp.Fail } {
     for line in lines_of(path)? {
-        let message = std.text.replace(line, LINE_BREAK, "\n")
+        let message = std.text.replace(cmd.news.handed.plain(line), LINE_BREAK, "\n")
         if queues(agent) {
             let since = std.sys.Clock.wall().ns / 1000000
             replace_first(path, 1, [cmd.news.enter.mark_queued(line)])?

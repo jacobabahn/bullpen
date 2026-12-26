@@ -18,7 +18,7 @@ pub fn marked(line: str) -> bool { line.starts_with(WAITS_ON_ENTER) || line.star
 pub fn unentered(line: str) -> Option<str> {
     if line.starts_with(WAITS_ON_ENTER) {
         let rest: view str = line[WAITS_ON_ENTER.len()..]
-        .Some(rest.to_owned())
+        .Some(cmd.news.handed.plain(rest))
     } else {
         .None
     }

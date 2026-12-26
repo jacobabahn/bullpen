@@ -1,0 +1,43 @@
+/// A gone coordinator's waiting lines, handed to the live ones. Each gets an ID in the gone one's
+/// outbox before it's added to another, and keeps it there, so a hand-over stopped partway and
+/// done again adds only the lines an outbox hasn't got (docs/news.md).
+namespace cmd.news.handed
+
+priv const ID: str = "\x17"
+
+pub fn plain(line: str) -> str {
+    if !line.starts_with(ID) { return "$line" }
+    let rest: view str = line[ID.len()..]
+    let end = rest.find(ID) ?? { return "$line" }
+    let text: view str = rest[end + ID.len()..]
+    text.to_owned()
+}
+
+pub fn id_of(line: str) -> Option<str> {
+    let at = line.find(ID) ?? { return .None }
+    let rest: view str = line[at + ID.len()..]
+    let end = rest.find(ID) ?? { return .None }
+    let id: view str = rest[..end]
+    .Some(id.to_owned())
+}
+
+pub fn with_ids(lines: [str], batch: str) -> Vec<str> {
+    let out: Vec<str> = []
+    for i in 0..lines.len() {
+        if id_of(lines[i]) is .Some(_) { out.push(lines[i].clone()) } else { out.push("$ID$batch-$i$ID${lines[i]}") }
+    }
+    out
+}
+
+pub fn missing(lines: [str], there: [str]) -> Vec<str> {
+    let ids: Vec<str> = []
+    for l in there {
+        if id_of(l) is .Some(id) { ids.push(id) }
+    }
+    let out: Vec<str> = []
+    for l in lines {
+        if id_of(l) is .Some(id) && ids.contains(id) { continue }
+        out.push(l.clone())
+    }
+    out
+}

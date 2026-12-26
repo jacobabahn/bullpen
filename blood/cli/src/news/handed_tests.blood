@@ -1,0 +1,17 @@
+/// Tests of handed.blood: a line's ID, and what an outbox hasn't got.
+namespace cmd.news.handed
+
+test "a line keeps its ID as it's handed on" {
+    let lines = with_ids(["a", "b"], "x")
+    assert plain(lines[0]) == "a"
+    assert plain("a") == "a"
+    assert id_of("a") is .None
+    assert with_ids(lines, "y") == lines
+    assert id_of(cmd.news.enter.mark(lines[1])) == .Some("x-1")
+}
+
+test "only the lines an outbox hasn't got are missing from it" {
+    let lines = with_ids(["a", "b", "a"], "x")
+    assert missing(lines, ["a", "b"]) == lines
+    assert missing(lines, ["older", lines[0].clone(), lines[1].clone(), "newer"]) == [lines[2].clone()]
+}
