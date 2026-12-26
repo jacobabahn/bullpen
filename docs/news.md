@@ -66,19 +66,19 @@ old news is never printed again.
 
 ## A line typed whose Enter failed
 
-On Rex 1.0.1, Rex types a line and presses Enter in two steps (`rex send`, then `rex send-key
-enter`); a Rex with `rex send --submit` does both as one, so only the first case below can
-happen there ([Rex](rex.md#typing-into-a-pane)). When the first fails, nothing was typed: the line stays in the outbox, with those
-after it, and is typed again later. When only Enter fails, the line is in the
-coordinator's input box already, and it is never typed again: it waits at the head of
-the outbox, marked as typed (news that comes meanwhile goes after it, and a marked line
-is never typed), and the watcher's next round (a few seconds on) presses Enter if the box
-holds that line and nothing else. That is compared without blanks, since the box wraps a
-long line where it likes and a diff after a line has line breaks. If the box holds
-anything else, or is empty (you sent the line, or cleared it), Enter isn't pressed and the
-line is dropped: what's in the box is yours, and holds the news after it as a draft does.
-That includes a line Claude Code shows folded, as `[Pasted text #1 +12 lines]`: it isn't
-the line's words, so it waits there for you.
+On Rex 1.0.1, Rex types a line and presses Enter in two steps (`rex send`, then `rex
+send-key enter`); a Rex with `rex send --submit` does both as one, so only the first case
+below can happen there ([Rex](rex.md#typing-into-a-pane)). When the first fails, nothing was
+typed: the line stays in the outbox, with those after it, and is typed again later. When
+only Enter fails, the line is in the coordinator's input box already, and it is never typed
+again: it waits at the head of the outbox, marked as typed (news that comes meanwhile goes
+after it, and a marked line is never typed), and the watcher's next round (a few seconds on)
+presses Enter if the box holds that line and nothing else. That is compared without blanks,
+since the box wraps a long line where it likes and a diff after a line has line breaks. If
+the box holds anything else, or is empty (you sent the line, or cleared it), Enter isn't
+pressed and the line is dropped: what's in the box is yours, and holds the news after it as
+a draft does. That includes a line Claude Code shows folded, as `[Pasted text #1 +12
+lines]`: it isn't the line's words, so it waits there for you.
 
 It presses Enter rather than leaving the line for you because news is for the
 coordinator, which often works with nobody watching: a line left in its box would hold
@@ -93,9 +93,10 @@ waiting while the box can't be read, and while Enter hasn't emptied the box.
 ## A delivery stopped partway
 
 A delivery can be stopped at any moment: `bullpen up` replaces the watcher, and closing its
-pane can end the `_flush` it started, or you press Ctrl-C. So a line stays in the outbox until it has gone, and the next delivery goes on with the rest, in order,
-before any that came meanwhile. A new watcher makes `<state>/outbox` when any outbox has
-lines, since the round that was stopped had taken that mark away.
+pane can end the `_flush` it started, or you press Ctrl-C. So a line stays in the outbox
+until it has gone, and the next delivery goes on with the rest, in order, before any that
+came meanwhile. A new watcher makes `<state>/outbox` when any outbox has lines, since the
+round that was stopped had taken that mark away.
 
 The line in hand may have gone or not, and nothing can tell for sure. It isn't sent twice:
 it is marked in the outbox just before it is sent, and what the next delivery does depends
