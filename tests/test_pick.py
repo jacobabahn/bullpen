@@ -136,7 +136,9 @@ class PickTest(BullpenTest):
             while not seen.endswith(b"H") or b"jump to>" not in seen:  # drawn: ready for a key
                 r, _, _ = select.select([master], [], [], 10)
                 self.assertTrue(r, f"the picker drew nothing: {seen!r}")
-                seen += os.read(master, 65536)
+                chunk = os.read(master, 65536)  # the picker closed: an error on Linux, no bytes on a Mac
+                self.assertTrue(chunk, f"the picker closed: {seen!r}")
+                seen += chunk
             seen = b""
             os.write(master, k.encode())
             time.sleep(0.1)  # an arrow's bytes, not esc then letters

@@ -504,9 +504,12 @@ class TourTest(unittest.TestCase):
                 r, _, _ = select.select([master], [], [], 10)
                 self.assertTrue(r, f"the stepper drew nothing: {seen!r}")
                 try:
-                    seen += os.read(master, 65536)
-                except OSError:
+                    chunk = os.read(master, 65536)
+                except OSError:  # the stepper closed: an error on Linux, no bytes on a Mac
                     break
+                if not chunk:
+                    break
+                seen += chunk
             screens.append(re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", seen.decode(errors="replace")))
             if k is None:
                 break

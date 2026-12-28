@@ -602,9 +602,12 @@ class BullpenTest(unittest.TestCase):
             out = b""
             while select.select([fd], [], [], 0.2)[0]:
                 try:
-                    out += os.read(fd, 4096)
-                except OSError:
+                    chunk = os.read(fd, 4096)
+                except OSError:  # its other end closed: an error on Linux, no bytes on a Mac
                     break
+                if not chunk:
+                    break
+                out += chunk
             return out.decode()
         return read
 

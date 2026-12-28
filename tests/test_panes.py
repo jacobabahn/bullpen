@@ -324,9 +324,12 @@ class BackgroundTest(PanesBase):
         out = b""
         while select.select([main], [], [], 0.2)[0]:
             try:
-                out += os.read(main, 4096)
-            except OSError:
+                chunk = os.read(main, 4096)
+            except OSError:  # its other end closed: an error on Linux, no bytes on a Mac
                 break
+            if not chunk:
+                break
+            out += chunk
         os.close(main)
         self.assertEqual(p.returncode, 0, p.stderr)
         return out.decode().replace("\r\n", "\n")
