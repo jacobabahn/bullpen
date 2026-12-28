@@ -1,0 +1,45 @@
+/// The last version of each agent's program bullpen was checked against, for doctor's line on
+/// each agent (versions). Kept by hand: docs/doctor.md (The versions checked) says what counts
+/// as a check and how to record one. Only the last check is kept, whichever way it went.
+namespace cmd.doctor.checked
+
+pub struct Checked {
+    pub agent: bp.task.AgentKind
+    /// as the program's `--version` has it; None when no check of it all is on record
+    pub version: Option<str> = .None
+    /// what didn't work, in a few words; None when it passed
+    pub problems: Option<str> = .None
+    /// the day of the check, and where it's written up
+    pub from: str
+}
+
+pub const CHECKED: [Checked; 4] = [
+    Checked {
+        agent: .Claude,
+        from: "no check of it all on record: 2.1.325 to 2.1.334 were each seen for one part alone",
+    },
+    Checked {
+        agent: .Agy,
+        version: .Some("1.5.27"),
+        from: "2026-12-09, docs/antigravity.md (What has been tried)",
+    },
+    Checked {
+        agent: .OpenCode,
+        version: .Some("2.5.1"),
+        from: "2026-12-09, docs/opencode.md (What has been tried)",
+    },
+    Checked {
+        agent: .Codex,
+        version: .Some("0.180.0"),
+        problems: .Some("workers and reviewers can't register"),
+        from: "2026-12-26, docs/doctor.md (The versions checked)",
+    },
+]
+
+pub fn of(agent: bp.task.AgentKind) -> Checked {
+    let table: [Checked] = CHECKED
+    for c in table {
+        if c.agent == agent { return c.clone() }
+    }
+    Checked { agent, from: "" }
+}

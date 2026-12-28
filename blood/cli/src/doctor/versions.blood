@@ -1,0 +1,128 @@
+/// doctor's line for each agent the settings use, by its program's name: is the version
+/// installed newer than the last one bullpen was checked against (checked)? That's a
+/// warning. A version that can't be told is neither a warning nor a failure.
+namespace cmd.doctor.versions
+
+priv const KEYS: [str; 5] = ["coordinator_cmd", "worker", "reviewer", "tour", "chief_cmd"]
+
+/// Seconds a program has to say its version.
+priv const WITHIN: u64 = 3
+
+@derive(Eq)
+pub struct Version {
+    pub nums: (u64, u64, u64)
+    /// "alpha.2" of 0.181.0-alpha.2; "" for a release
+    pub pre: str
+}
+
+pub fn Version.text(v: Version) -> str {
+    let nums = "${v.nums.0}.${v.nums.1}.${v.nums.2}"
+    if v.pre.is_empty() { nums } else { "$nums-${v.pre}" }
+}
+
+/// The version in what `--version` says ("codex-cli 0.181.0-alpha.2"). None for 0.0.0 too: a
+/// build from source, which says nothing of where it stands.
+pub fn version_of(said: str) -> Option<Version> {
+    let nums = cmd.doctor.news.version_in(said)?
+    if nums == (0, 0, 0) { return .None }
+    let plain = "${nums.0}.${nums.1}.${nums.2}"
+    let from = (said.find(plain) ?? { return .Some(Version { nums, pre: "" }) }) + plain.len()
+    if from >= said.len() || said.byte(from) != '-' { return .Some(Version { nums, pre: "" }) }
+    let end = from + 1
+    while end < said.len() && in_pre(said.byte(end)) { end += 1 }
+    .Some(Version { nums, pre: said[from + 1..end].clone() })
+}
+
+priv fn in_pre(b: u8) -> bool {
+    std.text.is_ascii_digit(b) || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '.' || b == '-'
+}
+
+/// As semver orders them: 0.180.0 < 0.181.0-alpha.2 < 0.181.0-alpha.10 < 0.181.0.
+pub fn newer(a: Version, b: Version) -> bool {
+    if a.nums != b.nums { return a.nums > b.nums }
+    if a.pre.is_empty() || b.pre.is_empty() { return a.pre.is_empty() && !b.pre.is_empty() }
+    let xs = a.pre.split(".")
+    let ys = b.pre.split(".")
+    for i in 0..std.num.min(xs.len(), ys.len()) {
+        if xs[i] == ys[i] { continue }
+        let x = cmd.doctor.tools.version_num(xs[i])
+        let y = cmd.doctor.tools.version_num(ys[i])
+        if x is .Some(m) {
+            return if y is .Some(n) { m > n } else { false }
+        }
+        return y is .Some(_) || std.text.cmp(xs[i], ys[i]) == .Greater
+    }
+    xs.len() > ys.len()
+}
+
+/// What `program --version` prints, asked once a run; "" when it fails or takes too long.
+pub fn said_by(program: str) -> str needs { bp.Sys } {
+    let key = "doctor.versions.$program"
+    if bp.Mem.get(key) is .Some(.Str(t)) { return "$t" }
+    let ask = std.sys.command(program)
+    std.sys.arg(mut ask, "--version")
+    let said: str = match (try bp.proc.quiet(move ask, WITHIN)) {
+        .Ok(d) => if d.ok() { d.stdout.clone() } else { "" },
+        .Err(_) => "",
+    }
+    let _ = bp.Mem.swap(key, .Some(.Str(said.clone())))
+    said
+}
+
+/// The programs the settings run this agent with.
+priv fn programs(cfg: [bp.json.Field], agent: bp.task.AgentKind) -> Vec<str> {
+    let out: Vec<str> = []
+    for key in KEYS {
+        let argv = bp.json.strs(cfg, key)
+        if agent.runs(argv) && !out.contains(argv[0]) { out.push(argv[0].clone()) }
+    }
+    out
+}
+
+pub fn used(cfg: [bp.json.Field], agent: bp.task.AgentKind) -> bool { !programs(cfg, agent).is_empty() }
+
+pub fn check(cfg: [bp.json.Field], agent: bp.task.AgentKind) -> (str, str) needs { bp.Sys } {
+    let state: str = "skip"
+    let texts: Vec<str> = []
+    for p in programs(cfg, agent) {
+        let (s, text) = check_program(p, agent)
+        if s == "warn" || state == "skip" { state = s }
+        if !texts.contains(text) { texts.push(text) }
+    }
+    (state, std.text.join(texts, "; "))
+}
+
+priv fn check_program(program: str, agent: bp.task.AgentKind) -> (str, str) needs { bp.Sys } {
+    let .Some(exe) = bp.proc.which(program) else { return ("skip", "$program isn't on PATH") }
+    let .Some(have) = version_of(said_by(exe)) else {
+        return ("skip", "can't tell the version from `$program --version`")
+    }
+    verdict(cmd.doctor.checked.of(agent), have)
+}
+
+/// What to say of the version installed, by the last one checked.
+pub fn verdict(last: cmd.doctor.checked.Checked, have: Version) -> (str, str) {
+    let mine = "${last.agent.title()} ${have.text()}"
+    let .Some(checked) = last.version else {
+        return ("ok", "$mine; no version has had a full check")
+    }
+    let .Some(then) = version_of(checked) else { return ("skip", "$mine; can't read the version checked ($checked)") }
+    let is_newer = newer(have, then)
+    let state = if is_newer { "warn" } else { "ok" }
+    if last.problems is .Some(what) {
+        return (state, if have == then {
+            "$mine was checked and has known problems: $what"
+        } else if is_newer {
+            "$mine hasn't been checked; the last checked, $checked, has known problems: $what"
+        } else {
+            "$mine; the last checked, $checked, has known problems: $what"
+        })
+    }
+    (state, if have == then {
+        "$mine, the last version checked"
+    } else if is_newer {
+        "$mine hasn't been checked; last good was $checked"
+    } else {
+        "$mine; last good was $checked"
+    })
+}

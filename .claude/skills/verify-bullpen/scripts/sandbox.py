@@ -62,6 +62,7 @@ echo "verify-bullpen's tailscale: nothing to do for $*" >&2
 exit 1
 """
 NO_AGENT = """#!/bin/sh
+if [ "$*" = "--version" ]; then exit 1; fi  # doctor asks every agent it uses
 echo "$(basename "$0") $*" >> "$FAKE_DIR/refused.log"
 echo "verify-bullpen: no real $(basename "$0") in a sandbox: $*" >&2
 exit 1

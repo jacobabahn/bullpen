@@ -39,9 +39,18 @@ def screen(name):
     return (SCREENS / name).read_bytes().decode()
 
 
+def fake_opencode(test):
+    """An `opencode` on PATH that only says its version, as doctor asks: never the person's."""
+    program = test.fake / "opencode"
+    program.write_text("#!/bin/sh\necho 'opencode v2.5.1'\n")
+    program.chmod(0o755)
+    test.env["PATH"] = f"{test.fake}:{test.env['PATH']}"
+
+
 class OpenCodeTest(BullpenTest):
     def setUp(self):
         super().setUp()
+        fake_opencode(self)
         self.bp("config", "--agent", "opencode")
 
     def coordinator_run(self):
@@ -279,6 +288,7 @@ class OpenCodeTest(BullpenTest):
 class OpenCodePromptsTest(BullpenTest):
     def setUp(self):
         super().setUp()
+        fake_opencode(self)
         self.bp("config", "--agent", "opencode")
         self.tid = self.start_task()
         self.blk = self.block(self.tid)
@@ -370,6 +380,7 @@ class OpenCodeSteerTest(BullpenTest):
 
     def setUp(self):
         super().setUp()
+        fake_opencode(self)
         self.bp("config", "--agent", "opencode")
         self.tid = self.start_task()
         t = self.show(self.tid)
@@ -435,6 +446,7 @@ class OpenCodeLimitTest(BullpenTest):
 
     def setUp(self):
         super().setUp()
+        fake_opencode(self)
         self.bp("config", "--agent", "opencode")
 
     def limit_file(self):
@@ -575,6 +587,7 @@ class OpenCodeRestartTest(BullpenTest):
         return json.loads(self.bp("config", "--json").stdout)["coordinators"]
 
     def test_doctor_says_when_rex_wont_bring_them_back(self):
+        fake_opencode(self)
         _, lines = self.doctor()
         self.assertEqual(lines["restarts"], ("--", "no agent here runs opencode"))
         self.bp("config", "--agent", "opencode")

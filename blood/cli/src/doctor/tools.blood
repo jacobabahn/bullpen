@@ -13,7 +13,7 @@ pub struct RexVersion {
 /// preview.26: `--env` on run, split and new (docs/doctor.md). A release sorts after its previews.
 pub const REX_MIN: RexVersion = RexVersion { major: 0, minor: 1, patch: 0, preview: 26 }
 
-priv fn version_num(s: str) -> Option<u64> {
+pub fn version_num(s: str) -> Option<u64> {
     if s.is_empty() { return .None }
     for i in 0..s.len() {
         let b = s.byte(i)

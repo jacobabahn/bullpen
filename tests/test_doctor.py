@@ -4,6 +4,8 @@ import json
 import os
 import re
 import shutil
+import subprocess
+import time
 import unittest
 
 from support import setUpModule, tearDownModule, sh, BullpenTest  # a temp folder for each module
@@ -93,6 +95,63 @@ class DoctorTempTest(BullpenTest):
         self.healthy()
         _, lines = self.doctor()
         self.assertEqual(lines["temp"][0], "--")
+
+
+class DoctorVersionsTest(BullpenTest):
+    """doctor's line for each agent the settings use: its version against the last one checked."""
+
+    def setUp(self):
+        super().setUp()
+        self.healthy()
+
+    def agent(self, name, body):
+        f = self.fake / name
+        f.write_text(f"#!/bin/sh\n{body}\n")
+        f.chmod(0o755)
+
+    def test_a_newer_version_warns_and_doctor_still_passes(self):
+        self.agent("opencode", "echo 'opencode v999.0.0'")
+        self.set_commands(worker=["opencode"])
+        p, lines = self.doctor()
+        self.assertEqual(lines["opencode"][0], "WARN")
+        self.assertRegex(lines["opencode"][1], r"^OpenCode 999\.0\.0 hasn't been checked; last good was \d+\.\d+\.\d+$")
+        self.assertEqual((p.returncode, p.stdout.splitlines()[-1]), (0, "All good."))
+        self.assertNotIn("problem", self.bp("up").stdout)
+
+    def test_an_agent_no_command_runs_has_no_line_and_isnt_run(self):
+        self.agent("codex", f"touch {self.tmp / 'ran'}; echo 'codex-cli 999.0.0'")
+        _, lines = self.doctor()
+        self.assertIn("claude", lines)
+        self.assertFalse({"codex", "agy", "opencode"} & set(lines))
+        self.assertFalse((self.tmp / "ran").exists())
+
+    def test_a_version_that_cant_be_told_is_no_warning(self):
+        self.set_commands(worker=["opencode"])
+        for body in ("echo hello", "echo 999.0.0; exit 1", "echo 999.0.0 >&2", "printf '\\377\\376'"):
+            self.agent("opencode", body)
+            p, lines = self.doctor()
+            self.assertEqual(lines["opencode"], ("--", "can't tell the version from `opencode --version`"), body)
+            self.assertEqual(p.returncode, 0, p.stdout)
+
+    def test_a_missing_program_is_left_to_the_agents_line(self):
+        self.set_commands(worker=[str(self.tmp / "gone" / "opencode")])
+        _, lines = self.doctor()
+        self.assertEqual(lines["agents"][0], "FAIL")
+        self.assertEqual(lines["opencode"][0], "--")
+        self.assertTrue(lines["opencode"][1].endswith("isn't on PATH"))
+
+    def test_a_program_that_hangs_is_stopped_and_asked_once(self):
+        self.bp("config", "--news", "wake")  # the news check wants claude's version too
+        self.agent("claude", f"echo x >> {self.tmp / 'asked'}; echo $$ > {self.tmp / 'pid'}; sleep 60")
+        began = time.monotonic()
+        p, lines = self.doctor()
+        self.assertLess(time.monotonic() - began, 30)
+        self.assertEqual(lines["claude"][0], "--")
+        self.assertEqual(p.returncode, 0, p.stdout)
+        self.assertEqual((self.tmp / "asked").read_text(), "x\n")
+        group = (self.tmp / "pid").read_text().strip()
+        left = subprocess.run(["ps", "-A", "-o", "pgid=,stat="], text=True, capture_output=True).stdout
+        self.assertEqual([l for l in left.splitlines() if l.split()[0] == group and "Z" not in l], [])
 
 
 class DoctorAllReposTest(BullpenTest):

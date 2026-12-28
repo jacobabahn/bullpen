@@ -1,0 +1,71 @@
+namespace cmd.doctor.versions
+
+priv fn v(text: str) -> Version { version_of(text) ?? bp.never("a version") }
+
+priv fn record(version: Option<str>, problems: Option<str>) -> cmd.doctor.checked.Checked {
+    cmd.doctor.checked.Checked { agent: .Codex, version: version.clone(), problems: problems.clone(), from: "a test" }
+}
+
+test "the version is read from each program's own words" {
+    assert v("2.1.358 (Claude Code)\n").text() == "2.1.358"
+    assert v("codex-cli 0.181.0-alpha.2\n").text() == "0.181.0-alpha.2"
+    assert v("opencode v2.5.1").text() == "2.5.1"
+    assert v("1.5.27+build.4").text() == "1.5.27"
+    for t in ["", "codex-cli", "0.181", "a.b.c", "opencode v0.0.0-dev-1623"] { assert version_of(t) is .None }
+}
+
+test "a pre-release is before its release and after the release before it" {
+    let order = ["0.180.0-alpha.1", "0.180.0", "0.181.0-alpha", "0.181.0-alpha.2", "0.181.0-alpha.10",
+        "0.181.0-beta.1", "0.181.0", "0.181.1", "0.1000.0", "1.0.0"]
+    for i in 0..order.len() {
+        for j in 0..order.len() { assert newer(v(order[i]), v(order[j])) == (i > j) }
+    }
+}
+
+test "only a version newer than the one that passed is a warning" {
+    let last = record(.Some("0.180.0"), .None)
+    assert verdict(last, v("0.181.0")) == ("warn", "Codex 0.181.0 hasn't been checked; last good was 0.180.0")
+    assert verdict(last, v("0.181.0-alpha.2")).0 == "warn"
+    assert verdict(last, v("0.180.0")) == ("ok", "Codex 0.180.0, the last version checked")
+    assert verdict(last, v("0.179.2")) == ("ok", "Codex 0.179.2; last good was 0.180.0")
+    assert verdict(last, v("0.180.0-alpha.1")).0 == "ok"
+}
+
+test "a version checked with known problems is never called good" {
+    let last = record(.Some("0.180.0"), .Some("it can't register"))
+    assert verdict(last, v("0.181.0")) ==
+        ("warn", "Codex 0.181.0 hasn't been checked; the last checked, 0.180.0, has known problems: it can't register")
+    assert verdict(last, v("0.180.0")) ==
+        ("ok", "Codex 0.180.0 was checked and has known problems: it can't register")
+    assert verdict(last, v("0.179.0")) ==
+        ("ok", "Codex 0.179.0; the last checked, 0.180.0, has known problems: it can't register")
+}
+
+test "with no check on record there's nothing to warn of" {
+    assert verdict(record(.None, .None), v("9.0.0")) == ("ok", "Codex 9.0.0; no version has had a full check")
+}
+
+test "every agent has one record, whose version can be read" {
+    for agent in bp.task.ALL_AGENTS {
+        let n: u64 = 0
+        for i in 0..cmd.doctor.checked.CHECKED.len() {
+            let c = cmd.doctor.checked.CHECKED[i].clone()
+            if c.agent != agent { continue }
+            n += 1
+            assert !c.from.is_empty()
+            if c.version is .Some(text) { assert v(text).text() == text } else { assert c.problems is .None }
+        }
+        assert n == 1
+    }
+}
+
+test "an agent is used when any of the commands runs it" {
+    let cfg = [
+        bp.json.of("coordinator_cmd", bp.json.of_strs(["claude"])),
+        bp.json.of("worker", bp.json.of_strs(["/opt/bin/codex", "--no-alt-screen"])),
+        bp.json.of("reviewer", bp.json.of_strs(["codex"])),
+    ]
+    assert used(cfg, .Claude) && used(cfg, .Codex)
+    assert !used(cfg, .Agy) && !used(cfg, .OpenCode)
+    assert programs(cfg, .Codex) == ["/opt/bin/codex", "codex"]
+}

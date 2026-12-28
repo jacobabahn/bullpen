@@ -32,11 +32,7 @@ pub fn version_in(text: str) -> Option<(u64, u64, u64)> {
 priv fn too_old(repo: bp.repo.Repo) -> Option<str> needs { bp.Sys } {
     if !cmd.news.hook.claude(repo) { return .None } // another program's version says nothing
     let program = cmd.news.hook.program(repo) ?? { return .None }
-    let said = match (try bp.proc.run([program, "--version"], false)) {
-        .Ok(d) => d,
-        .Err(_) => return .None,
-    }
-    let v = version_in(said.stdout) ?? { return .None }
+    let v = version_in(cmd.doctor.versions.said_by(bp.proc.which(program) ?? program)) ?? { return .None }
     if !(v < CLAUDE_AT_LEAST) { return .None }
     let (a, b, c) = CLAUDE_AT_LEAST
     .Some("Claude Code ${v.0}.${v.1}.${v.2} is older than $a.$b.$c, the version the hook was checked on: update it")

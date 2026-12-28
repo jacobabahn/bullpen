@@ -17,6 +17,15 @@ isn't a failure). It checks:
   can't tell what it may read
 - the programs in the coordinator, worker and reviewer commands (Claude Code's
   `claude`, unless you changed them) are on PATH
+- each agent those commands, `tour` and `chief_cmd` run (`claude`, `agy`, `opencode`,
+  `codex`: a line each, none for an agent they don't run) isn't newer than the last
+  version bullpen was checked against. A newer one is a warning: "Codex 0.181.0 hasn't been
+  checked; last good was 0.180.0", or, when the last one checked didn't pass, that it has
+  known problems and which. The same version or an older one isn't a warning. It asks
+  `<program> --version` and waits 3 seconds at most; a missing program, or a version it
+  can't read (0.0.0, a build from source, too), is `--`. A pre-release comes before its
+  release: 0.181.0-alpha.2 is newer than 0.180.0 and older than 0.181.0. See
+  [The versions checked](#the-versions-checked)
 - bullpen's command line (`bullpen`), the board (`board`) and
   [bullpen web](web.md)'s server (`web`) are each built from
   their source as it is now (by hash: see [Rebuilds](rebuilds.md)), or being rebuilt.
@@ -138,23 +147,49 @@ when news is `wake`, removed when it isn't) and a running worker's missing Stop 
 news hook from .claude/settings.local.json"), on stderr with `--json`, and it
 doesn't go with `--all-repos`.
 
-`bullpen up` runs the quick checks (not `gh` or the push remote, which need the
-network, nor `temp`, which sizes folders, nor the watcher, the coordinators and the news hook, which `up` sees to itself) and, if any fail, prints one
-line: "2 problems: run `bullpen doctor`". Doctor itself ends with the failed checks'
-names ("2 problems: keys, watcher."), and writes paths in your home folder with `~`.
+`bullpen up` runs the quick checks (not `gh` or the push remote, which need the network,
+nor the agents' versions, which run each program, nor `temp`, which sizes folders, nor the
+watcher, the coordinators and the news hook, which `up` sees to itself) and, if any fail,
+prints one line: "2 problems: run `bullpen doctor`". Doctor itself ends with the failed
+checks' names ("2 problems: keys, watcher."), and writes paths in your home folder with
+`~`.
+
+## The versions checked
+
+bullpen reads each agent's screens, session files and hooks, which any release can change.
+`blood/cli/src/doctor/checked.blood` records, for each agent, the last version bullpen was
+checked against. Update it by hand after a check of the whole agent: a worker, its reviewer
+and a coordinator, driven live as in "What has been tried" for
+[Antigravity](antigravity.md#what-has-been-tried) and
+[OpenCode](opencode.md#what-has-been-tried), or [Codex's first live
+check](codex.md#first-live-check). One feature seen on a version isn't a check of it, and
+neither are the tests, which use fakes.
+
+- `version`: what `--version` said, with its pre-release part.
+- `problems`: left out when it passed; else what doesn't work, in a few words. Doctor
+  never calls such a version good.
+- `from`: the day, and the page that says what was tried.
+
+Claude Code has no version there. Parts of bullpen name the version each was seen on (the news
+hook 2.1.325, some screens 2.1.326 to 2.1.334), but no check of it all is written down.
+
+Codex 0.180.0 was checked live on 2026-12-26 and didn't pass. With plain `codex` for every
+role, workers and reviewers share one Codex server and can't register, so their web chat is
+empty and a resumed worker starts a new conversation. A worker's Stop hook doesn't load either.
 
 ## Every repo at once
 
-`bullpen doctor --all-repos` checks every repository bullpen has state for (as
-`ls --all-repos` does, it works from anywhere, and leaves out a repo whose checkout is
-gone). The checks about the setup, which are the same for every repo (`rex`,
-`bullpen`, `board`, `web`, `blood`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under
-"Setup, for every repo". Then each repo gets its own (`gh`, `agents`, `config`,
-`setup`, `teardown`, `coordinators`, `copy`, `risk`, `news`, `workers`, `push`) under its name and folder. A repo whose
-board runs an older build shows up on its `coordinators` line, and one whose
-`config.json` doesn't parse is named by its state folder. The last line names each
-problem, a repo's as `repo/check`: "2 problems: keys, shop/coordinators." Two repos
-of the same name are told apart by the folders above them: `a/shop/push`, `b/shop/push`.
+`bullpen doctor --all-repos` checks every repository bullpen has state for (as `ls
+--all-repos` does, it works from anywhere, and leaves out a repo whose checkout is gone).
+The checks about the setup, which are the same for every repo (`rex`, `bullpen`, `board`,
+`web`, `blood`, `keys`, `watcher`, `state`, `temp`, `global`), run once, under "Setup, for
+every repo". Then each repo gets its own (`gh`, `agents`, its agents' versions, `config`,
+`setup`, `teardown`, `coordinators`, `copy`, `risk`, `news`, `workers`, `push`) under its
+name and folder. A repo whose board runs an older build shows up on its `coordinators`
+line, and one whose `config.json` doesn't parse is named by its state folder. The last
+line names each problem, a repo's as `repo/check`: "2 problems: keys, shop/coordinators."
+Two repos of the same name are told apart by the folders above them: `a/shop/push`,
+`b/shop/push`.
 
 Here the push remote is checked from local refs only, with no network: the remote's
 base branch as this checkout last saw it (its last fetch, or bullpen's last push to

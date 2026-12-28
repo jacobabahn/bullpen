@@ -1,7 +1,7 @@
 /// doctor: is everything bullpen needs in place?
 ///
 /// A check is a `Check`, its function in the module for its kind (tools, builds,
-/// in_rex, resume_rule, files, hooks, repo, news, workers), listed in `CHECKS` in doctor's order.
+/// versions, in_rex, resume_rule, files, hooks, repo, news, workers), listed in `CHECKS` in doctor's order.
 /// `about` says its name and when it runs, `run` runs it. Each returns (state, what it
 /// found): "ok", "fail" (with the fix in the text), "warn" (something to see to, that
 /// stops nothing) or "skip" (it doesn't apply, or can't be told). `doctor` runs them all; `up` runs those
@@ -15,6 +15,8 @@ priv enum Check {
     Rex
     Gh
     Agents
+    /// the version of an agent's program
+    Version(bp.task.AgentKind)
     Bullpen
     Board
     Web
@@ -37,8 +39,8 @@ priv enum Check {
 }
 
 /// The checks, in doctor's order.
-const CHECKS: [Check; 22] = [
-    .Rex, .Gh, .Agents, .Bullpen, .Board, .Web, .Blood, .Keys, .Watcher, .Restarts, .State, .Temp, .Global, .Config,
+const CHECKS: [Check; 26] = [
+    .Rex, .Gh, .Agents, .Version(.Claude), .Version(.Agy), .Version(.OpenCode), .Version(.Codex), .Bullpen, .Board, .Web, .Blood, .Keys, .Watcher, .Restarts, .State, .Temp, .Global, .Config,
     .Setup, .Teardown, .Coordinators, .Copy, .Risk, .News, .Workers, .Push,
 ]
 
@@ -58,6 +60,8 @@ priv fn about(c: Check) -> About {
         .Rex => About { name: "rex", shared: true },
         .Gh => About { name: "gh", slow: true },
         .Agents => About { name: "agents" },
+        // slow: it runs the program
+        .Version(agent) => About { name: agent.name(), slow: true },
         .Bullpen => About { name: "bullpen", shared: true },
         .Board => About { name: "board", shared: true },
         .Web => About { name: "web", shared: true },
@@ -95,6 +99,7 @@ priv fn run_check(
         .Rex => cmd.doctor.tools.check_rex()?,
         .Gh => cmd.doctor.tools.check_gh(place.repo)?,
         .Agents => cmd.doctor.tools.check_agents(cfg)?,
+        .Version(agent) => cmd.doctor.versions.check(cfg, agent),
         .Bullpen => cmd.doctor.builds.check_cli()?,
         .Board => cmd.doctor.builds.check_board()?,
         .Web => cmd.doctor.builds.check_web()?,
@@ -213,6 +218,7 @@ pub fn doctor_checks(place: Place, run: Run, mut asked: cmd.asked.Asked) -> Vec<
     for c in CHECKS {
         let a = about(c)
         if a.needs_dir && place.dir is .None { continue }
+        if c is .Version(agent) && !cmd.doctor.versions.used(cfg, agent) { continue }
         let wanted = match run {
             .Doctor => true,
             .Up => !a.slow,
