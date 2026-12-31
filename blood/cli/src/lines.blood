@@ -6,7 +6,7 @@ namespace cmd.lines
 /// Text on stderr, as it is.
 pub fn eprint(text: str) needs { bp.Sys } { let _ = try std.sys.Stdio.write_err_bytes(text) }
 
-pub fn eprintln(line: str) needs { bp.Sys } { std.sys.Stdio.eprintln(line) }
+pub fn eprintln(line: str) needs { bp.Sys } { bp.eprintln(line) }
 
 /// A line to an open file (a log), in one write.
 pub fn line_to(f: std.os.Fd, line: str) needs { bp.Sys } fails { std.sys.IoError } {

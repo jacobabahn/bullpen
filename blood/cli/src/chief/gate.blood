@@ -155,7 +155,7 @@ priv fn reason() -> str needs { bp.Sys } { if bp.Mem.get(REASON) is .Some(.Str(w
 
 priv fn logged(e: [bp.json.Field]) needs { bp.Sys } {
     let done = try cmd.chief.log.add(e.to_vec())
-    if done is .Err(err) { std.sys.Stdio.eprintln("bullpen: the chief's log wasn't written: $err") }
+    if done is .Err(err) { bp.eprintln("bullpen: the chief's log wasn't written: $err") }
 }
 
 /// Log that the act of entry e was refused: the failure saying so.

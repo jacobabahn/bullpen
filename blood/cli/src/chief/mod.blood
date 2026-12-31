@@ -71,7 +71,7 @@ pub fn started_here() -> bool needs { bp.Sys } { bp.files.exists(record_path()) 
 
 pub fn hear(repo: bp.repo.Repo, about: str, kind: cmd.news.kind.Kind, line: str) needs { bp.Sys } {
     let told = try cmd.news.chief.for_the_chief(repo, about, kind, line, [])
-    if told is .Err(e) { std.sys.Stdio.eprintln("bullpen: the chief wasn't told ($e): $line") }
+    if told is .Err(e) { bp.eprintln("bullpen: the chief wasn't told ($e): $line") }
 }
 
 pub fn ever() -> bool needs { bp.Sys } { started_here() || bp.files.exists("${bp.paths.default_state()}/chief.json") }

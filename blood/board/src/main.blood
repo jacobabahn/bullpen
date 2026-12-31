@@ -29,7 +29,7 @@ pub fn main() -> u8 {
 
 priv fn run(argv: Vec<str>, exe: Option<str>) -> i32 needs { bp.Threads } {
     let args = try { board.app.parse_args(argv)? } catch { e => {
-        std.sys.Stdio.eprintln("bullpen-board: $e")
+        bp.eprintln("bullpen-board: $e")
         return 2
     } }
     if args.render is .Some(path) { return render(args.clone(), path) }
@@ -212,7 +212,7 @@ priv fn render(args: board.app.Args, path: str) -> i32 needs { bp.Sys } {
         board.image.render_board(mut a, cols, theme, path)?
         0
     } catch { e => {
-        std.sys.Stdio.eprintln("bullpen-board: $e")
+        bp.eprintln("bullpen-board: $e")
         1
     } }
 }

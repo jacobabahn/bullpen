@@ -86,7 +86,7 @@ pub fn alive_from(json: str) -> Option<Vec<(str, str, bp.fleet.Asked)>> {
 /// Run mission control until it quits; `exe` is its own program.
 pub fn main(argv: Vec<str>, exe: Option<str>) -> i32 needs { bp.Threads } {
     let args = try { parse_args(argv)? } catch { e => {
-        std.sys.Stdio.eprintln("bullpen-board: $e")
+        bp.eprintln("bullpen-board: $e")
         return 2
     } }
     let was: Option<board.app.ExeId> = if exe is .Some(p) { board.app.ExeId.of(p) } else { .None }
@@ -239,7 +239,7 @@ priv fn render(mut m: board.mission.Mission, path: str, cols: Option<u16>, theme
         board.mission.look.render(mut m, wide, draw.cut.Cell { w: 16, h: 34 }, theme ?? draw.theme.Theme.dark(), path)?
         0
     } catch { e => {
-        std.sys.Stdio.eprintln("bullpen-board: $e")
+        bp.eprintln("bullpen-board: $e")
         1
     } }
 }

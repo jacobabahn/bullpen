@@ -24,7 +24,7 @@ pub fn look(repos: [bp.repo.Repo]) needs { bp.Sys } {
         for c in cmd.coordinators.coordinators(repo) {
             let done = try nudge(repo, c)
             if done is .Err(e) {
-                std.sys.Stdio.eprintln("bullpen: ${bp.json.s(c, "id")} wasn't reminded of the chief's message: $e")
+                bp.eprintln("bullpen: ${bp.json.s(c, "id")} wasn't reminded of the chief's message: $e")
             }
         }
     }

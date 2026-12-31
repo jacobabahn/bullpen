@@ -102,6 +102,8 @@ pub layer Ex(gate: web.auth.Gate, lane: u64, lanes: u64): http.Exchange needs { 
     fn on_send(meta: http.RequestMeta, mut head: http.ResponseHead) {
         let kind = head.headers.get("content-type") ?? ""
         for (name, value) in web.auth.headers(kind) { let _ = try head.headers.set(name, value) }
+        // http gives a body's kind when none is said, but not an empty one's: a bare 403, 404 or 405
+        if kind.is_empty() { let _ = try head.headers.set("Content-Type", "text/plain; charset=utf-8") }
     }
     fn pull(meta: http.RequestMeta, flight: http.FlightId, mut out: std.bytes.Bytes) -> http.PullStep {
         if web.events.pull(flight.raw(), mut out) { .More } else { .Wait }
