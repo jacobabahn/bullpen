@@ -445,8 +445,9 @@ class WebTest(WebCase):
                              ({"Tailscale-Funnel-Request": "?1"}, "funneled"),
                              ({"Tailscale-Funnel-Request": "?1", "Tailscale-User-Login": None}, "funneled")):
             for path in ("/", "/api/fleet", "/events", "/nothing"):
-                status, _, body = self.request(path, headers=headers)
+                status, h, body = self.request(path, headers=headers)
                 self.assertEqual((status, body), (403, b""), (path, headers))
+                self.assertEqual(h["Content-Type"], "text/plain; charset=utf-8", (path, headers))
             self.assertIn(why, self.log())
         self.assertIn("refused GET /api/fleet: bob@example.com isn't one of web_users "
                       f'(login bob@example.com, host "localhost", forwarded host "{HOST}")', self.log())

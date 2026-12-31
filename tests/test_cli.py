@@ -4,6 +4,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -52,6 +53,17 @@ class CliTest(BullpenTest):
         self.assertEqual(p.stderr, "bullpen: no command `_evnt`. `bullpen --help` lists them.\n")
         p = self.bp("--bogus", ok=False)
         self.assertEqual(p.stderr, "bullpen: `--bogus` goes after a command. `bullpen --help` lists them.\n")
+
+    def test_a_reader_that_has_gone_ends_it_on_stderr_as_on_stdout(self):
+        for argv, gone in ((["--help"], "stdout"), (["frobnicate"], "stderr")):
+            r, w = os.pipe()
+            os.close(r)
+            try:
+                p = subprocess.run([str(BULLPEN), *argv], cwd=self.repo, env=self.env,
+                                   **{"stdout": subprocess.DEVNULL, "stderr": subprocess.DEVNULL, gone: w})
+            finally:
+                os.close(w)
+            self.assertEqual(p.returncode, -signal.SIGPIPE, gone)
         p = self.bp(ok=False)  # nothing: the help
         self.assertEqual(p.returncode, 2)
         self.assertTrue(p.stdout.startswith("usage: bullpen COMMAND [ARGS]\n"))

@@ -16,7 +16,7 @@ no dropped edge cases. A bug you find in the Rust is ported as it is, and report
   syntax or `std` from another language.
 - `std` and Blood's packages, as source: `/tmp/opencode/blood-src/repo/std` and `.../pkg`. Grep
   them before you write a helper; look for one in `bp` (`blood/core/src`) before that.
-- `blood` is `bin/bullpen-blood`: the version `package.lock` names, 0.0.19. `blood guide TOPIC`
+- `blood` is `bin/bullpen-blood`: the version `package.lock` names, 0.0.28. `blood guide TOPIC`
   works offline.
 - `blood/core/src/json.blood` is the example to write like.
 
@@ -57,7 +57,7 @@ it says why. Add no others. No file reaches 1000 lines; lines are at most 120 ch
 | anything outside the program (files, env, clock, programs, terminal) | `needs { bp.Sys }`, and nothing finer. A pure function has no `needs` |
 | `std::env::var("X")`, `set_var` | `bp.Env.var("X")`, `bp.Env.put("X", .Some(v))` (never `std.sys.Env`: it can't cross to a thread). A child gets it by `bp.child_env()`; `bp.proc` does that itself |
 | `std::thread`, `thread::scope` | `scope { let t = fork { … } … }`, `std.tasks.par_map`: `needs { bp.Threads }`, which is `bp.Sys` and threads. A function that takes a closure that fails (`f: … -> T fails E`) says `bp.Sys`: with threads in its `needs` the closure isn't let fail. A service that isn't `shareable` (`std.sys.Signals`) never goes in `bp.Sys`: nothing that needs `bp.Sys` could run in a thread. What uses one provides it itself, as `cmd.news.stops` |
-| `impl T { fn name(&self) }` | `fn T.name(t: T)`. Inside it a bare `name(…)` is itself, not a free function of the same name: `fn T.name(t: T) { name(t) }` checks, and never returns |
+| `impl T { fn name(&self) }` | `fn T.name(t: T)`. Inside it a bare `name(…)` is the free function of that name, and itself is `t.name()` |
 | a `File` that holds a lock | `bp.lock.Held`, linear: `defer bp.lock.release(move held)` |
 | `SystemTime`, `DateTime<FixedOffset>` | `std.time.Timestamp`, `bp.timeutil.Stamp` |
 | `find(…) -> Result<T, Why>` | `-> T fails { Why }` |
@@ -86,7 +86,7 @@ Blood has no `include_str!`; C23 has `#embed`. As `draw` does it (`blood/draw/fo
 
 - `package.blood` compiles a C source:
   `ffi: Ffi { common: Link { c_sources: ["fonts.c"], c_flags: ["-std=c23"] } }`, and names
-  `Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }` (bp reads SQLite; `draw` passes
+  `Dep { name: "bp", caps: [.Clock, .Fs, .Random, .Stdio], allow_ffi: true }` (bp reads SQLite; `draw` passes
   the same on). The file embedded has to be inside the package's folder (no `..`, no link): copy it
   there. Name it `.inc` when it changes often: the build only tracks C's own suffixes and that one.
 - The C has two functions, `uint32_t …_len(…)` and `void …_copy(…, uint8_t *into, uint64_t len)`
@@ -111,7 +111,9 @@ first (`blood/board/guard.c`).
 - A ported command is one line in `cmd.commands.run`'s `match`,
   `"go" => .Some(cmd.go.cmd_go(argv)?),`; `COMMANDS` has its help already. A test holds the two
   together.
-- `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`.
+- `eprintln!`, `eprint!`, `line_to!` are `cmd.lines.eprintln("…")`, `.eprint`, `.line_to(fd, "…")`;
+  outside the command line, `bp.eprintln`. Not `std.sys.Stdio.eprintln`: it holds SIGPIPE off, so a
+  command whose reader has gone would run on.
 - What waits for the command's own work: `cmd.saves.later(.Pickup { root })`, an enum, as no closure
   is kept.
 - A repo's coordinators: `cmd.coordinators.coordinators(repo)` and `sees_to` lend from the repo, as

@@ -17,5 +17,8 @@ test "an io error is a fail in the system's words" {
             std.Malformed { .. } => "malformed",
         }
         assert got == "Is a directory (os error 21)"
+        // both of the system's refusals, EACCES and EPERM, read the same
+        assert io_text(std.sys.io_of(std.os.EACCES, "")) == "Permission denied (os error 13)"
+        assert io_text(std.sys.io_of(std.os.EPERM, "")) == "Permission denied (os error 13)"
     }
 }
