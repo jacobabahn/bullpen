@@ -53,6 +53,9 @@ class CliTest(BullpenTest):
         self.assertEqual(p.stderr, "bullpen: no command `_evnt`. `bullpen --help` lists them.\n")
         p = self.bp("--bogus", ok=False)
         self.assertEqual(p.stderr, "bullpen: `--bogus` goes after a command. `bullpen --help` lists them.\n")
+        p = self.bp(ok=False)  # nothing: the help
+        self.assertEqual(p.returncode, 2)
+        self.assertTrue(p.stdout.startswith("usage: bullpen COMMAND [ARGS]\n"))
 
     def test_a_reader_that_has_gone_ends_it_on_stderr_as_on_stdout(self):
         for argv, gone in ((["--help"], "stdout"), (["frobnicate"], "stderr")):
@@ -64,9 +67,6 @@ class CliTest(BullpenTest):
             finally:
                 os.close(w)
             self.assertEqual(p.returncode, -signal.SIGPIPE, gone)
-        p = self.bp(ok=False)  # nothing: the help
-        self.assertEqual(p.returncode, 2)
-        self.assertTrue(p.stdout.startswith("usage: bullpen COMMAND [ARGS]\n"))
 
     def test_modules_run_without_run_py_share_one_project_and_leave_nothing(self):
         env = {**os.environ, "TMPDIR": str(self.tmp / "t"), "BULLPEN_TESTS_BUILT": "1"}
