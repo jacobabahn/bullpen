@@ -44,11 +44,9 @@ pub fn sees_to(
             return out
         }
     }
-    let out: Vec<[bp.json.Field]> = []
-    for i in 0..n {
-        if alive(cs[i])? {
-            out.push(cs[i].clone())
-        }
+    let i = 0
+    while i < cs.len() {
+        if alive(cs[i])? { i += 1 } else { let _ = cs.try_remove(i) }
     }
-    out
+    cs
 }

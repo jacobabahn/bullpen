@@ -3,9 +3,9 @@
 Workspace {
     members: ["core", "cli", "draw", "board", "web"]
     grants: [
-        Grant { via: ["http", "schedule"], caps: [.Clock] }
-        Grant { via: ["http", "tls"], caps: [.Fs] }
-        Grant { via: ["http", "tls.io"], caps: [.Fs, .Net] }
-        Grant { via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
+        Grant { source: .Blood, via: ["http", "schedule"], caps: [.Clock] }
+        Grant { source: .Blood, via: ["http", "tls"], caps: [.Fs] }
+        Grant { source: .Blood, via: ["http", "tls.io"], caps: [.Fs, .Net] }
+        Grant { source: .Blood, via: ["watch", "walk"], caps: [.Env, .Fs], allow_ffi: true }
     ]
 }

@@ -5,7 +5,7 @@ Package {
     entry: "cmd.main"
     ffi: Ffi {}
     deps: [
-        Dep { name: "bp", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
-        Dep { name: "draw", caps: [.Clock, .Fs, .Stdio], allow_ffi: true }
+        Dep { name: "bp", caps: [.Clock, .Fs, .Random, .Stdio], allow_ffi: true }
+        Dep { name: "draw", caps: [.Clock, .Fs, .Random, .Stdio], allow_ffi: true }
     ]
 }

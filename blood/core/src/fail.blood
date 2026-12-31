@@ -48,6 +48,7 @@ pub fn io_text(e: std.sys.IoError) -> str {
     let code: i32 = match e.kind {
         .NotFound => 2,
         .Denied => 13,
+        .NotPermitted => 13,
         .Exists => 17,
         .NotDir => 20,
         .IsDir => 21,
@@ -59,7 +60,11 @@ pub fn io_text(e: std.sys.IoError) -> str {
         .UnexpectedEof => 0,
         .Other { code } => code,
     }
-    let said: str = if e.kind is .TimedOut { "Connection timed out" } else { e.kind.message() }
+    let said: str = match e.kind {
+        .TimedOut => "Connection timed out",
+        .NotPermitted => std.sys.IoKind.Denied.message(),
+        _ => e.kind.message(),
+    }
     if code == 0 { said } else { "$said (os error $code)" }
 }
 
