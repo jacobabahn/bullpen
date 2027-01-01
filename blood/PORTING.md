@@ -16,7 +16,7 @@ no dropped edge cases. A bug you find in the Rust is ported as it is, and report
   syntax or `std` from another language.
 - `std` and Blood's packages, as source: `/tmp/opencode/blood-src/repo/std` and `.../pkg`. Grep
   them before you write a helper; look for one in `bp` (`blood/core/src`) before that.
-- `blood` is `bin/bullpen-blood`: the version `package.lock` names, 0.0.28. `blood guide TOPIC`
+- `blood` is `bin/bullpen-blood`: the version `package.lock` names, 0.0.30. `blood guide TOPIC`
   works offline.
 - `blood/core/src/json.blood` is the example to write like.
 

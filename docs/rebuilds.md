@@ -111,8 +111,8 @@ order at:
 
 Only one whose `blood --version` is that version counts. When none is, the build fails with
 what there is and what to run, in the news line and from `bullpen build`: `` no Blood works
-here: bullpen is built with 0.0.28, and there's ~/.blood/bin/blood: blood 0.0.30 (...). Run
-`~/.blood/bin/blood toolchain install 0.0.28` ``. Your default stays as it is: versions sit
+here: bullpen is built with 0.0.30, and there's ~/.blood/bin/blood: blood 0.0.28 (...). Run
+`~/.blood/bin/blood toolchain install 0.0.30` ``. Your default stays as it is: versions sit
 side by side. `bullpen doctor` checks it (`blood`), from its own environment, which is the
 one a rebuild it set off would have. The first build on a machine fetches Blood's packages
 (`blood pkg fetch`); later ones need no network.
