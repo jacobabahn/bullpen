@@ -36,7 +36,7 @@ priv fn none_open(lanes: u64) -> std.sync.Mutex<Vec<u64>> {
 }
 
 /// Wait for a connection, and give it to a lane by its end of the pair: which lane has it.
-pub fn give(listener: std.os.Fd, lanes: [std.os.Fd]) -> u64 needs { Open, std.sys.Net, std.sys.Unix } {
+pub fn give(listener: std.os.Fd, lanes: [std.os.Fd]) -> u64 needs { Open, std.os.Libc, std.sys.Net, std.sys.Unix } {
     loop {
         match (try std.sys.Unix.accept(listener)) {
             .Ok(conn) => {
@@ -57,7 +57,7 @@ priv fn bytes_of(n: u32) -> [u8; 4] {
 }
 
 /// A lane's side: the connections it's given are what its server accepts.
-pub layer Given: std.sys.Unix needs { std.sys.Net, std.sys.Unix } {
+pub layer Given: std.sys.Unix needs { std.os.Libc, std.sys.Net, std.sys.Unix } {
     fn accept(listener: std.os.Fd) -> std.os.Fd fails { std.sys.IoError } {
         let number = std.bytes.Bytes.with_capacity(NUMBER)
         let n = std.sys.Net.recv_upto(listener, mut number, NUMBER)?

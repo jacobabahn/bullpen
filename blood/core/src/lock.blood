@@ -84,7 +84,7 @@ pub fn number(move held: Held) -> i32 {
 }
 
 /// The lock `number` gave the number of.
-pub fn known(n: i32) -> Held { Held { fd: std.os.from_raw(n) } }
+pub fn known(n: i32) -> Held needs { std.os.Libc } { Held { fd: std.os.from_raw(n) } }
 
 /// Hold the lock for as long as the program runs.
 pub fn keep(move held: Held) {
